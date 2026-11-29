@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\MaxJobsRebootStrategy;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-/**
- * @covers \CrazyGoat\WorkermanBundle\Reboot\Strategy\MaxJobsRebootStrategy
- */
+#[CoversClass(\CrazyGoat\WorkermanBundle\Reboot\Strategy\MaxJobsRebootStrategy::class)]
 final class MaxJobsRebootStrategyValidationTest extends TestCase
 {
     /**
@@ -25,9 +25,7 @@ final class MaxJobsRebootStrategyValidationTest extends TestCase
         yield 'dispersion above 100' => [100, 101];
     }
 
-    /**
-     * @dataProvider provideInvalidArguments
-     */
+    #[DataProvider('provideInvalidArguments')]
     public function testConstructorRejectsOutOfRangeArguments(int $maxJobs, int $dispersion): void
     {
         $this->expectException(\InvalidArgumentException::class);

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\DependencyInjection\ConfigurationTreeBuilder;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
@@ -32,10 +33,9 @@ final class MaxRequestsConfigurationTest extends TestCase
     }
 
     /**
-     * @dataProvider provideInvalidMaxRequestsOverrides
-     *
      * @param array<string, int> $override
      */
+    #[DataProvider('provideInvalidMaxRequestsOverrides')]
     public function testConfiguredTreeRejectsOutOfRangeMaxRequestsValues(array $override): void
     {
         $configurator = $this->createDefinitionConfigurator();
