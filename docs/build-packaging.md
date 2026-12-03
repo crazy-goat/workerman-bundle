@@ -157,7 +157,7 @@ workerman:
 The build command creates a PHAR archive containing your entire Symfony application (source, vendor, config). The embedded stub:
 
 1. Detects the runtime directory (outside the PHAR)
-2. Sets `APP_CACHE_DIR` and `APP_LOG_DIR` to writable paths
+2. Publishes `APP_CACHE_DIR` and `APP_LOG_DIR` to `$_SERVER`, `$_ENV` and `getenv()` (a value you already set wins), pointing at writable paths
 3. Creates `var/cache`, `var/log`, `var/run` directories with restrictive permissions (0700)
 4. Loads `.env` from outside the PHAR (if present)
 5. Boots Symfony Console for full CLI access
