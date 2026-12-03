@@ -126,7 +126,7 @@
         "test:build:phar": [
             "@php -d phar.readonly=0 tests/build-phar-e2e-test.php"
         ],
-        "test:build:bin": [
+        "test:build:bin:options": [
             "@php -d phar.readonly=0 vendor/bin/phpunit --filter='BuildBin' tests/Command/"
         ],
         "bench": [
