@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Test coverage: the test app enables Symfony sessions; SessionTest proves that a request without the session cookie cannot see another request's value on the same single-worker server and that migrate() issues a new id, and docs/troubleshooting.md explains the request scope (#930)
 - CI now builds a PHAR from the `e2e/` application and boots, reloads, restarts and stops it, failing on a non-zero exit or a missing HTTP response; the container creates `PharCapabilities` through `probe()` so the build command boots, and the old `test:build:bin` script is renamed to `test:build:bin:options` because it only tests command options (#937)
 - Test coverage now includes code that runs in fixture subprocesses and in the test daemon: those processes write serialized coverage to `var/coverage-subprocess/`, and `bin/merge-coverage.php` merges it into the Clover report before the threshold check (#931)
 - Test suite: the source-text assertions listed in #936 are replaced by behaviour tests or removed where a behaviour test already exists, and `TaskTest` no longer tests PHP `flock()` directly; the PHAR-mode file monitor skip is now proved through `createWorkers()` (#936)
