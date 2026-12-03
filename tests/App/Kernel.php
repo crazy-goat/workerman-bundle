@@ -88,6 +88,7 @@ final class Kernel extends BaseKernel
             $container->autowire(ResponseTestController::class)->setAutoconfigured(true);
             $container->autowire(RequestTestController::class)->setAutoconfigured(true);
             $container->autowire(TestTask::class)->setAutoconfigured(true);
+            $container->autowire(SlowTestTask::class)->setAutoconfigured(true);
             $container->autowire(TestProcess::class)->setAutoconfigured(true);
             $container->autowire(TestErrorProcess::class)->setAutoconfigured(true);
             $container->autowire(ProcessEventRecorder::class)->setAutoconfigured(true)->setPublic(true);

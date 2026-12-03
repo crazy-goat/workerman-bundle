@@ -24,41 +24,30 @@ final class TaskTest extends KernelTestCase
         $this->assertTrue($found, 'No fresh task status timestamp appeared within 10 seconds');
     }
 
-    public function testFileLockPreventsConcurrentAccess(): void
+    public function testSlowTaskRunsDoNotOverlap(): void
     {
-        $pidFile = sys_get_temp_dir() . '/workerman_test_' . uniqid() . '.pid';
+        $path = dirname(__DIR__) . '/var/slow_task.log';
+        @unlink($path);
 
-        try {
-            $fp1 = fopen($pidFile, 'c');
-            $this->assertNotFalse($fp1, 'Failed to open PID file for first handle');
+        $enough = Wait::until(
+            static fn(): bool => is_file($path)
+                && count(file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []) >= 2,
+            20,
+        );
+        $this->assertTrue($enough, 'The slow task must finish at least two runs');
 
-            $this->assertTrue(
-                flock($fp1, LOCK_EX | LOCK_NB),
-                'First process should acquire lock successfully',
+        $runs = [];
+        foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+            [$start, $end] = array_map(floatval(...), explode(' ', $line));
+            $runs[] = [$start, $end];
+        }
+
+        for ($i = 1, $count = count($runs); $i < $count; ++$i) {
+            $this->assertGreaterThanOrEqual(
+                $runs[$i - 1][1],
+                $runs[$i][0],
+                'Two slow task runs overlapped despite the task lock',
             );
-
-            $fp2 = fopen($pidFile, 'c');
-            $this->assertNotFalse($fp2, 'Failed to open PID file for second handle');
-
-            $this->assertFalse(
-                flock($fp2, LOCK_EX | LOCK_NB),
-                'Second process should fail to acquire lock while first holds it',
-            );
-
-            flock($fp1, LOCK_UN);
-            fclose($fp1);
-
-            $this->assertTrue(
-                flock($fp2, LOCK_EX | LOCK_NB),
-                'Second process should acquire lock after first releases it',
-            );
-
-            flock($fp2, LOCK_UN);
-            fclose($fp2);
-        } finally {
-            if (is_file($pidFile)) {
-                unlink($pidFile);
-            }
         }
     }
 }
