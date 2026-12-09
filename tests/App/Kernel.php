@@ -45,6 +45,10 @@ final class Kernel extends BaseKernel
                     'resource' => 'kernel::loadRoutes',
                     'type' => 'service',
                 ],
+                'session' => [
+                    'enabled' => true,
+                    'storage_factory_id' => 'session.storage.factory.mock_file',
+                ],
             ]);
 
             $container->loadFromExtension('workerman', [
@@ -86,8 +90,10 @@ final class Kernel extends BaseKernel
             ;
 
             $container->autowire(ResponseTestController::class)->setAutoconfigured(true);
+            $container->autowire(SessionTestController::class)->setAutoconfigured(true);
             $container->autowire(RequestTestController::class)->setAutoconfigured(true);
             $container->autowire(TestTask::class)->setAutoconfigured(true);
+            $container->autowire(SlowTestTask::class)->setAutoconfigured(true);
             $container->autowire(TestProcess::class)->setAutoconfigured(true);
             $container->autowire(TestErrorProcess::class)->setAutoconfigured(true);
             $container->autowire(ProcessEventRecorder::class)->setAutoconfigured(true)->setPublic(true);

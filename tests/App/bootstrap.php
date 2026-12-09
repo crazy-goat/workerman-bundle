@@ -120,7 +120,7 @@ function workerman_start(): void
 function workerman_stop(): void
 {
     \shell_exec(\workerman_create_command('stop'));
-    foreach (['task_status.log', 'process_start.marker', 'process_error.marker'] as $marker) {
+    foreach (['task_status.log', 'slow_task.log', 'process_start.marker', 'process_error.marker'] as $marker) {
         $path = __DIR__ . '/../../var/' . $marker;
         if (\is_file($path)) {
             \unlink($path);

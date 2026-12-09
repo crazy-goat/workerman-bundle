@@ -173,7 +173,7 @@ final class GithubWorkflowsTest extends TestCase
 
         $ciOk = $this->jobContent('ci-ok');
         $this->assertStringContainsString('if: always()', $ciOk);
-        $this->assertStringContainsString('needs: [changes, docs, lint, tests, tests-root-permissions]', $ciOk);
+        $this->assertStringContainsString('needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e]', $ciOk);
         $this->assertStringContainsString('if [ "$CODE" = "true" ]', $ciOk);
     }
 
@@ -193,9 +193,22 @@ final class GithubWorkflowsTest extends TestCase
         );
 
         $this->assertStringContainsString(
-            'needs: [changes, docs, lint, tests, tests-root-permissions]',
+            'needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e]',
             $this->jobContent('ci-ok'),
             'The ci-ok aggregator must require the root-only permission job',
+        );
+    }
+
+    public function testPharE2eJobBuildsABootsThePharAndGatesCiOk(): void
+    {
+        $content = $this->jobContent('phar-e2e');
+
+        $this->assertStringContainsString('run: composer test:build:phar', $content);
+        $this->assertStringContainsString('ini-values: phar.readonly=0', $content);
+        $this->assertStringContainsString(
+            'needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e]',
+            $this->jobContent('ci-ok'),
+            'The ci-ok aggregator must require the PHAR E2E job',
         );
     }
 

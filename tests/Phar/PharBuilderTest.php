@@ -393,12 +393,13 @@ final class PharBuilderTest extends TestCase
         $distortedRecursion = ini_get('pcre.recursion_limit');
 
         $threw = false;
+        $pharPath = $this->tempDir . '/build/test.phar';
         try {
             (new PharBuilder($this->tempDir, 'test'))->build([
                 'kernel_class' => 'App\\Kernel',
                 'exclude_patterns' => [],
                 'exclude_files' => [],
-            ], $this->tempDir . '/build/test.phar');
+            ], $pharPath);
         } catch (\Throwable $e) {
             $threw = true;
             self::assertStringContainsString('unreadable', $e->getMessage());
@@ -408,10 +409,111 @@ final class PharBuilderTest extends TestCase
 
         self::assertTrue($threw, 'build() was expected to throw on an unreadable source file.');
 
+        if (file_exists($pharPath)) {
+            \Phar::unlinkArchive($pharPath);
+        }
+
         self::assertSame($distortedBacktrack, ini_get('pcre.backtrack_limit'));
         self::assertSame($distortedRecursion, ini_get('pcre.recursion_limit'));
 
         ini_set('pcre.backtrack_limit', $originalBacktrack);
         ini_set('pcre.recursion_limit', $originalRecursion);
+    }
+
+    public function testRebuildToSamePathRemovesEntriesFromPreviousArchive(): void
+    {
+        if ((bool) ini_get('phar.readonly')) {
+            self::markTestSkipped('phar.readonly is On — cannot build PHARs.');
+        }
+
+        mkdir($this->tempDir . '/src', 0755, true);
+        mkdir($this->tempDir . '/vendor', 0755, true);
+        file_put_contents($this->tempDir . '/src/first-only.php', '<?php');
+        file_put_contents($this->tempDir . '/src/keep.php', '<?php');
+        file_put_contents($this->tempDir . '/vendor/autoload.php', '<?php');
+
+        $builder = new PharBuilder($this->tempDir, 'test');
+        $buildConfig = [
+            'kernel_class' => 'App\\Kernel',
+            'exclude_patterns' => [],
+            'exclude_files' => [],
+        ];
+        $pharPath = $this->tempDir . '/build/rebuild.phar';
+
+        $builder->build($buildConfig, $pharPath);
+
+        $phar = new \Phar($pharPath);
+        self::assertTrue(isset($phar['src/first-only.php']));
+        unset($phar);
+
+        $previousArchive = $pharPath . '.old';
+        copy($pharPath, $previousArchive);
+        \Phar::unlinkArchive($pharPath);
+        rename($previousArchive, $pharPath);
+
+        unlink($this->tempDir . '/src/first-only.php');
+        file_put_contents($this->tempDir . '/src/second.php', '<?php');
+
+        $builder->build($buildConfig, $pharPath);
+
+        $phar = new \Phar($pharPath);
+        self::assertFalse(isset($phar['src/first-only.php']));
+        self::assertTrue(isset($phar['src/second.php']));
+        self::assertTrue(isset($phar['src/keep.php']));
+
+        unset($phar);
+        \Phar::unlinkArchive($pharPath);
+    }
+
+    public function testBuildUsesDefaultKernelClassWhenKernelClassIsEmpty(): void
+    {
+        if ((bool) ini_get('phar.readonly')) {
+            self::markTestSkipped('phar.readonly is On — cannot build PHARs.');
+        }
+
+        mkdir($this->tempDir . '/vendor', 0755, true);
+        file_put_contents($this->tempDir . '/vendor/autoload.php', '<?php');
+
+        $pharPath = $this->tempDir . '/build/default-kernel.phar';
+        (new PharBuilder($this->tempDir, 'test'))->build([
+            'kernel_class' => '',
+            'exclude_patterns' => [],
+            'exclude_files' => [],
+        ], $pharPath);
+
+        $phar = new \Phar($pharPath);
+        self::assertStringContainsString('new App\\Kernel(', $phar->getStub());
+
+        unset($phar);
+        \Phar::unlinkArchive($pharPath);
+    }
+
+    public function testBuildThrowsWhenBuildDirectoryCannotBeCreated(): void
+    {
+        if ((bool) ini_get('phar.readonly')) {
+            self::markTestSkipped('phar.readonly is On — cannot build PHARs.');
+        }
+
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            self::markTestSkipped('Running as root — directory permissions are not enforced.');
+        }
+
+        $readOnlyParent = $this->tempDir . '/readonly';
+        mkdir($readOnlyParent, 0555, true);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Unable to create build directory');
+
+        set_error_handler(static fn(): bool => true);
+        try {
+            (new PharBuilder($this->tempDir, 'test'))->build([
+                'kernel_class' => 'App\\Kernel',
+                'exclude_patterns' => [],
+                'exclude_files' => [],
+            ], $readOnlyParent . '/build/test.phar');
+        } finally {
+            restore_error_handler();
+            chmod($readOnlyParent, 0755);
+        }
     }
 }

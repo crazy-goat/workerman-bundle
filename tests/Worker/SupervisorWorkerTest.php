@@ -419,21 +419,6 @@ final class SupervisorWorkerTest extends TestCase
         $this->assertSame('__invoke', $closureVars['method']);
     }
 
-    public function testSupervisorWorkerUsesCorrectMethodResolutionPattern(): void
-    {
-        $sourceFile = \dirname(__DIR__, 2) . '/src/Worker/SupervisorWorker.php';
-        $this->assertFileExists($sourceFile);
-
-        $content = \file_get_contents($sourceFile);
-        $this->assertNotFalse($content);
-
-        $this->assertStringContainsString(
-            "empty(\$serviceConfig['method']) ? '__invoke' : \$serviceConfig['method']",
-            $content,
-            'Method resolution must default to __invoke when no method is configured',
-        );
-    }
-
     private function getNewWorker(): Worker
     {
         $workers = $this->getWorkersProperty();

@@ -259,6 +259,20 @@ The bundle logs a warning, `Streamed response was cut`, and closes the connectio
 - Do not stream big bodies with `StreamedResponse`. Use `BinaryFileResponse` for files. It sends the file in pieces and waits for the client.
 - Make the response smaller, or serve the big file from a reverse proxy or a CDN.
 
+## Sessions in a long-running worker
+
+A worker process handles many requests, but a Symfony session is scoped to one
+request: the session listener opens it from the request cookie and saves it
+before the response is sent. tests/SessionTest.php runs two requests on the
+same single-worker test server and asserts that a request without the session
+cookie gets an empty session, not the value written by the first request. It
+also checks that SessionInterface::migrate() sends a new session id.
+
+Keep sessions on Symfony's session storage (the test app uses the mock-file
+factory, as a test app should). Do not keep request data in a global such as
+$_SESSION outside the request lifecycle: that is the state that would survive
+into the next request on the same worker.
+
 ## Ports used by the test suite
 
 `composer test` boots a real Workerman daemon that binds **127.0.0.1:8888**,
