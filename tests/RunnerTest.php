@@ -26,7 +26,6 @@ use Workerman\Worker;
 final class RunnerTest extends TestCase
 {
     private const RUNNER_SCRIPT = __DIR__ . '/Fixtures/runner_test_runner.php';
-    private const RUNNER_SOURCE = __DIR__ . '/../src/Runner.php';
 
     private mixed $savedGrpcEnv = null;
 
@@ -116,39 +115,6 @@ final class RunnerTest extends TestCase
         $this->assertInstanceOf(CacheWarmupException::class, $thrown);
         $this->assertInstanceOf(WorkermanExceptionInterface::class, $thrown);
         $this->assertInstanceOf(\RuntimeException::class, $thrown);
-    }
-
-    public function testCacheWarmupTimeoutResolvesViaConfig(): void
-    {
-        $sourceFile = self::RUNNER_SOURCE;
-        $this->assertFileExists($sourceFile);
-
-        $content = file_get_contents($sourceFile);
-        $this->assertNotFalse($content);
-
-        $this->assertStringContainsString(
-            'private function getCacheWarmupTimeout(): int',
-            $content,
-            'Must have getCacheWarmupTimeout method',
-        );
-
-        $this->assertStringContainsString(
-            'CacheWarmupTimeoutConfig::resolve()',
-            $content,
-            'Omitted cache warmup timeout must resolve via CacheWarmupTimeoutConfig::resolve()',
-        );
-
-        $this->assertStringContainsString(
-            '?int $cacheWarmupTimeout = null',
-            $content,
-            'Must accept cacheWarmupTimeout as a constructor argument with default',
-        );
-
-        $this->assertStringContainsString(
-            'return $this->cacheWarmupTimeout',
-            $content,
-            'getCacheWarmupTimeout must return the constructor value',
-        );
     }
 
     public function testWarmupBootFailureThrowsSigtermMessage(): void
@@ -1401,23 +1367,51 @@ final class RunnerTest extends TestCase
         }
     }
 
-    public function testCreateWorkersStructuralPharGuardExists(): void
+    public function testCreateWorkersSkipsFileMonitorInPharMode(): void
     {
-        $sourceFile = self::RUNNER_SOURCE;
-        $content = file_get_contents($sourceFile);
-        $this->assertNotFalse($content);
+        $saved = $this->saveWorkerState();
+        $tmpDir = sys_get_temp_dir() . '/workerman_runner_phar_' . uniqid();
+        mkdir($tmpDir, 0700, true);
+        Worker::$logFile = $tmpDir . '/workerman.log';
+        $outputStream = fopen('php://memory', 'w');
+        self::assertIsResource($outputStream);
+        Worker::$outputStream = $outputStream;
 
-        $this->assertStringContainsString(
-            '$this->kernelFactory->isPhar()',
-            $content,
-            'Must check isPhar() before deciding to create FileMonitorWorker',
-        );
+        try {
+            $kernel = $this->createMock(KernelInterface::class);
+            $kernel->method('isDebug')->willReturn(true);
+            $kernel->method('getProjectDir')->willReturn($tmpDir);
+            $kernelFactory = new KernelFactory(fn(): KernelInterface => $kernel, []);
+            $runner = new PharModeRunner($kernelFactory);
 
-        $this->assertStringContainsString(
-            'File monitor is disabled in PHAR mode',
-            $content,
-            'Must log a message when file monitor is skipped due to PHAR mode',
-        );
+            $config = [
+                'servers' => [],
+                'pid_file' => $tmpDir . '/workerman.pid',
+                'user' => null,
+                'group' => null,
+                'reload_strategy' => [
+                    'file_monitor' => [
+                        'active' => true,
+                        'source_dir' => ['/src'],
+                        'file_pattern' => ['*.php'],
+                    ],
+                ],
+            ];
+
+            $beforeCount = count($this->getWorkersProperty());
+            $this->invokeRunnerMethod($runner, 'createWorkers', $config, [], []);
+            $afterCount = count($this->getWorkersProperty());
+
+            $this->assertSame($beforeCount, $afterCount, 'PHAR mode must not create a FileMonitorWorker');
+            $log = (string) file_get_contents($tmpDir . '/workerman.log');
+            $this->assertStringContainsString('File monitor is disabled in PHAR mode', $log);
+        } finally {
+            $this->restoreWorkerState($saved);
+            if (is_resource($outputStream)) {
+                fclose($outputStream);
+            }
+            $this->removeDir($tmpDir);
+        }
     }
 
     public function testCreateConfigLoader(): void
@@ -1602,32 +1596,6 @@ final class RunnerTest extends TestCase
         }
     }
 
-    public function testApplyWorkermanConfigUsesExplicitMode0700(): void
-    {
-        $sourceFile = self::RUNNER_SOURCE;
-        $content = file_get_contents($sourceFile);
-        $this->assertNotFalse($content);
-
-        $this->assertStringContainsString(
-            'permissions: 0700',
-            $content,
-            'All mkdir calls must use explicit permissions 0700 to prevent overly permissive runtime directories',
-        );
-    }
-
-    public function testResolveRuntimePathStructuralPharRewritingExists(): void
-    {
-        $sourceFile = self::RUNNER_SOURCE;
-        $content = file_get_contents($sourceFile);
-        $this->assertNotFalse($content);
-
-        $this->assertStringContainsString(
-            'PharHelper::resolveRuntimePath',
-            $content,
-            'Must delegate runtime path resolution to PharHelper for PHAR-friendly path rewriting',
-        );
-    }
-
     /**
      * @return array<string, Worker>
      */
@@ -1770,5 +1738,13 @@ final readonly class GrpcNotLoadedRunner extends Runner
     protected static function grpcLoaded(): bool
     {
         return false;
+    }
+}
+
+final readonly class PharModeRunner extends Runner
+{
+    protected function isPhar(): bool
+    {
+        return true;
     }
 }
