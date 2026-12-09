@@ -205,6 +205,7 @@ final readonly class ServicesConfigurator
     {
         $container
             ->register(PharCapabilities::class)
+            ->setFactory([PharCapabilities::class, 'probe'])
         ;
 
         $container

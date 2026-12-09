@@ -215,7 +215,7 @@ readonly class Runner implements RunnerInterface
      */
     private function firstMissingStaticRoot(array $config): ?string
     {
-        if ($this->kernelFactory->isPhar() || !$this->isStartOrRestart()) {
+        if ($this->isPhar() || !$this->isStartOrRestart()) {
             return null;
         }
 
@@ -319,6 +319,11 @@ readonly class Runner implements RunnerInterface
         }
     }
 
+    protected function isPhar(): bool
+    {
+        return $this->kernelFactory->isPhar();
+    }
+
     /**
      * @param mixed[] $config
      * @param mixed[] $schedulerConfig
@@ -375,7 +380,7 @@ readonly class Runner implements RunnerInterface
         }
 
         if ($config['reload_strategy']['file_monitor']['active'] && $this->kernelFactory->isDebug()) {
-            if ($this->kernelFactory->isPhar()) {
+            if ($this->isPhar()) {
                 Worker::log('File monitor is disabled in PHAR mode. Use restart to apply code changes.');
             } else {
                 new FileMonitorWorker(
@@ -415,8 +420,10 @@ readonly class Runner implements RunnerInterface
 
     private function getCacheDir(): string
     {
+        $environment = $this->kernelFactory->getEnvironment();
+
         if (isset($_SERVER['APP_CACHE_DIR']) && $_SERVER['APP_CACHE_DIR'] !== '') {
-            return $_SERVER['APP_CACHE_DIR'] . '/' . $this->kernelFactory->getEnvironment();
+            return $_SERVER['APP_CACHE_DIR'] . '/' . $environment;
         }
 
         return $this->kernelFactory->getCacheDir();

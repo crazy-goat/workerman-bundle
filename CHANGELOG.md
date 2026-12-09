@@ -7,12 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `MasterFingerprintTest` now verifies that the code closes the stream before it removes the temporary file. (#1177)
+
+### Fixed
+
+- `Runner::getCacheDir()` now initializes the kernel before it reads `APP_CACHE_DIR`. It uses the value that the kernel factory sets. (#1166)
+- `MasterFingerprint::writeTo()` now names the temporary file in the exception and error log if it cannot rename or remove the file. (#1176)
+
+## [0.33.0] - 2026-12-03
+
 ### Added
 
 - The test daemon ports are configurable with `WMB_PORT_HTTP`, `WMB_PORT_SECOND` and `WMB_PORT_THIRD` (defaults unchanged: 8888, 9999 and 9991). `tests/App/TestPorts.php` is the single source for the kernel, the readiness checks, the wait script and every test client, so parallel host worktrees no longer clash; the readiness check follows `WMB_LISTEN_ADDR` and supports bracketed IPv6, a custom port set caches per bind address, and `bin/docker-test-worktree --publish` forwards the overrides and maps the resolved ports; see `AGENTS.md` and `CONTRIBUTING.md` (#868)
 
 ### Changed
 
+- Test coverage: the test app enables Symfony sessions; SessionTest proves that a request without the session cookie cannot see another request's value on the same single-worker server and that migrate() issues a new id, and docs/troubleshooting.md explains the request scope (#930)
+- CI now builds a PHAR from the `e2e/` application and boots, reloads, restarts and stops it, failing on a non-zero exit or a missing HTTP response; the container creates `PharCapabilities` through `probe()` so the build command boots, and the old `test:build:bin` script is renamed to `test:build:bin:options` because it only tests command options (#937)
+- Test coverage now includes code that runs in fixture subprocesses and in the test daemon: those processes write serialized coverage to `var/coverage-subprocess/`, and `bin/merge-coverage.php` merges it into the Clover report before the threshold check (#931)
+- Test suite: the source-text assertions listed in #936 are replaced by behaviour tests or removed where a behaviour test already exists, and `TaskTest` no longer tests PHP `flock()` directly; the PHAR-mode file monitor skip is now proved through `createWorkers()` (#936)
 - Lint: PHPStan now caps cognitive complexity with `tomasvotruba/cognitive-complexity` 1.3.0 at 40 per function or method and 150 per class, for every analysed path; the limit is inclusive, closures count into the enclosing method, and there is no baseline or ignore, so the limits only go down. `ExcludePattern`'s nested-quantifier guard (the ReDoS check for `exclude_patterns`), `bin/check-upgrade-exceptions.php`, `bin/kb-lint.php` and the `ServerWorker` constructor (its worker callbacks and the idle-connection sweeper are now private methods) were split into smaller functions without a behaviour change; see `CONTRIBUTING.md` (#1198)
 - Comments: a custom php-cs-fixer rule `CrazyGoat/no_narrative_comments` (`tools/php-cs-fixer/`) now runs over all PHP in the repository (`src/`, `tests/`, `benchmarks/`, `bin/`, `e2e/`, `tools/` and the root tool configs). Docblocks keep only bare `@param`, `@param-out`, `@return`, `@throws` and `@var` types, `@deprecated`, `@internal` and `@see <target>` without descriptions, and `@phpstan-*`, `@psalm-*` and `@template*` verbatim; `//`, `#` and `/* */` comments are removed unless they are tool directives (`@phpstan-ignore*`, `@codeCoverageIgnore*`, `phpcs:`, `@psalm-suppress`). `composer lint` fails on a violation and `composer lint-fix` removes it. The existing narrative comments (about 8,100 lines) were removed, PHPUnit doc annotations were migrated to attributes and PHPBench annotations to `PhpBench\Attributes`. `LICENSE` now carries the symfony/scheduler MIT notice for `JitterTrigger`, whose `@author` tag was the only attribution; see `CONTRIBUTING.md` (#1194)
 - **Breaking**: the bundle now requires Workerman 5.2 or newer (`workerman/workerman: ^5.2`) instead of `^5.0`. The 10 MB `workerman.log` cut-off that the logging and deployment docs describe exists only from Workerman 5.1.4, and CI tests the 5.2 line, so a 5.0.x install behaved differently from the documentation; see [UPGRADE.md](UPGRADE.md#upgrading-to-033) ([#993](https://github.com/crazy-goat/workerman-bundle/issues/993))
@@ -24,13 +39,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Test coverage: a `services_resetter` whose `reset()` throws is covered over two requests — both responses stay correct, the error is logged with the exception message, file and line, and the resetter runs once per request — and `ServerManager::prepareWorkerStart()` is covered for `start`, `start -d` and `restart -d -g`, including `Worker::$command`, daemon mode and the reset of signal handlers to `SIG_DFL` ([#939](https://github.com/crazy-goat/workerman-bundle/issues/939))
 - Test coverage: a reload verdict is now proved end to end. The `HttpRequestHandlerTest` reboot path installs a temporary counting `SIGUSR1` handler and asserts exactly one signal for a true verdict, none for a false one and one on the handled-error path; `MaxRequestsReloadE2ETest` starts a real single-worker server on a free ephemeral port with the `max_requests` strategy and asserts that the worker PID changes after the third request ([#934](https://github.com/crazy-goat/workerman-bundle/issues/934))
 - Test coverage: the non-Linux `ps` paths in `ProcessInspector` — parent PID, process command, liveness, process state and the non-Linux `matchesFingerprint()` branch — now run on Linux CI through an injectable `ps` runner and platform seam, with normal, empty, zombie, garbage and failed `ps` output covering every lifecycle decision and the exact `ps` argv pinned per call site. The documented exception is the non-Linux identity check: an unavailable or unrecognised `ps` is treated as alive and matched, so `stop` still works on hosts with `exec()` disabled ([#932](https://github.com/crazy-goat/workerman-bundle/issues/932))
-- Test coverage: `MasterFingerprintTest` no longer lets the failure stream wrapper's `unlink()` clear the open-stream bookkeeping, so the "no open stream" assertion now fails when the production `fclose()` is removed; the wrapper records close/unlink events and the assertion proves the stream was closed before it was unlinked (#1177)
+- Test coverage: `PharBuilder` now rebuilds over an existing archive, falls back to the default `App\Kernel` stub and reports an uncreatable build directory; the new `PharFileFilterTest` covers `includeTests`, folder excludes, blank/`'0'` entries and the project dir itself; `BuildPharCommand` covers `--include-tests` ([#938](https://github.com/crazy-goat/workerman-bundle/issues/938))
 
 ### Fixed
 
+- The PHAR stub now publishes `APP_CACHE_DIR` and `APP_LOG_DIR` through `$_SERVER`, `$_ENV` and `getenv()`, keeps a user-provided value, and falls back to the runtime directory, so a plain `MicroKernelTrait` kernel writes cache and logs outside the read-only archive; the e2e app no longer overrides those paths ([#916](https://github.com/crazy-goat/workerman-bundle/issues/916))
 - `docs/build-packaging.md` no longer claims the PCRE limits for `build.exclude_patterns` are set around every `preg_match` call (they are set once per filtering pass since #568), and `docs/security.md` gains a ReDoS section for exclude patterns (#1196)
 - `bin/docker-test-worktree` now works in a real linked git worktree: it mounts the repository's common `.git` dir (from `git rev-parse --git-common-dir`, resolved when relative, with the caller's git environment cleared) read-only at its host path so `git ls-files` succeeds in the container, removes the whole `var/cache/<env>` (all envs, not only the workerman config cache) before and after a run (also on failure), refuses a symlinked `var/cache` and removes a symlinked env dir as a link so cleanup never follows it outside the worktree, and the image reuses an existing group when the host GID is taken (macOS GID 20), so `groupadd` no longer fails (#867)
 - `UtilsTest` now restores the SIGUSR1 handler it saved instead of resetting it to `SIG_DFL`, and its `tearDown()` asserts that the bootstrap's `SIG_IGN` guard is still in place, so a later test that sends SIGUSR1 can no longer kill PHPUnit under a random test order ([#915](https://github.com/crazy-goat/workerman-bundle/issues/915))
+- `bin/docker-test-worktree` now parses its arguments before touching Docker: `--help` works without Docker installed, the image auto-build runs after the worktree is resolved and the port overrides are validated, and it builds the requested worktree instead of the caller's directory, refusing clearly when the worktree has no `Dockerfile` (#1161)
 
 ## [0.32.0] - 2026-11-06
 
