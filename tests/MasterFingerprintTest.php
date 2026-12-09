@@ -528,11 +528,6 @@ final class MasterFingerprintFailureStreamWrapper
     {
         self::$unlinkedPaths[] = $path;
         self::$streamEvents[] = ['unlink', $path];
-
-        if (self::$unlinkFails) {
-            return false;
-        }
-
-        return true;
+        return !self::$unlinkFails;
     }
 }
