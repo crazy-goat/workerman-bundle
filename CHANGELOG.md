@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `MasterFingerprintTest` now verifies that the code closes the stream before it removes the temporary file. (#1177)
+
 ### Fixed
 
 - `Runner::getCacheDir()` now initializes the kernel before it reads `APP_CACHE_DIR`. It uses the value that the kernel factory sets. (#1166)
