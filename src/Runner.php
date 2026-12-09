@@ -420,8 +420,10 @@ readonly class Runner implements RunnerInterface
 
     private function getCacheDir(): string
     {
+        $environment = $this->kernelFactory->getEnvironment();
+
         if (isset($_SERVER['APP_CACHE_DIR']) && $_SERVER['APP_CACHE_DIR'] !== '') {
-            return $_SERVER['APP_CACHE_DIR'] . '/' . $this->kernelFactory->getEnvironment();
+            return $_SERVER['APP_CACHE_DIR'] . '/' . $environment;
         }
 
         return $this->kernelFactory->getCacheDir();
