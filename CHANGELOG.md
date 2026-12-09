@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `MasterFingerprint::writeTo()` now names the temporary file in the exception and error log if it cannot rename or remove the file. (#1176)
+
 ## [0.33.0] - 2026-12-03
 
 ### Added
