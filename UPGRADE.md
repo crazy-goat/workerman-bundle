@@ -24,6 +24,31 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Unreleased
+
+### `Runner` throws `CacheWarmupException` if the cache re-warm fails
+
+`Runner::run()` now throws `CacheWarmupException` if the cache re-warm fails after an environment change ([#1040](https://github.com/crazy-goat/workerman-bundle/issues/1040)). It keeps the original failure as the previous exception. Catch `WorkermanExceptionInterface` to handle this failure with other bundle exceptions. An existing `\RuntimeException` catch still works.
+
+---
+
+## Upgrading to 0.33
+
+### Workerman 5.2 or newer is required
+
+The bundle now requires `workerman/workerman: ^5.2` instead of `^5.0`.
+Workerman 5.1.4 added the 10 MB `workerman.log` cut-off
+(`Worker::$logFileMaxSize`) that the logging and deployment docs describe, and
+CI tests the 5.2 line. A Workerman 5.0.x install therefore behaved differently
+from what the docs promised, and no test covered it.
+
+**Migration:** run `composer update workerman/workerman` and make sure the
+installed version is 5.2 or newer. If you pinned Workerman below 5.2 in your
+own `composer.json`, raise the constraint. There is no code change on your
+side; the bundle only calls APIs that exist in 5.2.
+
+---
+
 ## Upgrading to 0.32
 
 ### WebSocket listeners are rejected
@@ -134,6 +159,10 @@ public function shouldReboot(): bool
 ### `Runner::warmUpCache()` now throws `CacheWarmupException` instead of bare `\RuntimeException`
 
 `Runner::warmUpCache()` previously threw a bare `\RuntimeException` on all seven failure paths (fork failure, waitpid failure, timeout, unexpected status, SIGTERM failure, unexpected signal, non-zero exit). It now throws `CacheWarmupException` ([#816](https://github.com/crazy-goat/workerman-bundle/issues/816)). The new type extends `KernelException` → `WorkermanException` → `\RuntimeException`, so callers catching `\RuntimeException` are unaffected; callers catching `WorkermanExceptionInterface` now cover these paths too.
+
+### `Runner::checkStaticRoots()` now throws `InvalidStaticRootException` instead of bare `\RuntimeException`
+
+`Runner::checkStaticRoots()` previously threw a bare `\RuntimeException` when a configured static files root directory did not exist. It now throws `InvalidStaticRootException` ([#1041](https://github.com/crazy-goat/workerman-bundle/issues/1041)). The new type extends `KernelException` → `WorkermanException` → `\RuntimeException`, so callers catching `\RuntimeException` are unaffected; callers catching `WorkermanExceptionInterface` now cover this path too.
 
 ---
 
@@ -564,7 +593,7 @@ use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 | Before                          | After                                                |
 |---------------------------------|------------------------------------------------------|
 | `\InvalidArgumentException`     | `FileUploadValidationException`, `InvalidTriggerException`, `InvalidCronExpressionException`, `InvalidMiddlewareException`, `StaticFileMiddlewareException`, `MalformedRequestException`, `InvalidCacheWarmupTimeoutException` |
-| `\RuntimeException`             | `KernelCreationException`, `InvalidCacheDirectoryException`, `CacheWarmupException`, `SfxExtractionException`, `UnsupportedListenSchemeException`  |
+| `\RuntimeException`             | `KernelCreationException`, `InvalidCacheDirectoryException`, `CacheWarmupException`, `SfxExtractionException`, `UnsupportedListenSchemeException`, `InvalidStaticRootException`  |
 | `\LogicException`               | `InvalidCronExpressionException` (extends `\InvalidArgumentException`) |
 
 **Exception hierarchy:**
@@ -582,7 +611,8 @@ WorkermanExceptionInterface
 │   ├── KernelException
 │   │   ├── KernelCreationException
 │   │   ├── InvalidCacheDirectoryException
-│   │   └── CacheWarmupException
+│   │   ├── CacheWarmupException
+│   │   └── InvalidStaticRootException
 │   └── UnsupportedListenSchemeException
 ├── SfxExtractionException (extends \RuntimeException)
 ├── ValidationException (extends \InvalidArgumentException)
