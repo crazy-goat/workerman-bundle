@@ -207,9 +207,6 @@ final class UtilsTest extends TestCase
         $warningRaised = false;
         \set_error_handler(
             static function (int $errno) use (&$warningRaised): bool {
-                // DEC-017: the failure path must use error_log(), never
-                // trigger_error(E_USER_WARNING), so no error handler may
-                // fire on either path.
                 if ($errno === \E_USER_WARNING) {
                     $warningRaised = true;
                 }

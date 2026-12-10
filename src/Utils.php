@@ -99,27 +99,6 @@ final class Utils
         return \DIRECTORY_SEPARATOR !== '/';
     }
 
-    /**
-     * Gracefully reload worker processes by sending SIGUSR1.
-     *
-     * Call this method from application code to trigger a hot reload of all
-     * worker processes. This is useful after deploying new code or when a
-     * runtime condition (e.g., memory pressure, config change) requires a
-     * clean worker state.
-     *
-     * @api
-     *
-     * @param bool $reloadAllWorkers When true, SIGUSR1 is sent to the parent
-     *                               process, which reloads all workers. When
-     *                               false (default), only the current process
-     *                               is signalled.
-     *
-     * @return bool True when the signal was delivered. False when
-     *              posix_kill() could not signal the target process (dead
-     *              or unpermitted parent). A failed signal is reported with
-     *              error_log() so the reload is never silent; reload stays
-     *              best-effort and never throws.
-     */
     public static function reload(bool $reloadAllWorkers = false): bool
     {
         $pid = $reloadAllWorkers ? posix_getppid() : posix_getpid();
