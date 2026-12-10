@@ -1096,7 +1096,7 @@ final class StaticFilesMiddlewareTest extends TestCase
         }
     }
 
-    public function testAllowlistFastPathRejectsDisallowedExtensionBeforeFilesystemProbe(): void
+    public function testAllowlistMismatchFallsThroughWhenNoFileExists(): void
     {
         $middleware = new StaticFilesMiddleware($this->rootDirectory, ['css']);
         $nextCalled = false;
@@ -1106,8 +1106,8 @@ final class StaticFilesMiddlewareTest extends TestCase
             return new Response(200);
         });
 
-        self::assertFalse($nextCalled);
-        self::assertSame(404, $response->getStatusCode());
+        self::assertTrue($nextCalled);
+        self::assertSame(200, $response->getStatusCode());
 
         $mismatch = new \ReflectionMethod($middleware, 'isAllowlistExtensionMismatch');
         self::assertFalse($mismatch->invoke($middleware, '/assets/image.css'));
@@ -1117,6 +1117,23 @@ final class StaticFilesMiddlewareTest extends TestCase
         self::assertFalse($mismatch->invoke($middleware, '/assets/'));
         self::assertFalse($mismatch->invoke($middleware, "/assets/invalid\0.png"));
         self::assertFalse($mismatch->invoke($middleware, '/assets/invalid%00.png'));
+    }
+
+    public function testAllowlistMismatchDoesNotShadowAppRoutes(): void
+    {
+        $middleware = new StaticFilesMiddleware($this->rootDirectory, ['css', 'js', 'png']);
+
+        foreach (['/sitemap.xml', '/feed.json', '/api/export.csv', '/users/john.doe'] as $path) {
+            $nextCalled = false;
+            $response = $middleware($this->createRequest($path), static function (Request $request) use (&$nextCalled): Response {
+                $nextCalled = true;
+
+                return new Response(200);
+            });
+
+            self::assertTrue($nextCalled, "Next should be called for $path");
+            self::assertSame(200, $response->getStatusCode(), "App route $path should not get 404");
+        }
     }
 
     public function testAllowlistFastPathDoesNotChangeDirectoryComponentSemantics(): void

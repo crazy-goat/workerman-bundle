@@ -86,7 +86,12 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         }
 
         if ($this->isAllowlistExtensionMismatch($request->path())) {
-            return new Response(404);
+            $filePath = $this->getPublicPathFile($request);
+            if ($filePath !== false && is_file($filePath)) {
+                return new Response(404);
+            }
+
+            return $next($request);
         }
 
         $filePath = $this->getPublicPathFile($request);
