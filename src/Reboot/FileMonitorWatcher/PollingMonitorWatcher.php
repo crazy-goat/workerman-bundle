@@ -15,19 +15,6 @@ class PollingMonitorWatcher extends FileMonitorWatcher
      */
     private array $iterators = [];
 
-    /**
-     * Position of the source dir the next tick starts at.
-     *
-     * A tick that runs out of budget parks the iterator of the dir it
-     * stopped in; the next tick resumes at that dir instead of
-     * restarting at the first dir. Without this, a first dir that fills
-     * the budget on its own is re-scanned on every tick and later dirs
-     * starve — their parked iterators never get another turn.
-     *
-     * This is a position into the source-dir list, not a dir key: the
-     * parent constructor filters out non-existent dirs, so the keys of
-     * $sourceDir may not be sequential.
-     */
     private int $sweepStart = 0;
 
     /**
@@ -65,9 +52,6 @@ class PollingMonitorWatcher extends FileMonitorWatcher
         $dirKeys = \array_keys($this->sourceDir);
         $dirCount = \count($dirKeys);
 
-        // Visit the dirs in rotated order, starting at the dir the
-        // previous tick stopped in, so a later dir is reached even when
-        // an earlier dir fills the per-tick budget on its own.
         for ($offset = 0; $offset < $dirCount; $offset++) {
             $dirIdx = $dirKeys[($this->sweepStart + $offset) % $dirCount];
             $dir = $this->sourceDir[$dirIdx];
@@ -86,8 +70,6 @@ class PollingMonitorWatcher extends FileMonitorWatcher
                 while ($iterator->valid()) {
                     $filesProcessed++;
                     if ($filesProcessed > $this->maxFilesPerTick) {
-                        // Park the sweep here: the next tick resumes at
-                        // this dir instead of re-scanning earlier dirs.
                         $this->sweepStart = ($this->sweepStart + $offset) % $dirCount;
 
                         return;
@@ -125,8 +107,6 @@ class PollingMonitorWatcher extends FileMonitorWatcher
             unset($this->iterators[$dirIdx]);
         }
 
-        // Every dir was visited: the sweep is complete, so the next tick
-        // starts a fresh sweep at the first dir again.
         $this->sweepStart = 0;
     }
 
