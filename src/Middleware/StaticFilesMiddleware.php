@@ -86,10 +86,6 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         }
 
         if ($this->isAllowlistExtensionMismatch($request->path())) {
-            // Fail open (DEC-013): the prefilter must never shadow an app
-            // route. Only answer 404 when the path resolves to an existing
-            // file; a disallowed extension with no file on disk falls
-            // through to the application (issue #1118).
             $filePath = $this->getPublicPathFile($request);
             if ($filePath !== false && is_file($filePath)) {
                 return new Response(404);

@@ -1098,10 +1098,6 @@ final class StaticFilesMiddlewareTest extends TestCase
 
     public function testAllowlistMismatchFallsThroughWhenNoFileExists(): void
     {
-        // Issue #1118: a disallowed extension with no file on disk must not
-        // shadow an app route — the request falls through to the application
-        // instead of answering 404. An existing disallowed file still gets
-        // 404 (see testAllowedExtensionsWhitelistBlocking).
         $middleware = new StaticFilesMiddleware($this->rootDirectory, ['css']);
         $nextCalled = false;
         $response = $middleware($this->createRequest('/assets/image.png'), static function (Request $request) use (&$nextCalled): Response {
@@ -1125,9 +1121,6 @@ final class StaticFilesMiddlewareTest extends TestCase
 
     public function testAllowlistMismatchDoesNotShadowAppRoutes(): void
     {
-        // Issue #1118 repro: with an allowlist of css/js/png and no files on
-        // disk, app routes carrying a disallowed extension must reach the
-        // application instead of receiving a bare 404.
         $middleware = new StaticFilesMiddleware($this->rootDirectory, ['css', 'js', 'png']);
 
         foreach (['/sitemap.xml', '/feed.json', '/api/export.csv', '/users/john.doe'] as $path) {
