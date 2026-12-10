@@ -424,12 +424,6 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertTrue($this->connection->context->responseSentDirectly);
     }
 
-    /**
-     * Issue #1114: a 304 StreamedResponse must send only the head — no
-     * Transfer-Encoding: chunked, no chunks, no chunked terminator — and
-     * must never execute the stream callback. RFC 9112 §6.3: a 304 response
-     * ends at the first blank line after the headers and has no body.
-     */
     public function testBodylessStatus304SendsHeadOnlyWithNoTransferEncoding(): void
     {
         $this->connection->context = new \stdClass();
@@ -466,12 +460,6 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertTrue($this->connection->context->responseSentDirectly);
     }
 
-    /**
-     * Issue #1114: a 204 StreamedResponse must send only the head — no
-     * Transfer-Encoding: chunked (RFC 9112 §6.1 forbids it in a 204
-     * response), no chunks, no chunked terminator — and must never execute
-     * the stream callback.
-     */
     public function testBodylessStatus204SendsHeadOnlyWithNoTransferEncoding(): void
     {
         $this->connection->context = new \stdClass();
@@ -508,13 +496,6 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertTrue($this->connection->context->responseSentDirectly);
     }
 
-    /**
-     * Issue #621: an HTTP/1.1 streamed response to a client that sent
-     * `Connection: close` must echo `Connection: close` in the head (alongside
-     * `Transfer-Encoding: chunked`). The socket is closed anyway by
-     * HttpRequestHandler::shouldCloseConnection(); this is protocol-politeness
-     * so a close-delimited client gets an explicit signal beyond EOF.
-     */
     public function testConvertHttp11WithShouldCloseEchoesConnectionClose(): void
     {
         $this->connection->context = new \stdClass();
