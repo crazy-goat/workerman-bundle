@@ -1233,19 +1233,8 @@ final class BinaryFileResponseStrategyTest extends TestCase
         }
     }
 
-    /**
-     * The X-Accel-Redirect hand-off is the x-accel-redirect case of the
-     * sendfile branch in prepare(): with an X-Accel-Mapping the file path is
-     * rewritten to a URI the front-end server serves, maxlen becomes 0, and
-     * Workerman must send neither the bytes nor a 404 for a file it never
-     * opens, keeping the prepared Content-Length over the empty body
-     * (issue #1034).
-     */
     public function testXAccelRedirectResponseHandsTheFileOverWithoutSendingIt(): void
     {
-        // trustXSendfileTypeHeader() is a one-way static flag with no public
-        // reset, so restore it after the test to keep the rest of the suite on
-        // the default.
         $flag = new \ReflectionProperty(BinaryFileResponse::class, 'trustXSendfileTypeHeader');
         $previous = $flag->getValue();
 
@@ -1288,11 +1277,6 @@ final class BinaryFileResponseStrategyTest extends TestCase
         }
     }
 
-    /**
-     * prepare() throws when X-Sendfile-Type is x-accel-redirect but no
-     * X-Accel-Mapping is present: without a mapping no valid URI can be
-     * produced for the front-end server (issue #1034).
-     */
     public function testXAccelRedirectWithoutMappingThrowsLogicException(): void
     {
         $flag = new \ReflectionProperty(BinaryFileResponse::class, 'trustXSendfileTypeHeader');
@@ -1313,12 +1297,6 @@ final class BinaryFileResponseStrategyTest extends TestCase
         }
     }
 
-    /**
-     * A 103 (Early Hints) must not carry a body. prepare() takes the early
-     * return for informational statuses (maxlen = 0, Content-Length removed),
-     * so the strategy must emit a bodyless response with Content-Length: 0
-     * and never call withFile() (issue #1034).
-     */
     public function testEarlyHintsResponseSendsNoFileAndNoBody(): void
     {
         $strategy = new BinaryFileResponseStrategy();
@@ -1341,12 +1319,6 @@ final class BinaryFileResponseStrategyTest extends TestCase
         $this->assertSame('', explode("\r\n\r\n", $wire, 2)[1] ?? '', 'a 103 must not emit a body');
     }
 
-    /**
-     * deleteFileAfterSend on a bodyless response deletes the file immediately,
-     * exactly like the HEAD path: no bytes are buffered, so the onBufferDrain
-     * cleanup would never fire and the file would leak on a keep-alive
-     * connection (issue #948).
-     */
     public function testBodylessResponseWithDeleteFileAfterSendDeletesImmediately(): void
     {
         $strategy = new BinaryFileResponseStrategy();
