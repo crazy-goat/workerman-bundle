@@ -210,16 +210,6 @@ final readonly class ProcessInspector
     }
 
     /**
-     * Read the UID of the given PID via `ps -o uid= -p <pid>` on
-     * non-Linux POSIX.
-     *
-     * Returns the target process UID, or null when it cannot be
-     * determined (process gone, unparseable output, or `ps`
-     * unavailable). The caller falls back to the current process UID
-     * in that case — the documented availability-over-strictness
-     * trade-off for hosts with `exec()` disabled — so a null here
-     * never silently becomes a match on its own.
-     *
      * @phpstan-impure
      */
     private function readUidViaPs(int $pid): ?int
@@ -275,12 +265,6 @@ final readonly class ProcessInspector
     }
 
     /**
-     * Read the parent PID via `ps -o ppid= -p <pid>` on non-Linux POSIX.
-     *
-     * Returns 0 when the PPID cannot be determined (process gone,
-     * unreadable, or `ps` unavailable) — the caller treats 0 as "no parent"
-     * and fails closed.
-     *
      * @phpstan-impure
      */
     private function readParentPidViaPs(int $pid): int

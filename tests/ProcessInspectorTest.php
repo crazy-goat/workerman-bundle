@@ -1669,11 +1669,6 @@ PHP;
         );
     }
 
-    /**
-     * Issue #1188: the non-Linux fingerprint check must compare the UID
-     * of the target PID (read via `ps -o uid=`), not the caller's own
-     * UID. The exact `ps` argv is pinned, like the other call sites.
-     */
     public function testMatchesFingerprintNonLinuxReturnsTrueForMatchingTargetUid(): void
     {
         $pid = $this->currentPid();
@@ -1696,11 +1691,6 @@ PHP;
         ], $calls);
     }
 
-    /**
-     * Issue #1188: a different process that reused the recorded PID and
-     * runs under another UID must not match the fingerprint. Before the
-     * fix the caller's own UID was compared, so this case matched.
-     */
     public function testMatchesFingerprintNonLinuxReturnsFalseForDifferentTargetUid(): void
     {
         $pid = $this->currentPid();
@@ -1717,12 +1707,6 @@ PHP;
         );
     }
 
-    /**
-     * Issue #1188: when `ps` cannot read the target UID, the check falls
-     * back to the current process UID — the documented
-     * availability-over-strictness trade-off for hosts with `exec()`
-     * disabled. The fallback still refuses a UID mismatch.
-     */
     public function testMatchesFingerprintNonLinuxFallsBackToCallerUidWhenTargetUidUnreadable(): void
     {
         $pid = $this->currentPid();
@@ -1743,15 +1727,6 @@ PHP;
         );
     }
 
-    /**
-     * Deliberate trade-off, pinned on purpose: on non-Linux POSIX an
-     * unavailable `ps`/`exec()` is treated as "alive", and the only UID the
-     * code can compare is the current process's. Identity is therefore
-     * unverifiable, but refusing here would make `stop` unable to signal a
-     * live master on hosts where `exec()` is disabled. The callers accept
-     * this availability-over-strictness choice; the check is not silently
-     * untested.
-     */
     public function testMatchesFingerprintNonLinuxTreatsMissingPsAsMatchByDesign(): void
     {
         $pid = $this->currentPid();
