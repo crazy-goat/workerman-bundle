@@ -291,12 +291,6 @@ final class RequestConverterTest extends TestCase
         }
     }
 
-    /**
-     * Issue #1111: nested multipart fields (f[name][x], f[tmp_name][x], ...)
-     * make the file entry's leaves arrays, not scalars. That must raise a
-     * client-input FileUploadValidationException, not an uncaught TypeError
-     * from UploadedFile::__construct().
-     */
     public function testNestedFileFieldLeavesThrowFileUploadValidationException(): void
     {
         $tmpFile = $this->createTempFile('test content');

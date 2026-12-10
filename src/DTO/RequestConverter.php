@@ -394,13 +394,8 @@ final class RequestConverter
     }
 
     /**
-     * Convert a single file entry array to an UploadedFile, after asserting
-     * all required fields are present and have the expected scalar types.
-     *
-     * @param string               $fieldName The form field name
-     * @param array<string, mixed> $file      The file entry array
-     *
-     * @throws FileUploadValidationException if required fields are missing or mistyped
+     * @param array<string, mixed> $file
+     * @throws FileUploadValidationException
      */
     private static function processFileEntry(string $fieldName, array $file): UploadedFile
     {
