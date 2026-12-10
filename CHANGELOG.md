@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `StaticFilesMiddleware` now decodes the request path once with `rawurldecode()` before lookup, so percent-encoded file names (`/hello%20world.txt`, percent-encoded UTF-8 names) are served instead of falling through to the application with a 404; `%2e%2e`, `%00` and double-encoded sequences are still blocked by the existing guards (#905)
 - `Runner` now refreshes the configuration cache after a change to a tracked environment variable, even if Symfony already built the container. (#1037)
 - `Runner::getCacheDir()` now initializes the kernel before it reads `APP_CACHE_DIR`. It uses the value that the kernel factory sets. (#1166)
 - `MasterFingerprint::writeTo()` now names the temporary file in the exception and error log if it cannot rename or remove the file. (#1176)
