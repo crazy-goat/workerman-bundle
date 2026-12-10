@@ -15,6 +15,8 @@ class PollingMonitorWatcher extends FileMonitorWatcher
      */
     private array $iterators = [];
 
+    private int $sweepStart = 0;
+
     /**
      * @param string[] $sourceDir
      * @param string[] $filePattern
@@ -47,8 +49,12 @@ class PollingMonitorWatcher extends FileMonitorWatcher
     private function checkFileSystemChanges(): void
     {
         $filesProcessed = 0;
+        $dirKeys = \array_keys($this->sourceDir);
+        $dirCount = \count($dirKeys);
 
-        foreach ($this->sourceDir as $dirIdx => $dir) {
+        for ($offset = 0; $offset < $dirCount; $offset++) {
+            $dirIdx = $dirKeys[($this->sweepStart + $offset) % $dirCount];
+            $dir = $this->sourceDir[$dirIdx];
             $iterator = $this->iterators[$dirIdx] ?? null;
             if ($iterator === null) {
                 $iterator = $this->createRecursiveIterator(
@@ -64,6 +70,8 @@ class PollingMonitorWatcher extends FileMonitorWatcher
                 while ($iterator->valid()) {
                     $filesProcessed++;
                     if ($filesProcessed > $this->maxFilesPerTick) {
+                        $this->sweepStart = ($this->sweepStart + $offset) % $dirCount;
+
                         return;
                     }
 
@@ -98,10 +106,13 @@ class PollingMonitorWatcher extends FileMonitorWatcher
 
             unset($this->iterators[$dirIdx]);
         }
+
+        $this->sweepStart = 0;
     }
 
     private function resetSweep(): void
     {
         $this->iterators = [];
+        $this->sweepStart = 0;
     }
 }
