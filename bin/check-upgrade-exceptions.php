@@ -194,19 +194,12 @@ function checkUpgradeExceptionsParseNamedTypes(string $path): array
         }
     }
 
-    // `use` imports, `catch` clauses and `new` instantiations in the PHP
-    // examples. A `use X as Y;` alias (issue #1105) names X, not the
-    // local alias Y, so the alias is allowed after the type.
     if (preg_match_all('/^\h*use\s+(?!function\s|const\s)((?:[A-Za-z_][A-Za-z0-9_]*\\\\)*[A-Za-z_][A-Za-z0-9_]*Exception)(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?\s*;/m', $scope, $uses)) {
         foreach ($uses[1] as $name) {
             checkUpgradeExceptionsAddNamedType($names, $name);
         }
     }
 
-    // Every type of a multi-catch clause (`catch (A | B $e)`, issue #1105)
-    // is checked, not just the first: the whole clause is captured and
-    // each type inside it is recorded. A single-type clause re-records
-    // the same name, which is harmless (set semantics).
     if (preg_match_all('/\bcatch\s*\(([^)]*)\)/', $scope, $catchGroups)) {
         foreach ($catchGroups[1] as $group) {
             if (preg_match_all('/(\\\\?[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*Exception)\b/', $group, $catches)) {
@@ -241,8 +234,6 @@ function checkUpgradeExceptionsAddNamedType(array &$names, string $name): void
             return;
         }
     } elseif (str_starts_with(ltrim($name), '\\')) {
-        // A leading-backslash name with no namespace is a global type
-        // (PHP built-ins like `\InvalidArgumentException`).
         return;
     }
 
