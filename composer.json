@@ -42,18 +42,19 @@
         "symfony/http-kernel": "^6.4|^7.0|^8.0",
         "symfony/runtime": "^6.4|^7.0|^8.0",
         "symfony/service-contracts": "^2.5|^3.0",
-        "workerman/workerman": "^5.0"
+        "workerman/workerman": "^5.2"
     },
     "require-dev": {
         "dragonmantank/cron-expression": "^3.4",
         "guzzlehttp/guzzle": "^8.2",
         "php-cs-fixer/shim": "^3.75",
         "phpbench/phpbench": "^1.2",
-        "phpstan/phpstan": "2.2.16",
+        "phpstan/phpstan": "2.3.1",
         "phpunit/phpunit": "^10.4",
         "rector/rector": "2.6.2",
         "symfony/framework-bundle": "^6.4|^7.0|^8.0",
-        "symfony/yaml": "^6.4|^7.0|^8.0"
+        "symfony/yaml": "^6.4|^7.0|^8.0",
+        "tomasvotruba/cognitive-complexity": "1.3.0"
     },
     "suggest": {
         "ext-event": "For better performance",
@@ -88,15 +89,18 @@
     "scripts": {
         "test": [
             "APP_RUNTIME=CrazyGoat\\\\WorkermanBundle\\\\Runtime php tests/App/index.php restart -d",
-            "php bin/wait-for-ports.php 8888 9999",
+            "php bin/wait-for-test-ports.php",
             "php -d phar.readonly=0 vendor/bin/phpunit --no-coverage",
             "APP_RUNTIME=CrazyGoat\\\\WorkermanBundle\\\\Runtime php tests/App/index.php stop"
         ],
         "test:coverage": [
-            "APP_RUNTIME=CrazyGoat\\\\WorkermanBundle\\\\Runtime php tests/App/index.php restart -d",
-            "php bin/wait-for-ports.php 8888 9999",
-            "php -d phar.readonly=0 vendor/bin/phpunit --coverage-clover var/coverage.xml",
-            "APP_RUNTIME=CrazyGoat\\\\WorkermanBundle\\\\Runtime php tests/App/index.php stop"
+            "APP_RUNTIME=CrazyGoat\\\\WorkermanBundle\\\\Runtime php tests/App/index.php stop",
+            "rm -rf var/coverage-subprocess",
+            "WMB_SUBPROCESS_COVERAGE_DIR=var/coverage-subprocess APP_RUNTIME=CrazyGoat\\\\WorkermanBundle\\\\Runtime php tests/App/index.php start -d",
+            "php bin/wait-for-test-ports.php",
+            "WMB_SUBPROCESS_COVERAGE_DIR=var/coverage-subprocess php -d phar.readonly=0 vendor/bin/phpunit --coverage-clover var/coverage.xml --coverage-php var/coverage-main.cov",
+            "APP_RUNTIME=CrazyGoat\\\\WorkermanBundle\\\\Runtime php tests/App/index.php stop",
+            "php bin/merge-coverage.php var/coverage-main.cov var/coverage-subprocess var/coverage.xml"
         ],
         "coverage:check": [
             "php bin/check-coverage.php var/coverage.xml 80.0"
@@ -122,7 +126,7 @@
         "test:build:phar": [
             "@php -d phar.readonly=0 tests/build-phar-e2e-test.php"
         ],
-        "test:build:bin": [
+        "test:build:bin:options": [
             "@php -d phar.readonly=0 vendor/bin/phpunit --filter='BuildBin' tests/Command/"
         ],
         "bench": [

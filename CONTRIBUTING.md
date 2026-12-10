@@ -10,7 +10,7 @@ required status check is **`ci-ok`**. It aggregates the CI jobs:
 - **lint** - `bin/lint.sh`: PHP-CS-Fixer, PHPStan, Rector, the knowledge-base,
   CHANGELOG, exception-usage and upgrade-exceptions checks, `shellcheck`, `hadolint`, `composer validate`
   and `composer audit`
-- **tests** - PHPUnit across PHP (8.2-8.5) and Symfony (6.4-8.0) versions, plus the
+- **tests** - PHPUnit across PHP (8.2-8.5) and Symfony (6.4-8.1) versions, plus the
   root-only permission tests
 - **docs** - CHANGELOG shape, English-only Markdown, relative links
 
@@ -61,11 +61,12 @@ The installer asks git where the hooks folder is (`git rev-parse --git-path hook
    ```
 
    Note: `composer test` boots a real Workerman daemon binding ports **8888**, **9999**
-   and **9991** for end-to-end HTTP tests. The port numbers are hardcoded in
-   `tests/App/Kernel.php` and cannot be overridden via environment variables.
-   The listen **address** can be overridden with `WMB_LISTEN_ADDR`
-   (default `127.0.0.1`) — see ["Parallel test runs across git
-   worktrees"](#parallel-test-runs-across-git-worktrees).
+   and **9991** by default for end-to-end HTTP tests. Override them with
+   `WMB_PORT_HTTP`, `WMB_PORT_SECOND` and `WMB_PORT_THIRD` (1..65535); the defaults
+   and the resolution live in `tests/App/TestPorts.php`, which the kernel,
+   bootstrap and every test client share. The listen **address** can be overridden
+   with `WMB_LISTEN_ADDR` (default `127.0.0.1`) — see ["Parallel test runs across
+   git worktrees"](#parallel-test-runs-across-git-worktrees).
 
    To run the suite with code coverage locally, you need a coverage driver such
    as PCOV or Xdebug installed and enabled:
@@ -78,9 +79,14 @@ The installer asks git where the hooks folder is (`git rev-parse --git-path hook
    `coverage:check` parses it to enforce the line-coverage threshold (**80%**),
    defined once in `composer.json`. CI runs the same check with PCOV on the
    PHP 8.2 / Symfony 6.4 matrix leg, so the gate is reproducible locally.
+   Fixture runners and the test daemon are separate processes: when a coverage
+   run is active they write serialized coverage to `var/coverage-subprocess/`,
+   and `bin/merge-coverage.php` merges it into the same Clover report before the
+   threshold check.
 
    > **Troubleshooting "Address already in use"**
    > - Find the process occupying the port: `lsof -i :8888` or `ss -tlnp | grep 8888`
+   >   (replace the port with your `WMB_PORT_*` override when you use one)
    > - Stop the conflicting service or kill the process (e.g. `kill <PID>`)
    > - If a previous test run was interrupted, a Workerman daemon may still be
    >   running in the background. Stop it manually:
@@ -197,25 +203,60 @@ bin/docker-test test:coverage      # composer test:coverage
 bin/docker-test coverage:check     # composer coverage:check
 ```
 
-The test daemon binds ports **8888**, **9999** and **9991** inside the
-container on `127.0.0.1` — no `-p` port forwarding is needed. The `@requires
-extension inotify` tests use the container's own `/tmp`, not the bind mount,
-so they work as on CI.
+The test daemon binds ports **8888**, **9999** and **9991** by default inside
+the container on `127.0.0.1` — no `-p` port forwarding is needed. This helper
+does not forward host `WMB_PORT_*` overrides, so it always uses the defaults
+inside; host runs and `bin/docker-test-worktree` accept and forward them. The
+`#[RequiresPhpExtension('inotify')]` tests use the container's own `/tmp`, not the
+bind mount, so they work as on CI.
+
+#### Live-server skips
+
+A test that needs the running test daemon skips when the daemon is down, so a
+targeted local run still works. CI sets `WORKERMAN_REQUIRE_LIVE_SERVER=1`, which
+turns the same condition into a failure: a daemon that dies mid-run can no
+longer leave the suite green. Other skips are platform- or privilege-gated
+(Darwin/Windows-only tests, root-only cache tests, inotify/`shell_exec`
+negatives, `phar.readonly` when the run does not pass `-d phar.readonly=0`);
+`phpunit --display-skipped` lists them.
 
 #### Parallel test runs across git worktrees
 
-Because the daemon and phpunit run **inside the same container**, each
-container gets its own network namespace — its own loopback. `127.0.0.1:8888`
-in container A is a different stack from `127.0.0.1:8888` in container B, so
-N parallel worktree containers are collision-free by construction: no `-p`
-publishing, no code change. Build the image once (it is source-agnostic;
-source is bind-mounted) and run one container per worktree:
+There are two supported ways to run worktrees in parallel.
+
+**On the host**, give every worktree its own port set. The defaults stay
+8888/9999/9991, so the first worktree needs no changes; start the second with
+all three overrides:
+
+```bash
+WMB_PORT_HTTP=18888 WMB_PORT_SECOND=19999 WMB_PORT_THIRD=19991 composer test
+```
+
+Each worktree has its own `var/` (daemon PID file, config cache), so only the
+ports are shared. The helper resolves the same variables for the daemon, the
+wait script and every test client.
+
+**In containers**, each run gets its own network namespace — its own loopback.
+`127.0.0.1:8888` in container A is a different stack from `127.0.0.1:8888` in
+container B, so N parallel worktree containers are collision-free by
+construction: no `-p` publishing, no code change. Build the image once (it is
+source-agnostic; source is bind-mounted) and run one container per worktree:
 
 ```bash
 bin/docker-test-worktree ../wmb-feature
 bin/docker-test-worktree ../wmb-bugfix      # run these concurrently,
 bin/docker-test-worktree ../wmb-refactor    # no port clashes possible
 ```
+
+A linked worktree's `.git` is a file pointing at the main checkout's
+`.git/worktrees/<name>`, outside the bind mount. The helper mounts that common
+git directory read-only at its host path inside the container, so tests that
+shell out to `git ls-files` (`MarkdownLinkTest`, `LintScopeTest`) work. It also
+removes every `var/cache/<env>` (whole env, including the kernel container
+cache) before and after a run, so a container-written cache cannot poison the
+next host run. `var/cache` must be a real directory: the helper refuses a
+symlinked one, so cleanup cannot follow it outside the worktree; a symlinked
+`var/cache/<env>` is removed as a link and its target survives.
 
 Two rules keep parallel runs safe:
 
@@ -234,17 +275,18 @@ worktree, so concurrent runs never fight over a name.
 
 To `curl` a worktree's test server from the host for manual debugging, use
 the ephemeral publish flow: `bin/docker-test-worktree <path> --publish`
-starts **only the daemon** in a detached container with
-`-p 127.0.0.1::8888 -p 127.0.0.1::9999 -p 127.0.0.1::9991`, so Docker assigns
-each container a random free host port — guaranteed unique even with several
-published containers running at once — prints the `docker port` mappings and
-blocks until you press Ctrl-C (which stops the daemon). Point curl at the
-printed host ports while it runs; the test suite is not executed in this mode.
-This requires the daemon to accept connections on the bridge interface, so the
-helper also sets `WMB_LISTEN_ADDR=0.0.0.0`; `tests/App/Kernel.php` reads it
-and falls back to `127.0.0.1` when unset, which keeps plain local runs and
-non-publish Docker runs byte-identical to before. Port **numbers** stay fixed
-— container network isolation removes any need to change them.
+starts **only the daemon** in a detached container with ephemeral host mappings
+for the three test ports (defaults `8888`/`9999`/`9991`, or the `WMB_PORT_*`
+values exported on the host), so Docker assigns each container a random free
+host port — guaranteed unique even with several published containers running
+at once — prints the `docker port` mappings and blocks until you press Ctrl-C
+(which stops the daemon). Point curl at the printed host ports while it runs;
+the test suite is not executed in this mode. This requires the daemon to
+accept connections on the bridge interface, so the helper also sets
+`WMB_LISTEN_ADDR=0.0.0.0`; `tests/App/TestPorts.php` reads it and falls back to
+`127.0.0.1` when unset, which keeps plain local runs and non-publish Docker
+runs byte-identical to before. Inside a container, network isolation removes
+any need to change the port numbers.
 
 Running many containers at once multiplies CPU/memory use; on constrained
 hosts cap it per container with e.g. `--cpus`/`--memory` via a plain
@@ -261,7 +303,7 @@ to `master`, on a weekly schedule (Monday 05:23 UTC), and on demand via `workflo
   Markdown file (links, anchors, fences) and `bin/lint.sh` checks `CHANGELOG.md`
 - **lint**: runs only `bin/lint.sh`. The scheduled run catches advisories published after a
   merge (`composer audit`) and dependency drift in the unpinned Symfony ranges
-- **tests**: PHPUnit across the supported PHP (8.2-8.5) and Symfony (6.4-8.0) matrix; the
+- **tests**: PHPUnit across the supported PHP (8.2-8.5) and Symfony (6.4-8.1) matrix; the
   PHP 8.2 / Symfony 6.4 leg also enforces the line-coverage threshold (80%, defined in
   `composer.json` -> `coverage:check`)
 - **tests-root-permissions**: the root-only `ConfigLoader` permission tests under `sudo`
@@ -276,7 +318,45 @@ Superseded pull-request runs are cancelled, but a `master` run is never cancelle
 - PHP 8.2+ syntax
 - Follow PSR-12 coding standards (enforced by PHP-CS-Fixer)
 - Static analysis with PHPStan level 8
+- Cognitive complexity is capped by PHPStan (`tomasvotruba/cognitive-complexity`, included explicitly in
+  `phpstan.neon.dist` because `phpstan/extension-installer` is not installed):
+  - the limits are `cognitive_complexity.function` and `cognitive_complexity.class` in `phpstan.neon.dist`
+    (currently 40 per function or method and 150 per class); a score equal to the limit passes
+  - the same limits apply to every analysed path (`src/`, `tests/`, `benchmarks/`, `bin/`, `tools/`)
+  - closures and arrow functions count into the enclosing function or method, so moving a branch into a
+    closure does not lower the score; extract a named function or method instead
+  - the limits only go down (#1198): a function over the limit is refactored, never excluded.
+    `tests/CognitiveComplexityGateTest.php` fails when:
+    - a limit is raised, or `phpstan.neon.dist` has a baseline, a `complexity.` ignore, or an include
+      other than the extension
+    - `phpstan.neon` or `phpstan.dist.neon` is tracked, because either one takes precedence over
+      `phpstan.neon.dist`
+    - a comment in an analysed PHP file can silence the rule: an `@phpstan-ignore` that names a
+      `complexity.` identifier, or an `@phpstan-ignore-next-line` / `@phpstan-ignore-line` whose line
+      holds a function, class or attribute (PHPStan treats text after these two as a comment, so they
+      silence every error on that line)
+    - other `@phpstan-ignore-next-line` uses (on a statement) are allowed; prefer
+      `@phpstan-ignore <identifier>`
 - Automated refactoring with Rector
+- No narrative comments (enforced by the custom PHP-CS-Fixer rule `CrazyGoat/no_narrative_comments` in
+  `tools/php-cs-fixer/`; `composer lint` reports a violation, `composer lint-fix` removes it):
+  - a docblock holds only tags, with no summary or description: `@param <type> $name`, `@param-out <type> $name`,
+    `@return <type>`, `@throws <Class>`, `@var <type> [$name]`, bare `@deprecated` and `@internal`, and
+    `@see <target>`; descriptions after a tag are removed, and a docblock left empty is removed
+  - `@phpstan-*`, `@psalm-*` and `@template*` tags are kept verbatim; write generics as `@phpstan-extends`,
+    `@phpstan-implements`, `@phpstan-method` or `@phpstan-property`, because the plain tags are removed
+  - `//`, `#` and `/* */` comments are removed unless they contain a tool directive: `@phpstan-ignore*`,
+    `@codeCoverageIgnore*`, `phpcs:` or `@psalm-suppress`
+  - explain intent with names, types and tests; put rationale in the issue, the pull request, `docs/` or
+    `docs/helpers/` instead of a comment
+  - PHPUnit and PHPBench metadata use attributes (`#[DataProvider]`, `#[RequiresPhpExtension]`,
+    `#[CoversClass]`, `#[Revs]`, `#[BeforeMethods]`, …), never doc annotations
+    (Rector's `PHPUnitSetList::ANNOTATIONS_TO_ATTRIBUTES` converts PHPUnit annotations in `composer lint-fix`;
+    the rule leaves a docblock with a PHPUnit or PHPBench annotation untouched, and
+    `tests/Tools/NoTestDocAnnotationsTest.php` fails until it is converted by hand)
+  - a typed tag whose type cannot be parsed makes `composer lint` fail; fix the type or use the
+    `@phpstan-` form of the tag
+  - a comment counts as a directive only when the directive starts it (`// @phpstan-ignore …`)
 
 ## Deprecation Policy
 

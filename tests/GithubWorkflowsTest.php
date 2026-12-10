@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
 
-/**
- * @coversNothing
- */
+#[CoversNothing]
 final class GithubWorkflowsTest extends TestCase
 {
     private const WORKFLOW_FILE = __DIR__ . '/../.github/workflows/tests.yaml';
@@ -93,14 +92,6 @@ final class GithubWorkflowsTest extends TestCase
         );
     }
 
-    /**
-     * Marking a draft ready and pushing a moment later once left two full
-     * matrices — eighteen legs — running against the same pull request, and
-     * nothing cancelled the one that was already obsolete. Since #597 the
-     * group is per-ref and cancellation applies to pull requests only: a
-     * push-triggered master run is never cancelled by a later run, so a
-     * post-merge failure stays visible.
-     */
     public function testASupersededRunIsCancelledInsteadOfFinishing(): void
     {
         $this->assertMatchesRegularExpression(
@@ -154,10 +145,6 @@ final class GithubWorkflowsTest extends TestCase
         );
     }
 
-    /**
-     * Issue #859: lint runs through bin/lint.sh only, so a CI run and a local run
-     * execute the same checks, and the shell tools are pinned.
-     */
     public function testLintJobRunsOnlyTheLintScriptWithPinnedTools(): void
     {
         $content = $this->jobContent('lint');
@@ -173,12 +160,6 @@ final class GithubWorkflowsTest extends TestCase
         );
     }
 
-    /**
-     * Documentation-only changes skip the heavy jobs. The reusable `changes` job
-     * classifies the diff with a deliberately narrow docs regex (tests read every
-     * Markdown file), and `docs` runs always. `ci-ok` treats skipped as green only
-     * when no code changed.
-     */
     public function testDocsOnlyChangeSkipsHeavyJobsButKeepsCiOk(): void
     {
         $this->assertMatchesRegularExpression(
@@ -192,16 +173,10 @@ final class GithubWorkflowsTest extends TestCase
 
         $ciOk = $this->jobContent('ci-ok');
         $this->assertStringContainsString('if: always()', $ciOk);
-        $this->assertStringContainsString('needs: [changes, docs, lint, tests, tests-root-permissions]', $ciOk);
+        $this->assertStringContainsString('needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e]', $ciOk);
         $this->assertStringContainsString('if [ "$CODE" = "true" ]', $ciOk);
     }
 
-    /**
-     * Issue #760: the three root-only ConfigLoader permission cases skip on
-     * a non-root runner. A dedicated job must run them under sudo and be
-     * required by the ci aggregator, or the guard paths silently stop being
-     * exercised in CI.
-     */
     public function testRootOnlyPermissionTestsRunAsRootAndGateCi(): void
     {
         $content = $this->jobContent('tests-root-permissions');
@@ -218,9 +193,22 @@ final class GithubWorkflowsTest extends TestCase
         );
 
         $this->assertStringContainsString(
-            'needs: [changes, docs, lint, tests, tests-root-permissions]',
+            'needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e]',
             $this->jobContent('ci-ok'),
             'The ci-ok aggregator must require the root-only permission job',
+        );
+    }
+
+    public function testPharE2eJobBuildsABootsThePharAndGatesCiOk(): void
+    {
+        $content = $this->jobContent('phar-e2e');
+
+        $this->assertStringContainsString('run: composer test:build:phar', $content);
+        $this->assertStringContainsString('ini-values: phar.readonly=0', $content);
+        $this->assertStringContainsString(
+            'needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e]',
+            $this->jobContent('ci-ok'),
+            'The ci-ok aggregator must require the PHAR E2E job',
         );
     }
 
@@ -245,15 +233,6 @@ final class GithubWorkflowsTest extends TestCase
         );
     }
 
-    /**
-     * Issue #807: every matrix `Update Symfony constraints` step rewrites
-     * symfony/* constraints with sed, excluding packages that do not follow
-     * the framework versioning scheme (today: deprecation-contracts 2.x/3.x).
-     * The exclusion lived only in the workflow, so adding or removing an
-     * off-scheme package in composer.json passed locally and broke the
-     * matrix. This test replays the workflow rewrite against composer.json
-     * and pins the exclusion set in both directions.
-     */
     public function testMatrixRewriteExclusionsCoverOffSchemeSymfonyPackages(): void
     {
         $composerPath = __DIR__ . '/../composer.json';
@@ -367,6 +346,34 @@ final class GithubWorkflowsTest extends TestCase
                     sprintf('sed exclusion "/%s/!" must not match on-scheme package "%s"', $needle, $package),
                 );
             }
+        }
+
+        $rewriteClass = null;
+        foreach ($steps[0] as $step) {
+            preg_match_all('/(\[[a-z0-9\-^]+\])/', $step, $classes);
+            foreach ($classes[1] as $class) {
+                if (str_contains($class, 'a-z')) {
+                    $rewriteClass = $class;
+                    break 2;
+                }
+            }
+        }
+        self::assertNotNull(
+            $rewriteClass,
+            'The "Update Symfony constraints in composer.json" step must contain a symfony\/[...] rewrite character class',
+        );
+
+        foreach ($constraints as $package => $constraint) {
+            $name = substr($package, strlen('symfony/'));
+            self::assertMatchesRegularExpression(
+                sprintf('/^%s+$/', $rewriteClass),
+                $name,
+                sprintf(
+                    'symfony package "%s" is not matched by the sed rewrite character class %s and would be silently skipped',
+                    $package,
+                    $rewriteClass,
+                ),
+            );
         }
     }
 }

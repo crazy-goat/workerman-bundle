@@ -9,10 +9,13 @@ use CrazyGoat\WorkermanBundle\ConfigLoader;
 use CrazyGoat\WorkermanBundle\Exception\CacheWarmupException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheDirectoryException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheWarmupTimeoutException;
+use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
 use CrazyGoat\WorkermanBundle\Exception\WorkermanExceptionInterface;
 use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Runner;
+use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\KernelInterface;
@@ -21,22 +24,50 @@ use Workerman\Events\Select;
 use Workerman\Timer;
 use Workerman\Worker;
 
-/**
- * Tests for Runner fork error handling.
- *
- * Issue #23: Runner::run() — Fork Without Error Handling
- *
- * Behavioral tests run in isolated PHP processes (via proc_open) to avoid
- * inheriting PHPUnit's output buffers and shutdown functions, which interfere
- * with pcntl_fork() + exit() behavior.
- *
- * Fork-failure (pcntl_fork returning -1) is tested behaviorally via a
- * readonly anonymous subclass that overrides the fork() method.
- */
 final class RunnerTest extends TestCase
 {
     private const RUNNER_SCRIPT = __DIR__ . '/Fixtures/runner_test_runner.php';
-    private const RUNNER_SOURCE = __DIR__ . '/../src/Runner.php';
+
+    private mixed $savedGrpcEnv = null;
+
+    private mixed $savedGrpcGetenv = false;
+
+    private bool $hadGrpcEnv = false;
+
+    private string $savedLogFile = '';
+
+    /** @var list<string> */
+    private array $tempLogFiles = [];
+
+    protected function setUp(): void
+    {
+        $this->savedLogFile = Worker::$logFile;
+        $this->hadGrpcEnv = \array_key_exists('GRPC_ENABLE_FORK_SUPPORT', $_ENV);
+        $this->savedGrpcEnv = $_ENV['GRPC_ENABLE_FORK_SUPPORT'] ?? null;
+        $this->savedGrpcGetenv = \getenv('GRPC_ENABLE_FORK_SUPPORT');
+    }
+
+    protected function tearDown(): void
+    {
+        Worker::$logFile = $this->savedLogFile;
+
+        if ($this->hadGrpcEnv) {
+            $_ENV['GRPC_ENABLE_FORK_SUPPORT'] = $this->savedGrpcEnv;
+        } else {
+            unset($_ENV['GRPC_ENABLE_FORK_SUPPORT']);
+        }
+
+        if (\is_string($this->savedGrpcGetenv)) {
+            \putenv('GRPC_ENABLE_FORK_SUPPORT=' . $this->savedGrpcGetenv);
+        } else {
+            \putenv('GRPC_ENABLE_FORK_SUPPORT');
+        }
+
+        foreach ($this->tempLogFiles as $file) {
+            @\unlink($file);
+        }
+        $this->tempLogFiles = [];
+    }
 
     public function testForkFailureThrowsCacheWarmupException(): void
     {
@@ -59,12 +90,6 @@ final class RunnerTest extends TestCase
         $this->invokeRunnerMethod($runner, 'warmUpCache', $configLoader);
     }
 
-    /**
-     * The fork-failure path must throw the bundle's typed exception, not a
-     * bare \RuntimeException, and the typed exception must sit inside the
-     * hierarchy so a single `WorkermanExceptionInterface` catch covers it
-     * while a `\RuntimeException` catch still works (BC).
-     */
     public function testForkFailureThrowsTypedExceptionInHierarchy(): void
     {
         $kernelFactory = new KernelFactory(
@@ -93,121 +118,108 @@ final class RunnerTest extends TestCase
         $this->assertInstanceOf(\RuntimeException::class, $thrown);
     }
 
-    /**
-     * Structural test: verify getCacheWarmupTimeout returns the constructor value.
-     */
-    public function testCacheWarmupTimeoutResolvesViaConfig(): void
+    public function testWarmupBootFailureThrowsSigtermMessage(): void
     {
-        $sourceFile = self::RUNNER_SOURCE;
-        $this->assertFileExists($sourceFile);
+        $output = $this->runIsolatedTest('warmup_boot_failure_sigterm');
 
-        $content = file_get_contents($sourceFile);
-        $this->assertNotFalse($content);
-
-        $this->assertStringContainsString(
-            'private function getCacheWarmupTimeout(): int',
-            $content,
-            'Must have getCacheWarmupTimeout method',
-        );
-
-        $this->assertStringContainsString(
-            'CacheWarmupTimeoutConfig::resolve()',
-            $content,
-            'Omitted cache warmup timeout must resolve via CacheWarmupTimeoutConfig::resolve()',
-        );
-
-        $this->assertStringContainsString(
-            '?int $cacheWarmupTimeout = null',
-            $content,
-            'Must accept cacheWarmupTimeout as a constructor argument with default',
-        );
-
-        $this->assertStringContainsString(
-            'return $this->cacheWarmupTimeout',
-            $content,
-            'getCacheWarmupTimeout must return the constructor value',
-        );
+        self::assertStringContainsString('Boot failed intentionally', $output['stderr']);
     }
 
-    /**
-     * Test: Child process throws exception during boot.
-     * Verifies that exception message is written to STDERR and child exits with code 1.
-     */
-    public function testChildBootExceptionWritesToStderrAndExitsNonZero(): void
+    public function testWarmupNonZeroExitCodeThrows(): void
     {
-        $this->runIsolatedTest('child_boot_exception');
+        $this->runIsolatedTest('warmup_exit_code_nonzero');
     }
 
-    /**
-     * Test: Child process exits normally with code 0.
-     * Parent should not detect failure.
-     */
-    public function testChildNormalExitDoesNotTriggerFailure(): void
+    public function testWarmupUnexpectedSignalThrows(): void
     {
-        $this->runIsolatedTest('child_normal_exit');
+        $this->runIsolatedTest('warmup_unexpected_signal');
     }
 
-    /**
-     * Test: Child process exits with non-zero code.
-     * Parent should detect non-zero exit via pcntl_wifexited + pcntl_wexitstatus.
-     */
-    public function testChildExitNonzeroIsDetected(): void
+    public function testWarmupWaitFailureThrows(): void
     {
-        $this->runIsolatedTest('child_exit_nonzero');
+        $this->runIsolatedTest('warmup_wait_failed');
     }
 
-    /**
-     * Test: Child process is killed by signal.
-     * Verifies pcntl_wifexited returns false for signal-killed children.
-     */
-    public function testSignalKilledChildIsDetected(): void
+    public function testWarmupWaitFailureThrowsInProcess(): void
     {
-        $this->runIsolatedTest('signal_killed_child');
+        $tmpDir = sys_get_temp_dir() . '/workerman_warmup_wait_inproc_' . uniqid();
+        mkdir($tmpDir, 0700, true);
+
+        try {
+            $configLoader = new ConfigLoader(
+                projectDir: $tmpDir,
+                cacheDir: $tmpDir . '/var/cache/test',
+                isDebug: false,
+            );
+            $runner = new WaitFailedRunner(new KernelFactory(
+                static fn(): KernelInterface => throw new \RuntimeException('not used'),
+                [],
+            ));
+
+            $this->expectException(CacheWarmupException::class);
+            $this->expectExceptionMessage('Failed to wait for cache warmup process');
+
+            $this->invokeRunnerMethod($runner, 'warmUpCache', $configLoader);
+        } finally {
+            $this->removeDir($tmpDir);
+        }
     }
 
-    /**
-     * Test: Child process uses posix_kill(getmypid(), SIGKILL) for success.
-     * Verifies parent recognizes SIGKILL as success (cache warmup completed).
-     */
-    public function testChildSuccessSigkillIsRecognizedAsSuccess(): void
+    public function testWarmupBootFailureThrowsSigtermMessageInProcess(): void
     {
-        $this->runIsolatedTest('child_success_sigkill');
+        $tmpDir = sys_get_temp_dir() . '/workerman_warmup_boot_inproc_' . uniqid();
+        mkdir($tmpDir, 0700, true);
+
+        try {
+            $configLoader = new ConfigLoader(
+                projectDir: $tmpDir,
+                cacheDir: $tmpDir . '/var/cache/test',
+                isDebug: false,
+            );
+            $runner = new Runner(new KernelFactory(
+                static fn(): KernelInterface => throw new \RuntimeException('Boot failed intentionally'),
+                [],
+            ), 5);
+
+            $this->expectException(CacheWarmupException::class);
+            $this->expectExceptionMessage('child signaled failure via SIGTERM');
+
+            $this->invokeRunnerMethod($runner, 'warmUpCache', $configLoader);
+        } finally {
+            $this->removeDir($tmpDir);
+        }
     }
 
-    /**
-     * Test: Child process uses posix_kill(getmypid(), SIGTERM) for error.
-     * Verifies parent recognizes SIGTERM as failure (cache warmup failed).
-     */
-    public function testChildErrorSigtermIsRecognizedAsError(): void
+    public function testWarmupUnexpectedSignalThrowsInProcess(): void
     {
-        $this->runIsolatedTest('child_error_sigterm');
+        $tmpDir = sys_get_temp_dir() . '/workerman_warmup_signal_inproc_' . uniqid();
+        mkdir($tmpDir, 0700, true);
+
+        try {
+            $configLoader = new ConfigLoader(
+                projectDir: $tmpDir,
+                cacheDir: $tmpDir . '/var/cache/test',
+                isDebug: false,
+            );
+            $runner = new UnexpectedSignalRunner(new KernelFactory(
+                static fn(): KernelInterface => throw new \RuntimeException('not used'),
+                [],
+            ), 5);
+
+            $this->expectException(CacheWarmupException::class);
+            $this->expectExceptionMessage('unexpected signal ' . SIGUSR1);
+
+            $this->invokeRunnerMethod($runner, 'warmUpCache', $configLoader);
+        } finally {
+            $this->removeDir($tmpDir);
+        }
     }
 
-    /**
-     * Test: Timeout kills child that doesn't finish in time.
-     * Verifies parent correctly waits with WNOHANG and kills child on timeout.
-     */
-    public function testTimeoutKillsChild(): void
-    {
-        $this->runIsolatedTest('timeout_kills_child');
-    }
-
-    /**
-     * End-to-end test: Runner::warmUpCache() honors the cacheWarmupTimeout
-     * constructor argument. Verifies that when the child process is stuck,
-     * the parent throws CacheWarmupException after the configured timeout.
-     */
     public function testWarmupTimeoutKicksIn(): void
     {
         $this->runIsolatedTest('warmup_timeout_kicks_in');
     }
 
-    /**
-     * Issue #564: fast-exiting warmup child is observed in ~10 ms rather than up to 100 ms.
-     * Verifies Runner::warmUpCache() uses Wait::until() backoff (10 ms initial) instead of
-     * the old fixed 100 ms sleep. A child that SIGKILLs immediately should be reaped well
-     * under the old 100 ms worst-case.
-     */
     public function testWarmupFastChildObservedQuickly(): void
     {
         $tmpDir = sys_get_temp_dir() . '/workerman_warmup_fast_' . uniqid();
@@ -235,9 +247,6 @@ final class RunnerTest extends TestCase
             $this->invokeRunnerMethod($runner, 'warmUpCache', $configLoader);
             $elapsed = microtime(true) - $start;
 
-            // Old fixed 100 ms sleep had expected overshoot ~50 ms and worst 100 ms.
-            // Wait::until() starts at 10 ms, so fast child should be observed in ~10-20 ms.
-            // Allow generous slack for loaded CI, but still well below 100 ms.
             $this->assertLessThan(
                 0.1,
                 $elapsed,
@@ -248,6 +257,115 @@ final class RunnerTest extends TestCase
                 $this->removeDir($tmpDir);
             }
         }
+    }
+
+    public function testGrpcWarningRecommendsForkSupportWhenNotSet(): void
+    {
+        $logFile = $this->tempLogPath();
+        $this->setGrpcForkSupport(null);
+        Worker::$logFile = $logFile;
+
+        $this->invokeRunnerMethod($this->createRunnerWithGrpc(true), 'warnAboutGrpcExtension');
+
+        $log = (string) file_get_contents($logFile);
+        $this->assertStringContainsString('GRPC_ENABLE_FORK_SUPPORT is not set', $log);
+        $this->assertStringNotContainsString(
+            'terminated with SIGKILL on completion',
+            $log,
+            'The not-set branch must return before the SIGKILL warning (FAQ-007: exactly one warning)',
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function grpcForkSupportEnabledProvider(): iterable
+    {
+        yield '1' => ['1'];
+        yield 'true' => ['true'];
+    }
+
+    #[DataProvider('grpcForkSupportEnabledProvider')]
+    public function testGrpcWarningDescribesSigkillWhenForkSupportEnabled(string $value): void
+    {
+        $logFile = $this->tempLogPath();
+        $this->setGrpcForkSupport($value);
+        Worker::$logFile = $logFile;
+
+        $this->invokeRunnerMethod($this->createRunnerWithGrpc(true), 'warnAboutGrpcExtension');
+
+        $log = (string) file_get_contents($logFile);
+        $this->assertStringContainsString('terminated with SIGKILL on completion', $log);
+        $this->assertStringNotContainsString(
+            'GRPC_ENABLE_FORK_SUPPORT is not set',
+            $log,
+            'The enabled branch must not also emit the not-set warning (FAQ-007: exactly one warning)',
+        );
+    }
+
+    public function testNoGrpcWarningWhenExtensionIsNotLoaded(): void
+    {
+        $logFile = $this->tempLogPath();
+        $this->setGrpcForkSupport(null);
+        Worker::$logFile = $logFile;
+
+        $this->invokeRunnerMethod($this->createRunnerWithGrpc(false), 'warnAboutGrpcExtension');
+
+        $this->assertFileDoesNotExist($logFile);
+    }
+
+    public function testGrpcWarningWritesNothingWithoutLogFile(): void
+    {
+        $this->setGrpcForkSupport(null);
+        Worker::$logFile = '';
+
+        ob_start();
+        try {
+            $this->invokeRunnerMethod($this->createRunnerWithGrpc(true), 'warnAboutGrpcExtension');
+            $output = ob_get_clean();
+        } catch (\Throwable $e) {
+            ob_end_clean();
+
+            throw $e;
+        }
+
+        $this->assertSame('', $output);
+    }
+
+    public function testGrpcLoadedReflectsTheLoadedExtension(): void
+    {
+        $method = new \ReflectionMethod(Runner::class, 'grpcLoaded');
+
+        $this->assertSame(\extension_loaded('grpc'), $method->invoke(null));
+    }
+
+    private function createRunnerWithGrpc(bool $loaded): Runner
+    {
+        $kernel = $this->createMock(KernelInterface::class);
+        $kernelFactory = new KernelFactory(fn(): KernelInterface => $kernel, []);
+
+        return $loaded ? new GrpcLoadedRunner($kernelFactory) : new GrpcNotLoadedRunner($kernelFactory);
+    }
+
+    private function setGrpcForkSupport(?string $value): void
+    {
+        if ($value === null) {
+            unset($_ENV['GRPC_ENABLE_FORK_SUPPORT']);
+            \putenv('GRPC_ENABLE_FORK_SUPPORT');
+
+            return;
+        }
+
+        $_ENV['GRPC_ENABLE_FORK_SUPPORT'] = $value;
+        \putenv('GRPC_ENABLE_FORK_SUPPORT=' . $value);
+    }
+
+    private function tempLogPath(): string
+    {
+        $path = \sys_get_temp_dir() . '/workerman_runner_grpc_' . \bin2hex(\random_bytes(6)) . '.log';
+        $this->tempLogFiles[] = $path;
+
+        return $path;
     }
 
     /**
@@ -587,6 +705,27 @@ final class RunnerTest extends TestCase
         }
     }
 
+    public function testMissingStaticRootDirectoryThrowsTypedExceptionInHierarchy(): void
+    {
+        $command = Worker::$command;
+        Worker::$command = 'start';
+        try {
+            $kernel = $this->createMock(KernelInterface::class);
+            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+
+            try {
+                $this->invokeRunnerMethod($runner, 'checkStaticRoots', ['static_roots' => ['/does/not/exist/public']]);
+                self::fail('Expected InvalidStaticRootException');
+            } catch (InvalidStaticRootException $e) {
+                self::assertInstanceOf(WorkermanExceptionInterface::class, $e);
+                self::assertInstanceOf(\RuntimeException::class, $e);
+                self::assertStringContainsString('"/does/not/exist/public"', $e->getMessage());
+            }
+        } finally {
+            Worker::$command = $command;
+        }
+    }
+
     /**
      * @return iterable<string, array{string}>
      */
@@ -598,7 +737,7 @@ final class RunnerTest extends TestCase
         yield 'connections' => ['connections'];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('commandsThatMustNotCheckStaticRootsProvider')]
+    #[DataProvider('commandsThatMustNotCheckStaticRootsProvider')]
     public function testMissingStaticRootDirectoryDoesNotBlockOtherCommands(string $workermanCommand): void
     {
         $command = Worker::$command;
@@ -655,9 +794,6 @@ final class RunnerTest extends TestCase
             $this->expectException(InvalidCacheDirectoryException::class);
             $this->expectExceptionMessage('Unable to create directory');
 
-            // The failed mkdir is intentional here: the test places a file at
-            // the directory path. Suppress only PHP's expected warning; the
-            // RuntimeException is the behavior this test verifies.
             set_error_handler(static fn(int $severity, string $message): bool => $severity === \E_WARNING && \str_contains($message, 'mkdir(): Not a directory'));
             try {
                 $this->invokeRunnerMethod($runner, 'applyWorkermanConfig', $config);
@@ -670,15 +806,6 @@ final class RunnerTest extends TestCase
         }
     }
 
-    /**
-     * The mkdir-failure path must throw the bundle's typed exception, not a
-     * bare \RuntimeException, and the typed exception must sit inside the
-     * hierarchy so a single `WorkermanExceptionInterface` catch covers it
-     * while a `\RuntimeException` catch still works (BC).
-     *
-     * Triggers the real condition (a file blocks the directory path) rather
-     * than constructing and throwing the exception directly.
-     */
     public function testApplyWorkermanConfigMkdirFailureThrowsTypedExceptionInHierarchy(): void
     {
         $saved = $this->saveWorkerState();
@@ -720,6 +847,76 @@ final class RunnerTest extends TestCase
         }
     }
 
+    public function testCreateWorkersResetsRestartStateOnStart(): void
+    {
+        $saved = $this->saveWorkerState();
+        $command = Worker::$command;
+        $previousOnMasterReload = Worker::$onMasterReload;
+        $previousPidFile = Worker::$pidFile;
+        $previousStdoutFile = Worker::$stdoutFile;
+        $previousStatusFile = Worker::$statusFile;
+        $previousStopTimeout = Worker::$stopTimeout;
+        $tmpDir = sys_get_temp_dir() . '/workerman_runner_restart_' . uniqid();
+        mkdir($tmpDir . '/restart', 0700, true);
+        $stateFile = $tmpDir . '/restart/state.json';
+        $temporaryFile = $tmpDir . '/restart/state.json.123.tmp';
+        file_put_contents($stateFile, '{}');
+        file_put_contents($temporaryFile, '{}');
+
+        try {
+            Worker::$command = 'start';
+            $kernel = $this->createMock(KernelInterface::class);
+            $kernel->method('isDebug')->willReturn(false);
+            $kernel->method('getProjectDir')->willReturn($tmpDir);
+            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+
+            $config = [
+                'pid_file' => $tmpDir . '/workerman.pid',
+                'log_file' => $tmpDir . '/workerman.log',
+                'stdout_file' => $tmpDir . '/workerman.stdout.log',
+                'stop_timeout' => 2,
+                'max_package_size' => 1024,
+                'user' => null,
+                'group' => null,
+                'restart' => ['delay' => 1, 'max_delay' => 60, 'max_failures' => 10, 'healthy_after' => 30],
+                'servers' => [],
+                'reload_strategy' => [
+                    'file_monitor' => ['active' => false, 'source_dir' => [], 'file_pattern' => []],
+                ],
+            ];
+
+            $this->invokeRunnerMethod($runner, 'applyWorkermanConfig', $config);
+            $this->invokeRunnerMethod($runner, 'createWorkers', $config, [], []);
+
+            $this->assertFileDoesNotExist($stateFile);
+            $this->assertFileDoesNotExist($temporaryFile);
+            $this->assertDirectoryExists($tmpDir . '/restart');
+
+            file_put_contents($stateFile, '{}');
+            $onMasterReload = Worker::$onMasterReload;
+            $this->assertInstanceOf(\Closure::class, $onMasterReload);
+            $onMasterReload();
+            $this->assertFileDoesNotExist($stateFile);
+        } finally {
+            Worker::$command = $command;
+            Worker::$onMasterReload = $previousOnMasterReload;
+            Worker::$pidFile = $previousPidFile;
+            Worker::$stdoutFile = $previousStdoutFile;
+            Worker::$statusFile = $previousStatusFile;
+            Worker::$stopTimeout = $previousStopTimeout;
+            $this->restoreWorkerState($saved);
+            foreach (glob($tmpDir . '/restart/*') ?: [] as $file) {
+                @unlink($file);
+            }
+            @rmdir($tmpDir . '/restart');
+            @unlink($tmpDir . '/workerman.pid');
+            @unlink($tmpDir . '/workerman.log');
+            @unlink($tmpDir . '/workerman.stdout.log');
+            @unlink($tmpDir . '/workerman.status');
+            @rmdir($tmpDir);
+        }
+    }
+
     public function testCreateWorkersWithMultipleServersCreatesServerWorkers(): void
     {
         $saved = $this->saveWorkerState();
@@ -750,6 +947,57 @@ final class RunnerTest extends TestCase
             $this->assertSame($beforeCount + 2, $afterCount, 'Should create exactly 2 ServerWorkers (one per server config)');
         } finally {
             $this->restoreWorkerState($saved);
+        }
+    }
+
+    public function testConfigureMasterWorkerSetsGracefulSigterm(): void
+    {
+        $enabledProperty = new \ReflectionProperty(MasterWorker::class, 'gracefulSigterm');
+        $timeoutProperty = new \ReflectionProperty(MasterWorker::class, 'gracefulStopTimeout');
+        $previousEnabled = $enabledProperty->getValue();
+        $previousTimeout = $timeoutProperty->getValue();
+
+        try {
+            $kernel = $this->createMock(KernelInterface::class);
+            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+
+            $this->invokeRunnerMethod($runner, 'configureMasterWorker', [
+                'graceful_sigterm' => true,
+                'graceful_stop_timeout' => 7,
+            ]);
+
+            self::assertTrue($enabledProperty->getValue());
+            self::assertSame(7, $timeoutProperty->getValue());
+        } finally {
+            $enabledProperty->setValue(null, $previousEnabled);
+            $timeoutProperty->setValue(null, $previousTimeout);
+        }
+    }
+
+    public function testApplyWorkermanConfigRejectsStreamLogFile(): void
+    {
+        $saved = $this->saveWorkerState();
+        $tmpDir = sys_get_temp_dir() . '/workerman_runner_stream_log_' . uniqid();
+        mkdir($tmpDir, 0700, true);
+
+        try {
+            $kernel = $this->createMock(KernelInterface::class);
+            $kernel->method('getProjectDir')->willReturn($tmpDir);
+            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('cannot be a stream path "php://stderr"');
+
+            $this->invokeRunnerMethod($runner, 'applyWorkermanConfig', [
+                'pid_file' => $tmpDir . '/workerman.pid',
+                'log_file' => 'php://stderr',
+                'stdout_file' => $tmpDir . '/workerman.stdout.log',
+                'stop_timeout' => 2,
+                'max_package_size' => 1024,
+            ]);
+        } finally {
+            $this->restoreWorkerState($saved);
+            $this->removeDir($tmpDir);
         }
     }
 
@@ -1141,23 +1389,51 @@ final class RunnerTest extends TestCase
         }
     }
 
-    public function testCreateWorkersStructuralPharGuardExists(): void
+    public function testCreateWorkersSkipsFileMonitorInPharMode(): void
     {
-        $sourceFile = self::RUNNER_SOURCE;
-        $content = file_get_contents($sourceFile);
-        $this->assertNotFalse($content);
+        $saved = $this->saveWorkerState();
+        $tmpDir = sys_get_temp_dir() . '/workerman_runner_phar_' . uniqid();
+        mkdir($tmpDir, 0700, true);
+        Worker::$logFile = $tmpDir . '/workerman.log';
+        $outputStream = fopen('php://memory', 'w');
+        self::assertIsResource($outputStream);
+        Worker::$outputStream = $outputStream;
 
-        $this->assertStringContainsString(
-            '$this->kernelFactory->isPhar()',
-            $content,
-            'Must check isPhar() before deciding to create FileMonitorWorker',
-        );
+        try {
+            $kernel = $this->createMock(KernelInterface::class);
+            $kernel->method('isDebug')->willReturn(true);
+            $kernel->method('getProjectDir')->willReturn($tmpDir);
+            $kernelFactory = new KernelFactory(fn(): KernelInterface => $kernel, []);
+            $runner = new PharModeRunner($kernelFactory);
 
-        $this->assertStringContainsString(
-            'File monitor is disabled in PHAR mode',
-            $content,
-            'Must log a message when file monitor is skipped due to PHAR mode',
-        );
+            $config = [
+                'servers' => [],
+                'pid_file' => $tmpDir . '/workerman.pid',
+                'user' => null,
+                'group' => null,
+                'reload_strategy' => [
+                    'file_monitor' => [
+                        'active' => true,
+                        'source_dir' => ['/src'],
+                        'file_pattern' => ['*.php'],
+                    ],
+                ],
+            ];
+
+            $beforeCount = count($this->getWorkersProperty());
+            $this->invokeRunnerMethod($runner, 'createWorkers', $config, [], []);
+            $afterCount = count($this->getWorkersProperty());
+
+            $this->assertSame($beforeCount, $afterCount, 'PHAR mode must not create a FileMonitorWorker');
+            $log = (string) file_get_contents($tmpDir . '/workerman.log');
+            $this->assertStringContainsString('File monitor is disabled in PHAR mode', $log);
+        } finally {
+            $this->restoreWorkerState($saved);
+            if (is_resource($outputStream)) {
+                fclose($outputStream);
+            }
+            $this->removeDir($tmpDir);
+        }
     }
 
     public function testCreateConfigLoader(): void
@@ -1176,12 +1452,6 @@ final class RunnerTest extends TestCase
         $this->assertInstanceOf(ConfigLoader::class, $loader);
     }
 
-    /**
-     * Issue #612: the ConfigLoader built through Runner must receive the
-     * logger injected into Runner, so the fail-open cache-permission warning
-     * reaches the application logs instead of being raised as an
-     * \E_USER_WARNING on the `serve` path.
-     */
     public function testConfigLoaderLogsFailOpenWarningViaInjectedLogger(): void
     {
         $logger = new class extends \Psr\Log\AbstractLogger {
@@ -1205,7 +1475,6 @@ final class RunnerTest extends TestCase
 
         $loader = $this->invokeRunnerMethod($runner, 'createConfigLoader');
 
-        // Fail-open trigger from #586: cache metadata cannot be read (missing path).
         $missingPath = '/tmp/project/var/cache/test/workerman/does-not-exist.php';
         $triggered = null;
         set_error_handler(
@@ -1224,7 +1493,6 @@ final class RunnerTest extends TestCase
             restore_error_handler();
         }
 
-        // The warning must go to the injected logger, not trigger_error().
         $this->assertSame(null, $triggered, 'fail-open path must not raise E_USER_WARNING when a logger is injected');
         $this->assertCount(1, $logger->records, 'injected logger must receive the fail-open warning');
         $this->assertSame('warning', $logger->records[0]['level']);
@@ -1276,6 +1544,76 @@ final class RunnerTest extends TestCase
         }
     }
 
+    public function testCreateConfigLoaderSeesAppCacheDirSetByTheLazyKernelFactory(): void
+    {
+        $hadAppCacheDir = \array_key_exists('APP_CACHE_DIR', $_SERVER);
+        $savedAppCacheDir = $_SERVER['APP_CACHE_DIR'] ?? null;
+        unset($_SERVER['APP_CACHE_DIR']);
+
+        try {
+            $kernel = $this->createMock(KernelInterface::class);
+            $kernel->method('getProjectDir')->willReturn('/tmp/project');
+            $kernel->method('getEnvironment')->willReturn('test');
+            $kernel->method('isDebug')->willReturn(false);
+
+            $kernelFactory = new KernelFactory(static function () use ($kernel): KernelInterface {
+                $_SERVER['APP_CACHE_DIR'] = '/tmp/project/var/cache/ports-18888-19999-19991-abc';
+
+                return $kernel;
+            }, []);
+
+            $loader = $this->invokeRunnerMethod(new Runner($kernelFactory), 'createConfigLoader');
+            $cache = (new \ReflectionProperty(ConfigLoader::class, 'cache'))->getValue($loader);
+            if (!$cache instanceof \Symfony\Component\Config\ConfigCache) {
+                self::fail('ConfigLoader must hold a ConfigCache');
+            }
+
+            self::assertSame(
+                '/tmp/project/var/cache/ports-18888-19999-19991-abc/test/workerman/config.cache.php',
+                $cache->getPath(),
+            );
+        } finally {
+            if ($hadAppCacheDir && \is_string($savedAppCacheDir)) {
+                $_SERVER['APP_CACHE_DIR'] = $savedAppCacheDir;
+            } else {
+                unset($_SERVER['APP_CACHE_DIR']);
+            }
+        }
+    }
+
+    public function testGetCacheDirSeesAppCacheDirSetByTheLazyKernelFactory(): void
+    {
+        $hadAppCacheDir = \array_key_exists('APP_CACHE_DIR', $_SERVER);
+        $savedAppCacheDir = $_SERVER['APP_CACHE_DIR'] ?? null;
+        unset($_SERVER['APP_CACHE_DIR']);
+
+        try {
+            $kernel = $this->createMock(KernelInterface::class);
+            $kernel->method('getProjectDir')->willReturn('/tmp/project');
+            $kernel->method('getEnvironment')->willReturn('test');
+            $kernel->method('isDebug')->willReturn(false);
+
+            $kernelFactory = new KernelFactory(static function () use ($kernel): KernelInterface {
+                $_SERVER['APP_CACHE_DIR'] = '/tmp/project/var/cache/ports-18888-19999-19991-abc';
+
+                return $kernel;
+            }, []);
+
+            $cacheDir = $this->invokeRunnerMethod(new Runner($kernelFactory), 'getCacheDir');
+
+            self::assertSame(
+                '/tmp/project/var/cache/ports-18888-19999-19991-abc/test',
+                $cacheDir,
+            );
+        } finally {
+            if ($hadAppCacheDir && \is_string($savedAppCacheDir)) {
+                $_SERVER['APP_CACHE_DIR'] = $savedAppCacheDir;
+            } else {
+                unset($_SERVER['APP_CACHE_DIR']);
+            }
+        }
+    }
+
     public function testApplyWorkermanConfigCreatesDirectoriesWithMode0700(): void
     {
         $saved = $this->saveWorkerState();
@@ -1313,32 +1651,6 @@ final class RunnerTest extends TestCase
         }
     }
 
-    public function testApplyWorkermanConfigUsesExplicitMode0700(): void
-    {
-        $sourceFile = self::RUNNER_SOURCE;
-        $content = file_get_contents($sourceFile);
-        $this->assertNotFalse($content);
-
-        $this->assertStringContainsString(
-            'permissions: 0700',
-            $content,
-            'All mkdir calls must use explicit permissions 0700 to prevent overly permissive runtime directories',
-        );
-    }
-
-    public function testResolveRuntimePathStructuralPharRewritingExists(): void
-    {
-        $sourceFile = self::RUNNER_SOURCE;
-        $content = file_get_contents($sourceFile);
-        $this->assertNotFalse($content);
-
-        $this->assertStringContainsString(
-            'PharHelper::resolveRuntimePath',
-            $content,
-            'Must delegate runtime path resolution to PharHelper for PHAR-friendly path rewriting',
-        );
-    }
-
     /**
      * @return array<string, Worker>
      */
@@ -1372,16 +1684,9 @@ final class RunnerTest extends TestCase
     }
 
     /**
-     * Run a test in an isolated PHP process to avoid PHPUnit
-     * state inheritance issues with pcntl_fork().
-     *
-     * Uses `php -n` (no php.ini) to prevent the grpc extension from loading.
-     * The grpc extension's shutdown handler deadlocks in forked child processes,
-     * making exit() hang indefinitely. The pcntl and posix
-     * extensions are loaded explicitly when this PHP needs a shared module for them
-     * (see IsolatedPhp, #823).
+     * @return array{stdout: string, stderr: string}
      */
-    private function runIsolatedTest(string $testName): void
+    private function runIsolatedTest(string $testName): array
     {
         $this->assertFileExists(self::RUNNER_SCRIPT, 'Test runner script must exist');
 
@@ -1424,7 +1729,9 @@ final class RunnerTest extends TestCase
             ),
         );
 
-        $this->assertStringContainsString('PASS', $stdout);
+        self::assertStringContainsString('PASS', (string) $stdout);
+
+        return ['stdout' => (string) $stdout, 'stderr' => (string) $stderr];
     }
 }
 
@@ -1447,5 +1754,52 @@ final readonly class FastChildRunner extends Runner
         }
 
         return $pid;
+    }
+}
+
+final readonly class WaitFailedRunner extends Runner
+{
+    protected function fork(): int
+    {
+        return \posix_getpid();
+    }
+}
+
+final readonly class UnexpectedSignalRunner extends Runner
+{
+    protected function fork(): int
+    {
+        $pid = \pcntl_fork();
+        if ($pid === 0) {
+            \pcntl_signal(\SIGUSR1, \SIG_DFL);
+            \posix_kill((int) \getmypid(), \SIGUSR1);
+            exit(0);
+        }
+
+        return $pid;
+    }
+}
+
+final readonly class GrpcLoadedRunner extends Runner
+{
+    protected static function grpcLoaded(): bool
+    {
+        return true;
+    }
+}
+
+final readonly class GrpcNotLoadedRunner extends Runner
+{
+    protected static function grpcLoaded(): bool
+    {
+        return false;
+    }
+}
+
+final readonly class PharModeRunner extends Runner
+{
+    protected function isPhar(): bool
+    {
+        return true;
     }
 }
