@@ -232,8 +232,7 @@ readonly class Runner implements RunnerInterface
 
     /**
      * @param mixed[] $config
-     *
-     * @throws InvalidStaticRootException when a root directory does not exist
+     * @throws InvalidStaticRootException
      */
     private function checkStaticRoots(array $config): void
     {
