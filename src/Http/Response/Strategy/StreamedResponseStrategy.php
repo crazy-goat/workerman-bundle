@@ -29,12 +29,9 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
 
     public function convert(SymfonyResponse $response, array $headers, TcpConnection $connection, string $protocolVersion, string $requestMethod = 'GET', bool $shouldClose = false): WorkermanResponse
     {
-        if (self::isBodylessStatus($response->getStatusCode())) {
-            return $this->convertBodyless($response, $headers, $connection, $protocolVersion, $shouldClose);
-        }
-
-        if (strcasecmp($requestMethod, 'HEAD') === 0) {
-            return $this->convertHead($response, $headers, $connection, $protocolVersion, $shouldClose);
+        $headOnlyResponse = $this->convertBodylessOrHead($response, $headers, $connection, $protocolVersion, $requestMethod, $shouldClose);
+        if ($headOnlyResponse instanceof \Workerman\Protocols\Http\Response) {
+            return $headOnlyResponse;
         }
 
         $isHttp10 = $protocolVersion === '1.0';
@@ -95,15 +92,38 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
             $connection->context->responseSentDirectly = true;
         }
 
-        if ($dropped) {
-            $this->logger->warning('Streamed response was cut: the send buffer is full or the connection is closed. The connection is closed.');
-            $connection->destroy();
-        }
+        $this->failDroppedConnection($dropped, $connection);
 
         return new WorkermanResponse($response->getStatusCode(), $headers, '');
     }
 
-    private static function isBodylessStatus(int $statusCode): bool
+    /**
+     * @param array<string, string|list<string|null>> $headers
+     */
+    private function convertBodylessOrHead(SymfonyResponse $response, array $headers, TcpConnection $connection, string $protocolVersion, string $requestMethod, bool $shouldClose): ?WorkermanResponse
+    {
+        if ($this->isBodylessStatus($response->getStatusCode())) {
+            return $this->convertBodyless($response, $headers, $connection, $protocolVersion, $shouldClose);
+        }
+
+        if (strcasecmp($requestMethod, 'HEAD') === 0) {
+            return $this->convertHead($response, $headers, $connection, $protocolVersion, $shouldClose);
+        }
+
+        return null;
+    }
+
+    private function failDroppedConnection(bool $dropped, TcpConnection $connection): void
+    {
+        if (!$dropped) {
+            return;
+        }
+
+        $this->logger->warning('Streamed response was cut: the send buffer is full or the connection is closed. The connection is closed.');
+        $connection->destroy();
+    }
+
+    private function isBodylessStatus(int $statusCode): bool
     {
         return $statusCode < 200 || $statusCode === 204 || $statusCode === 304;
     }
