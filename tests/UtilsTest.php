@@ -5,15 +5,18 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\Utils;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresOperatingSystem;
 use PHPUnit\Framework\TestCase;
 
-/**
- * @covers \CrazyGoat\WorkermanBundle\Utils
- */
+#[CoversClass(\CrazyGoat\WorkermanBundle\Utils::class)]
 final class UtilsTest extends TestCase
 {
     /** @var list<string> */
     private array $roots = [];
+
+    private bool $touchedSigusr1Handler = false;
 
     public function testIsWindows(): void
     {
@@ -30,24 +33,16 @@ final class UtilsTest extends TestCase
 
     public function testCpuCountNeverReturnsZero(): void
     {
-        // Regression test for #150: Utils::cpuCount() must NEVER return 0,
-        // even when shell_exec('nproc') returns null (command not available)
-        // or produces empty/unexpected output. Returning 0 would cause
-        // downstream issues: zero workers spawned in ServerWorker.
         $this->assertNotSame(0, Utils::cpuCount());
     }
 
-    /**
-     * @requires OS Windows
-     */
+    #[RequiresOperatingSystem('Windows')]
     public function testCpuCountReturnsOneOnWindows(): void
     {
         $this->assertSame(1, Utils::cpuCount());
     }
 
-    /**
-     * @requires OS Linux|Darwin
-     */
+    #[RequiresOperatingSystem('Linux|Darwin')]
     public function testCpuCountReturnsOneWhenShellExecDisabled(): void
     {
         if (function_exists('shell_exec')) {
@@ -75,9 +70,7 @@ final class UtilsTest extends TestCase
         ];
     }
 
-    /**
-     * @dataProvider cgroupV2Provider
-     */
+    #[DataProvider('cgroupV2Provider')]
     public function testCgroupCpuLimitReadsFakeFiles(string $content, string $version, ?int $expected): void
     {
         $root = $this->makeFakeCgroup();
@@ -100,9 +93,7 @@ final class UtilsTest extends TestCase
         $this->assertNull(Utils::cgroupCpuLimit('/this/path/does/not/exist'));
     }
 
-    /**
-     * @requires OS Linux
-     */
+    #[RequiresOperatingSystem('Linux')]
     public function testCpuCountIsLimitedByCgroupQuota(): void
     {
         $root = $this->makeFakeCgroup();
@@ -111,9 +102,7 @@ final class UtilsTest extends TestCase
         $this->assertSame(1, Utils::cpuCount($root));
     }
 
-    /**
-     * @requires OS Linux
-     */
+    #[RequiresOperatingSystem('Linux')]
     public function testCpuCountIgnoresQuotaAboveRealCpuCount(): void
     {
         $root = $this->makeFakeCgroup();
@@ -143,6 +132,14 @@ final class UtilsTest extends TestCase
             @rmdir($root);
         }
         $this->roots = [];
+
+        if ($this->touchedSigusr1Handler && \extension_loaded('pcntl') && \defined('SIGUSR1')) {
+            $this->assertSame(
+                \SIG_IGN,
+                \pcntl_signal_get_handler(\SIGUSR1),
+                'SIGUSR1 must keep the SIG_IGN handler installed by tests/App/bootstrap.php.',
+            );
+        }
     }
 
     public function testClearOpcacheDoesNotThrow(): void
@@ -156,7 +153,6 @@ final class UtilsTest extends TestCase
         $this->expectException(\Error::class);
         $this->expectExceptionMessageMatches('/(private|cannot be accessed)/');
 
-        // PHPStan doesn't understand expectException() - this line is expected to throw
         /** @phpstan-ignore-next-line */
         new Utils();
     }
@@ -183,6 +179,9 @@ final class UtilsTest extends TestCase
         }
 
         $signalReceived = false;
+        $previousHandler = \pcntl_signal_get_handler(SIGUSR1);
+        $this->touchedSigusr1Handler = true;
+
         \pcntl_signal(SIGUSR1, static function () use (&$signalReceived): void {
             $signalReceived = true;
         });
@@ -192,7 +191,7 @@ final class UtilsTest extends TestCase
             \pcntl_signal_dispatch();
             $this->assertTrue($signalReceived, 'reload() should send SIGUSR1 signal.');
         } finally {
-            \pcntl_signal(SIGUSR1, SIG_DFL);
+            \pcntl_signal(SIGUSR1, $previousHandler);
         }
     }
 
@@ -201,6 +200,9 @@ final class UtilsTest extends TestCase
         if (!extension_loaded('pcntl') || !extension_loaded('posix')) {
             $this->markTestSkipped('pcntl and posix extensions are required for this test.');
         }
+
+        $previousHandler = \pcntl_signal_get_handler(SIGUSR1);
+        $this->touchedSigusr1Handler = true;
 
         \pcntl_signal(SIGUSR1, static fn(): null => null);
 
@@ -223,7 +225,7 @@ final class UtilsTest extends TestCase
             $this->assertTrue($deprecationTriggered, 'reboot() should trigger a deprecation notice.');
         } finally {
             \restore_error_handler();
-            \pcntl_signal(SIGUSR1, SIG_DFL);
+            \pcntl_signal(SIGUSR1, $previousHandler);
         }
     }
 
@@ -234,6 +236,9 @@ final class UtilsTest extends TestCase
         }
 
         $signalReceived = false;
+        $previousHandler = \pcntl_signal_get_handler(SIGUSR1);
+        $this->touchedSigusr1Handler = true;
+
         \pcntl_signal(SIGUSR1, static function () use (&$signalReceived): void {
             $signalReceived = true;
         });
@@ -246,7 +251,7 @@ final class UtilsTest extends TestCase
             $this->assertTrue($signalReceived, 'reboot() should delegate to reload() and send SIGUSR1.');
         } finally {
             \restore_error_handler();
-            \pcntl_signal(SIGUSR1, SIG_DFL);
+            \pcntl_signal(SIGUSR1, $previousHandler);
         }
     }
 }

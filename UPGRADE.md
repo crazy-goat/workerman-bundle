@@ -24,6 +24,31 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Unreleased
+
+### `Runner` throws `CacheWarmupException` if the cache re-warm fails
+
+`Runner::run()` now throws `CacheWarmupException` if the cache re-warm fails after an environment change ([#1040](https://github.com/crazy-goat/workerman-bundle/issues/1040)). It keeps the original failure as the previous exception. Catch `WorkermanExceptionInterface` to handle this failure with other bundle exceptions. An existing `\RuntimeException` catch still works.
+
+---
+
+## Upgrading to 0.33
+
+### Workerman 5.2 or newer is required
+
+The bundle now requires `workerman/workerman: ^5.2` instead of `^5.0`.
+Workerman 5.1.4 added the 10 MB `workerman.log` cut-off
+(`Worker::$logFileMaxSize`) that the logging and deployment docs describe, and
+CI tests the 5.2 line. A Workerman 5.0.x install therefore behaved differently
+from what the docs promised, and no test covered it.
+
+**Migration:** run `composer update workerman/workerman` and make sure the
+installed version is 5.2 or newer. If you pinned Workerman below 5.2 in your
+own `composer.json`, raise the constraint. There is no code change on your
+side; the bundle only calls APIs that exist in 5.2.
+
+---
+
 ## Upgrading to 0.32
 
 ### WebSocket listeners are rejected
@@ -42,6 +67,17 @@ instead of starting a server that cannot serve a single message.
 drop-in replacement for a WebSocket endpoint until WebSocket support lands.
 If your own code references `ListenScheme::Ws` or `ListenScheme::Wss`, remove
 those references — the enum now has only `Http` and `Https`.
+
+### Scheduler jitter and integer schedule are validated
+
+A negative `jitter` and an integer `schedule` (or a digits-only string)
+outside `1`–`31536000` seconds now fail at container build.
+Before, a negative jitter was silently ignored and a too big integer
+saturated to `PHP_INT_MAX`, so the task never ran.
+
+**Migration:** set `jitter` to `0` or more, or use an integer interval from
+`1` to `31536000`. For a longer plan use a cron expression, an ISO 8601
+duration or a relative date, which are not capped.
 
 ### log_file rejects stream paths
 

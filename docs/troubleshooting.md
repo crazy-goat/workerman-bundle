@@ -231,10 +231,10 @@ unavailable or fails.
   task child (the hand-off skips PHP shutdown). Logging directly before
   termination is unaffected (it is synchronous).
 - **Stop/reload on grpc hosts:** prefer *non-graceful* `stop` / `reload`
-  (SIGINT/SIGUSR1). Workerman's SIGKILL-after-`stop_timeout` fallback is
-  only armed for non-graceful stops, so `stop --grace` / `reload
-  --grace` (SIGQUIT/SIGUSR2) can hang on grpc hosts when the master has
-  to wait for children stuck in `grpc_shutdown`.
+  (SIGINT/SIGUSR1). A graceful stop (`SIGQUIT`, or `SIGTERM` with
+  `graceful_sigterm`) now has a `graceful_stop_timeout` SIGKILL backstop, so
+  it ends, but on grpc hosts it can wait up to that timeout (default 30 s)
+  for children stuck in `grpc_shutdown`.
 - **Zombie master after a hung daemonize intermediate:** when the
   intermediate hangs in `grpc_shutdown()` it never reaps the SIGINTed
   master, which stays a zombie. Since issue #651 the liveness check reads
@@ -259,16 +259,46 @@ The bundle logs a warning, `Streamed response was cut`, and closes the connectio
 - Do not stream big bodies with `StreamedResponse`. Use `BinaryFileResponse` for files. It sends the file in pieces and waits for the client.
 - Make the response smaller, or serve the big file from a reverse proxy or a CDN.
 
+## Sessions in a long-running worker
+
+A worker process handles many requests, but a Symfony session is scoped to one
+request: the session listener opens it from the request cookie and saves it
+before the response is sent. tests/SessionTest.php runs two requests on the
+same single-worker test server and asserts that a request without the session
+cookie gets an empty session, not the value written by the first request. It
+also checks that SessionInterface::migrate() sends a new session id.
+
+Keep sessions on Symfony's session storage (the test app uses the mock-file
+factory, as a test app should). Do not keep request data in a global such as
+$_SESSION outside the request lifecycle: that is the state that would survive
+into the next request on the same worker.
+
 ## Ports used by the test suite
 
 `composer test` boots a real Workerman daemon that binds **127.0.0.1:8888**,
-**127.0.0.1:9999** and **127.0.0.1:9991** (the last is the middleware
-dispatch-contract server). The port numbers are hardcoded in
-`tests/App/Kernel.php`; the listen *address* can be overridden with
-`WMB_LISTEN_ADDR` (default `127.0.0.1`).
+**127.0.0.1:9999** and **127.0.0.1:9991** by default (the last is the
+middleware dispatch-contract server). `tests/App/TestPorts.php` is the single
+source for the kernel, the bootstrap readiness check, the wait script and every
+test client. Override a port with `WMB_PORT_HTTP`, `WMB_PORT_SECOND` or
+`WMB_PORT_THIRD` (1..65535); the listen *address* is `WMB_LISTEN_ADDR`
+(default `127.0.0.1`).
+
+To run two worktrees on the same host, give the second worktree its own set and
+override all three ports so no default is left behind:
+
+```bash
+WMB_PORT_HTTP=18888 WMB_PORT_SECOND=19999 WMB_PORT_THIRD=19991 composer test
+```
+
+A non-default set compiles into its own `var/cache/ports-<ports>-<address-hash>`
+directory, so changing either the ports or `WMB_LISTEN_ADDR` gets a fresh
+container. The default set keeps `var/cache/<env>`: after changing only
+`WMB_LISTEN_ADDR` with the default ports, stop the daemon and remove
+`var/cache/<env>` so the new bind address is not masked by the cached one.
 
 "Address already in use" during `composer test` means one of the three ports
-is held by a stale daemon or an unrelated service. Find and free it:
+is held by a stale daemon or an unrelated service. Find and free it (replace
+the ports with your `WMB_PORT_*` values when you use overrides):
 
 ```bash
 lsof -i :8888 -i :9999 -i :9991   # or: ss -tlnp | grep -E '8888|9999|9991'
