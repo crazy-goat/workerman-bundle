@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking**: `Runner::run()` now throws `CacheWarmupException` if the cache re-warm fails after an environment change. A `WorkermanExceptionInterface` or `\RuntimeException` catch handles this exception. The exception keeps the original failure as its previous exception. See [UPGRADE.md](UPGRADE.md#runner-throws-cachewarmupexception-if-the-cache-re-warm-fails) (#1040)
 - `MasterFingerprintTest` now verifies that the code closes the stream before it removes the temporary file. (#1177)
 
 ### Fixed

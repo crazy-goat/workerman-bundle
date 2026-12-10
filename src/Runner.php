@@ -52,18 +52,7 @@ readonly class Runner implements RunnerInterface
         $this->warmUpCache($configLoader);
 
         if ($configLoader->hasTrackedEnvChanged()) {
-            try {
-                $this->warmUpCache($configLoader, true);
-            } catch (\RuntimeException $e) {
-                throw new \RuntimeException(
-                    'The workerman config uses %env()% values that changed since the cache was warmed up, '
-                    . 'but re-warming the cache failed. Make sure the cache directory is writable by the '
-                    . 'user that starts the server, or warm up the cache again as that user '
-                    . '(e.g. APP_ENV=prod php bin/console cache:warmup).',
-                    0,
-                    $e,
-                );
-            }
+            $this->rewarmCacheAfterEnvDrift($configLoader);
             $configLoader = $this->createConfigLoader();
         }
 
@@ -114,6 +103,25 @@ readonly class Runner implements RunnerInterface
             isDebug: $this->kernelFactory->isDebug(),
             logger: $this->logger,
         );
+    }
+
+    /**
+     * @throws CacheWarmupException
+     */
+    private function rewarmCacheAfterEnvDrift(ConfigLoader $configLoader): void
+    {
+        try {
+            $this->warmUpCache($configLoader, true);
+        } catch (CacheWarmupException $e) {
+            throw new CacheWarmupException(
+                'The workerman config uses %env()% values that changed since the cache was warmed up, '
+                . 'but re-warming the cache failed. Make sure the cache directory is writable by the '
+                . 'user that starts the server, or warm up the cache again as that user '
+                . '(e.g. APP_ENV=prod php bin/console cache:warmup).',
+                0,
+                $e,
+            );
+        }
     }
 
     /**

@@ -35,8 +35,21 @@ final class RunnerEnvDriftTest extends TestCase
 
     public function testStartPathRewarmsCacheWhenTrackedEnvChanges(): void
     {
+        $this->assertSame(
+            "http://127.0.0.1:18080\nhttp://127.0.0.1:18081",
+            $this->runFixture(),
+        );
+    }
+
+    public function testStartPathThrowsTypedExceptionWhenEnvDriftRewarmFails(): void
+    {
+        $this->assertSame('http://127.0.0.1:18080', $this->runFixture('fail-rewarm'));
+    }
+
+    private function runFixture(string $mode = 'success'): string
+    {
         $process = proc_open(
-            [PHP_BINARY, __DIR__ . '/Fixtures/env_drift_runner.php', $this->projectDir],
+            [PHP_BINARY, __DIR__ . '/Fixtures/env_drift_runner.php', $this->projectDir, $mode],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
         );
@@ -48,10 +61,8 @@ final class RunnerEnvDriftTest extends TestCase
         fclose($pipes[2]);
         $this->assertSame(0, proc_close($process), (string) $error);
         $this->assertIsString($output);
-        $this->assertSame(
-            "http://127.0.0.1:18080\nhttp://127.0.0.1:18081",
-            trim($output),
-        );
+
+        return trim($output);
     }
 
     private function removeDir(string $dir): void
