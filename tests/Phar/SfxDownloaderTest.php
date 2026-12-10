@@ -7,12 +7,12 @@ namespace CrazyGoat\WorkermanBundle\Test\Phar;
 use CrazyGoat\WorkermanBundle\Exception\SfxExtractionException;
 use CrazyGoat\WorkermanBundle\Phar\SfxDownloader;
 use CrazyGoat\WorkermanBundle\Util\Wait;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 
-/**
- * @group network
- */
-
+#[Group('network')]
 final class SfxDownloaderTest extends TestCase
 {
     private static ?int $serverPort = null;
@@ -24,7 +24,7 @@ final class SfxDownloaderTest extends TestCase
 
     private string $tempDir;
 
-    /** @var list<string> Directories created outside $this->tempDir that tearDown() must remove */
+    /** @var list<string> */
     private array $cleanupDirs = [];
 
     public static function setUpBeforeClass(): void
@@ -76,8 +76,6 @@ final class SfxDownloaderTest extends TestCase
             }
             $path = $dir . '/' . $item;
             if (is_link($path)) {
-                // Never follow a symlink into its target: the tree may
-                // contain links planted by the tests to outside directories.
                 unlink($path);
             } elseif (is_dir($path)) {
                 $this->rmdirRecursive($path);
@@ -88,14 +86,6 @@ final class SfxDownloaderTest extends TestCase
         rmdir($dir);
     }
 
-    /**
-     * Create a zip archive containing a single symlink entry.
-     *
-     * ZipArchive has no API to mark an entry as a symlink, so the archive is
-     * assembled by hand: one STORED entry whose Unix external attributes
-     * carry the symlink mode (S_IFLNK | 0777) and whose content is the link
-     * target path.
-     */
     private function createZipWithSymlinkEntry(string $zipPath, string $linkName, string $linkTarget): void
     {
         $name = $linkName;
@@ -103,65 +93,61 @@ final class SfxDownloaderTest extends TestCase
         $crc = hexdec(hash('crc32b', $content));
         $size = strlen($content);
 
-        // One STORED entry: local file header followed by the raw content at
-        // offset 0; the central directory points back to that header.
         $localHeader = pack(
             'VvvvvvVVVvv',
-            0x04034b50, // local file header signature
-            20,         // version needed to extract
-            0x0800,     // general purpose bit flags (UTF-8)
-            0,          // compression method: stored
-            0,          // last mod time
-            0,          // last mod date
+            0x04034b50,
+            20,
+            0x0800,
+            0,
+            0,
+            0,
             $crc,
-            $size,      // compressed size
-            $size,      // uncompressed size
+            $size,
+            $size,
             strlen($name),
-            0,          // extra field length
+            0,
         ) . $name;
 
-        // version made by: 0x031E (Unix, 3.0); symlink mode (S_IFLNK | 0777)
-        // lives in the upper 16 bits of the external attributes.
         $externalAttrs = (0120000 | 0777) << 16;
 
         $centralDirectory = pack(
             'VvvvvvvVVVvvvvvVV',
-            0x02014b50,   // central directory signature
-            0x031E,       // version made by (Unix, 3.0)
-            20,           // version needed to extract
-            0x0800,       // general purpose bit flags (UTF-8)
-            0,            // compression method: stored
-            0,            // last mod time
-            0,            // last mod date
+            0x02014b50,
+            0x031E,
+            20,
+            0x0800,
+            0,
+            0,
+            0,
             $crc,
             $size,
             $size,
             strlen($name),
-            0,            // extra field length
-            0,            // file comment length
-            0,            // disk number start
-            0,            // internal attributes
+            0,
+            0,
+            0,
+            0,
             $externalAttrs,
-            0,            // local header offset
+            0,
         ) . $name;
 
         $endOfCentralDirectory = pack(
             'VvvvvVVv',
-            0x06054b50,   // end of central directory signature
-            0,            // disk number
-            0,            // disk with central directory
-            1,            // entries on this disk
-            1,            // total entries
+            0x06054b50,
+            0,
+            0,
+            1,
+            1,
             strlen($centralDirectory),
-            strlen($localHeader) + strlen($content), // central directory offset
-            0,            // comment length
+            strlen($localHeader) + strlen($content),
+            0,
         );
 
         file_put_contents($zipPath, $localHeader . $content . $centralDirectory . $endOfCentralDirectory);
     }
 
     /**
-     * @param array<string, string> $entries Map of entry name to content
+     * @param array<string, string> $entries
      */
     private function createZipWithEntry(string $zipPath, array $entries): void
     {
@@ -192,7 +178,7 @@ final class SfxDownloaderTest extends TestCase
         $expected = hash('sha256', 'hello world');
 
         SfxDownloader::verifyChecksum($file, $expected);
-        SfxDownloader::verifyChecksum($file, strtoupper($expected)); // case-insensitive
+        SfxDownloader::verifyChecksum($file, strtoupper($expected));
         $this->addToAssertionCount(2);
     }
 
@@ -240,14 +226,11 @@ final class SfxDownloaderTest extends TestCase
             self::assertStringContainsString('removed', $e->getMessage());
         }
 
-        // The poisoned artifact must not survive for a later fetch() to trust.
         self::assertFileDoesNotExist($existing);
     }
 
     public function testFetchRetriesDownloadAfterChecksumMismatch(): void
     {
-        // First fetch fails the checksum; the failed artifact is unlinked, so
-        // the second fetch re-downloads instead of re-verifying bad bytes.
         $url = sprintf('http://127.0.0.1:%d/sfx', self::$serverPort);
         $destination = $this->tempDir . '/sfx';
 
@@ -290,15 +273,7 @@ final class SfxDownloaderTest extends TestCase
         }
     }
 
-    /**
-     * A cached (already downloaded) zip in a directory that has since become
-     * non-writable must fail fast with the directory-permissions message
-     * instead of failing late per-entry inside extractToDirectory()
-     * (issue #1052). The valid cached artifact must survive: it is neither
-     * extracted nor treated as a poisoned artifact.
-     *
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testFetchFailsFastWhenCachedZipDestinationIsNotWritable(): void
     {
         $dir = $this->tempDir . '/readonly-cached-zip';
@@ -327,18 +302,11 @@ final class SfxDownloaderTest extends TestCase
             chmod($dir, 0755);
         }
 
-        // The valid cached artifact must not be extracted or removed.
         self::assertFileExists($zipPath);
         self::assertFileDoesNotExist($dir . '/phpmicro.sfx');
     }
 
-    /**
-     * A read-only directory that already holds every entry of the cached zip
-     * keeps working: extractTo() overwrites the existing writable file in
-     * place, so the fail-fast guard of issue #1052 must not fire.
-     *
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testFetchReextractsInPlaceWhenNonWritableDirectoryAlreadyHoldsEntries(): void
     {
         $dir = $this->tempDir . '/readonly-prepopulated';
@@ -379,10 +347,8 @@ final class SfxDownloaderTest extends TestCase
         ];
     }
 
-    /**
-     * @dataProvider maliciousEntryProvider
-     * @requires extension zip
-     */
+    #[DataProvider('maliciousEntryProvider')]
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipRejectsMaliciousEntry(string $entryName, string $expectedMessage): void
     {
         $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
@@ -400,13 +366,10 @@ final class SfxDownloaderTest extends TestCase
             self::assertStringContainsString($expectedMessage, $e->getMessage());
         }
 
-        // The poisoned artifact must not survive for a later fetch() to trust.
         self::assertFileDoesNotExist($zipPath);
     }
 
-    /**
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipRejectsEntryWithSubdirectoryTraversal(): void
     {
         $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
@@ -424,18 +387,10 @@ final class SfxDownloaderTest extends TestCase
             self::assertStringContainsString('path traversal', $e->getMessage());
         }
 
-        // The poisoned artifact must not survive for a later fetch() to trust.
         self::assertFileDoesNotExist($zipPath);
     }
 
-    /**
-     * An entry that would resolve outside the destination directory via a
-     * pre-existing symlink inside the destination tree must be rejected: the
-     * name rules alone cannot see it (no "..", no absolute path), so the
-     * destination-containment backstop has to catch it.
-     *
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipRejectsEntryEscapingViaSymlinkedSubdirectory(): void
     {
         $outside = sys_get_temp_dir() . '/sfx-outside-' . uniqid();
@@ -461,17 +416,10 @@ final class SfxDownloaderTest extends TestCase
             self::assertStringContainsString('resolves outside the destination directory', $e->getMessage());
         }
 
-        // The poisoned artifact must not survive for a later fetch() to trust.
         self::assertFileDoesNotExist($zipPath);
     }
 
-    /**
-     * A corrupt archive whose ZipArchive::open() fails must be unlinked even
-     * when no checksum is configured, so a later fetch() re-downloads
-     * instead of failing on the same bad bytes forever.
-     *
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipRemovesCorruptArchiveWhenOpenFails(): void
     {
         $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
@@ -484,24 +432,13 @@ final class SfxDownloaderTest extends TestCase
             );
             self::fail('Expected a RuntimeException for the corrupt archive.');
         } catch (\RuntimeException $e) {
-            // The rethrown exception must keep its original type and message
-            // exactly — no removal note is appended on the zip path.
             self::assertSame(sprintf('Failed to open zip archive "%s".', $zipPath), $e->getMessage());
         }
 
-        // The corrupt artifact must not survive for a later fetch() to trust.
         self::assertFileDoesNotExist($zipPath);
     }
 
-    /**
-     * When the failed archive cannot be unlinked (e.g. the destination
-     * directory lost its write permission), the removal failure must be
-     * surfaced via error_log(): the rethrown exception keeps its original
-     * message, so without the warning the operator would never learn that
-     * the bad artifact is still on disk, poisoning every later fetch().
-     *
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipLogsWarningWhenFailedArchiveCannotBeRemoved(): void
     {
         $dir = $this->tempDir . '/readonly';
@@ -509,11 +446,6 @@ final class SfxDownloaderTest extends TestCase
         $zipPath = $dir . '/phpmicro.sfx.zip';
         file_put_contents($zipPath, str_repeat('not-a-zip-', 100));
 
-        // Remove the directory's write permission so unlink() fails with
-        // EACCES while is_file() (which needs only execute permission) still
-        // reports the artifact. As root — or on filesystems that ignore the
-        // mode bits — the directory stays writable and the failure cannot be
-        // simulated; skip in that case.
         chmod($dir, 0555);
         if (is_writable($dir)) {
             chmod($dir, 0755);
@@ -530,8 +462,6 @@ final class SfxDownloaderTest extends TestCase
                 );
                 self::fail('Expected a RuntimeException for the corrupt archive.');
             } catch (\RuntimeException $e) {
-                // The rethrown exception must keep its original type and
-                // message exactly — nothing is claimed about the removal.
                 self::assertSame(sprintf('Failed to open zip archive "%s".', $zipPath), $e->getMessage());
             }
         } finally {
@@ -539,8 +469,6 @@ final class SfxDownloaderTest extends TestCase
             chmod($dir, 0755);
         }
 
-        // The failed removal must be signalled: the operator has to know the
-        // bad artifact is still on disk.
         $logContent = @file_get_contents($logFile);
         self::assertIsString($logContent, 'Failed to read error_log capture file.');
         self::assertStringContainsString(
@@ -549,18 +477,10 @@ final class SfxDownloaderTest extends TestCase
             'The error_log should contain the removal-failure warning.',
         );
 
-        // The unlink failed, so the bad artifact must still be there.
         self::assertFileExists($zipPath);
     }
 
-    /**
-     * A crafted archive containing a symlink entry must not produce a symlink
-     * on disk: ZipArchive::extractTo() materialises link entries as regular
-     * files containing the link target, which the current extraction design
-     * depends on.
-     *
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipDoesNotCreateSymlinkFromSymlinkEntry(): void
     {
         $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
@@ -576,9 +496,7 @@ final class SfxDownloaderTest extends TestCase
         self::assertSame('../../outside/passwd', file_get_contents($result));
     }
 
-    /**
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipSucceedsWithLegitimateArchive(): void
     {
         $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
@@ -596,9 +514,7 @@ final class SfxDownloaderTest extends TestCase
         self::assertStringEqualsFile($result, 'static-php-binary-content');
     }
 
-    /**
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipSucceedsWithEntryInSubdirectory(): void
     {
         $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
@@ -616,9 +532,7 @@ final class SfxDownloaderTest extends TestCase
         self::assertStringEqualsFile($result, 'static-php-binary-content');
     }
 
-    /**
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipDoesNotRejectDotsInFilename(): void
     {
         $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
@@ -635,13 +549,7 @@ final class SfxDownloaderTest extends TestCase
         self::assertStringEqualsFile($result, 'static-php-binary-content');
     }
 
-    /**
-     * When a mid-extraction failure occurs (e.g. a later entry escapes the
-     * destination via a pre-existing symlink), entries extracted before the
-     * failure must be removed so the destination directory is left as it was.
-     *
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipRemovesPreviouslyExtractedEntriesOnMidExtractionFailure(): void
     {
         $outside = sys_get_temp_dir() . '/sfx-outside-' . uniqid();
@@ -654,9 +562,7 @@ final class SfxDownloaderTest extends TestCase
 
         $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
         $this->createZipWithEntry($zipPath, [
-            // First entry is valid and will be extracted before the failure.
             'goodfile.bin' => 'good-content',
-            // Second entry escapes via the pre-existing symlink.
             'sub/evil.bin' => 'escaped-content',
         ]);
 
@@ -670,30 +576,16 @@ final class SfxDownloaderTest extends TestCase
             self::assertStringContainsString('resolves outside the destination directory', $e->getMessage());
         }
 
-        // The archive must be removed.
         self::assertFileDoesNotExist($zipPath);
 
-        // The previously extracted entry must also be removed — a failed
-        // fetch must leave the destination directory as it was.
         self::assertFileDoesNotExist($this->tempDir . '/goodfile.bin');
     }
 
-    /**
-     * When locateSfxEntry() fails (archive has no usable SFX entry), all
-     * extracted files must be removed so the destination directory is left
-     * as it was — not just the zip archive.
-     *
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipRemovesExtractedEntriesWhenNoSfxEntryFound(): void
     {
         $zipPath = $this->tempDir . '/orphan.sfx.zip';
 
-        // Create an archive containing only empty directory entries.
-        // Since there are no file entries, locateSfxEntry() cannot find
-        // a usable SFX entry and throws SfxExtractionException. The
-        // nested directories verify that cleanup removes both parent
-        // and child directories created during extraction.
         $zip = new \ZipArchive();
         if ($zip->open($zipPath, \ZipArchive::CREATE) !== true) {
             throw new \RuntimeException('Failed to create test zip: ' . $zipPath);
@@ -712,21 +604,12 @@ final class SfxDownloaderTest extends TestCase
             self::assertStringContainsString('Could not locate extracted SFX file', $e->getMessage());
         }
 
-        // The archive must not survive for a later fetch() to trust.
         self::assertFileDoesNotExist($zipPath);
 
-        // The extracted directories must also be removed — a failed fetch
-        // must leave the destination directory as it was.
         self::assertDirectoryDoesNotExist($this->tempDir . '/subdir');
     }
 
-    /**
-     * When a mid-extraction failure occurs, directories extracted before
-     * the failure (including auto-created parent directories) must be
-     * removed — not just files.
-     *
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipRemovesDirectoriesOnMidExtractionFailure(): void
     {
         $outside = sys_get_temp_dir() . '/sfx-outside-' . uniqid();
@@ -739,12 +622,8 @@ final class SfxDownloaderTest extends TestCase
 
         $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
         $this->createZipWithEntry($zipPath, [
-            // First two entries are valid and will be extracted before
-            // the failure: a file in a subdirectory (which auto-creates
-            // the "gooddir/" parent) and a standalone file.
             'gooddir/goodfile.bin' => 'good-content',
             'standalone.bin' => 'standalone-content',
-            // Third entry escapes via the pre-existing symlink.
             'sub/evil.bin' => 'escaped-content',
         ]);
 
@@ -758,26 +637,15 @@ final class SfxDownloaderTest extends TestCase
             self::assertStringContainsString('resolves outside the destination directory', $e->getMessage());
         }
 
-        // The archive must be removed.
         self::assertFileDoesNotExist($zipPath);
 
-        // The extracted files must be removed.
         self::assertFileDoesNotExist($this->tempDir . '/gooddir/goodfile.bin');
         self::assertFileDoesNotExist($this->tempDir . '/standalone.bin');
 
-        // The auto-created parent directory must also be removed.
         self::assertDirectoryDoesNotExist($this->tempDir . '/gooddir');
     }
 
-    /**
-     * Multi-level nested file entries (e.g. "a/b/c/d.txt") auto-create
-     * parent directories that have no zip entry. On mid-extraction failure,
-     * all levels of auto-created parents must be removed — not just the
-     * deepest or shallowest. This tests the depth-descending sort of the
-     * cleanup paths.
-     *
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipRemovesMultiLevelParentsOnMidExtractionFailure(): void
     {
         $outside = sys_get_temp_dir() . '/sfx-outside-' . uniqid();
@@ -790,9 +658,7 @@ final class SfxDownloaderTest extends TestCase
 
         $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
         $this->createZipWithEntry($zipPath, [
-            // A deeply nested file — extraction auto-creates a/, a/b/, a/b/c/.
             'a/b/c/d.txt' => 'deep-content',
-            // Failing entry escapes via symlink.
             'sub/evil.bin' => 'escaped-content',
         ]);
 
@@ -806,20 +672,241 @@ final class SfxDownloaderTest extends TestCase
             self::assertStringContainsString('resolves outside the destination directory', $e->getMessage());
         }
 
-        // The archive must be removed.
         self::assertFileDoesNotExist($zipPath);
 
-        // The extracted file and all auto-created parent directories
-        // must be removed, leaving the destination as it was.
         self::assertFileDoesNotExist($this->tempDir . '/a/b/c/d.txt');
         self::assertDirectoryDoesNotExist($this->tempDir . '/a/b/c');
         self::assertDirectoryDoesNotExist($this->tempDir . '/a/b');
         self::assertDirectoryDoesNotExist($this->tempDir . '/a');
     }
 
-    /**
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
+    public function testExtractZipRollsBackEntriesWhenLaterEntryCannotBeExtracted(): void
+    {
+        $dir = $this->tempDir . '/dest';
+        mkdir($dir, 0755, true);
+        $blocked = $dir . '/blocked';
+        mkdir($blocked, 0755, true);
+
+        $zipPath = $dir . '/phpmicro.sfx.zip';
+        $this->createZipWithEntry($zipPath, [
+            'gooddir/goodfile.bin' => 'good-content',
+            'standalone.bin' => 'standalone-content',
+            'blocked/third.bin' => 'third-content',
+        ]);
+
+        chmod($blocked, 0500);
+        if (is_writable($blocked)) {
+            chmod($blocked, 0755);
+            self::markTestSkipped('Cannot simulate a failed extraction: the directory stays writable (running as root?).');
+        }
+
+        try {
+            @(new SfxDownloader())->fetch(
+                'https://example.invalid/phpmicro.sfx.zip',
+                $dir,
+            );
+            self::fail('Expected a RuntimeException when the third entry cannot be extracted.');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('Failed to extract entry "blocked/third.bin"', $e->getMessage());
+        } finally {
+            chmod($blocked, 0755);
+        }
+
+        self::assertFileDoesNotExist($zipPath);
+
+        self::assertFileDoesNotExist($dir . '/gooddir/goodfile.bin');
+        self::assertDirectoryDoesNotExist($dir . '/gooddir');
+        self::assertFileDoesNotExist($dir . '/standalone.bin');
+        self::assertSame(['.', '..', 'blocked'], scandir($dir));
+    }
+
+    #[RequiresPhpExtension('zip')]
+    public function testExtractZipLogsWarningWhenRollbackCannotRemoveExtractedFile(): void
+    {
+        $dir = $this->tempDir . '/dest';
+        $locked = $dir . '/locked';
+        mkdir($locked, 0755, true);
+        file_put_contents($locked . '/goodfile.bin', 'pre-existing');
+        $blocked = $dir . '/blocked';
+        mkdir($blocked, 0755, true);
+
+        $zipPath = $dir . '/phpmicro.sfx.zip';
+        $this->createZipWithEntry($zipPath, [
+            'locked/goodfile.bin' => 'replaced-content',
+            'blocked/newfile.bin' => 'new-content',
+        ]);
+
+        chmod($locked, 0500);
+        chmod($blocked, 0500);
+        if (is_writable($locked) || is_writable($blocked)) {
+            chmod($locked, 0755);
+            chmod($blocked, 0755);
+            self::markTestSkipped('Cannot simulate a failed cleanup: the directory stays writable (running as root?).');
+        }
+
+        $logFile = $this->tempDir . '/error.log';
+        ini_set('error_log', $logFile);
+        try {
+            try {
+                @(new SfxDownloader())->fetch(
+                    'https://example.invalid/phpmicro.sfx.zip',
+                    $dir,
+                );
+                self::fail('Expected a RuntimeException when the second entry cannot be extracted.');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString('Failed to extract entry "blocked/newfile.bin"', $e->getMessage());
+            }
+        } finally {
+            ini_restore('error_log');
+            chmod($locked, 0755);
+            chmod($blocked, 0755);
+        }
+
+        $logContent = @file_get_contents($logFile);
+        self::assertIsString($logContent, 'Failed to read error_log capture file.');
+        self::assertStringContainsString(
+            sprintf('Unable to remove extracted file "%s"', $locked . '/goodfile.bin'),
+            $logContent,
+            'The error_log should contain the cleanup warning for the file that stayed on disk.',
+        );
+
+        self::assertFileExists($locked . '/goodfile.bin');
+    }
+
+    #[RequiresPhpExtension('zip')]
+    public function testExtractZipLogsWarningWhenRollbackCannotRemoveExtractedDirectory(): void
+    {
+        $dir = $this->tempDir . '/dest';
+        $locked = $dir . '/locked';
+        mkdir($locked . '/empty', 0755, true);
+        $blocked = $dir . '/blocked';
+        mkdir($blocked, 0755, true);
+
+        $zipPath = $dir . '/phpmicro.sfx.zip';
+        $zip = new \ZipArchive();
+        if ($zip->open($zipPath, \ZipArchive::CREATE) !== true) {
+            throw new \RuntimeException('Failed to create test zip: ' . $zipPath);
+        }
+        $zip->addEmptyDir('locked/empty');
+        $zip->addFromString('blocked/newfile.bin', 'new-content');
+        $zip->close();
+
+        chmod($locked, 0500);
+        chmod($blocked, 0500);
+        if (is_writable($locked) || is_writable($blocked)) {
+            chmod($locked, 0755);
+            chmod($blocked, 0755);
+            self::markTestSkipped('Cannot simulate a failed cleanup: the directory stays writable (running as root?).');
+        }
+
+        $logFile = $this->tempDir . '/error.log';
+        ini_set('error_log', $logFile);
+        try {
+            try {
+                @(new SfxDownloader())->fetch(
+                    'https://example.invalid/phpmicro.sfx.zip',
+                    $dir,
+                );
+                self::fail('Expected a RuntimeException when the second entry cannot be extracted.');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString('Failed to extract entry "blocked/newfile.bin"', $e->getMessage());
+            }
+        } finally {
+            ini_restore('error_log');
+            chmod($locked, 0755);
+            chmod($blocked, 0755);
+        }
+
+        $logContent = @file_get_contents($logFile);
+        self::assertIsString($logContent, 'Failed to read error_log capture file.');
+        self::assertStringContainsString(
+            sprintf('Unable to remove extracted directory "%s"', $locked . '/empty'),
+            $logContent,
+            'The error_log should contain the cleanup warning for the empty directory that stayed on disk.',
+        );
+
+        self::assertDirectoryExists($locked . '/empty');
+    }
+
+    #[RequiresPhpExtension('zip')]
+    public function testExtractZipLogsWarningWhenRollbackCannotRemoveExtractedSymlink(): void
+    {
+        $dir = $this->tempDir . '/dest';
+        $locked = $dir . '/locked';
+        mkdir($locked, 0755, true);
+        file_put_contents($dir . '/real.bin', 'original');
+        if (!@symlink('../real.bin', $locked . '/link.bin')) {
+            self::markTestSkipped('symlink() is not available on this platform.');
+        }
+        $blocked = $dir . '/blocked';
+        mkdir($blocked, 0755, true);
+
+        $zipPath = $dir . '/phpmicro.sfx.zip';
+        $this->createZipWithEntry($zipPath, [
+            'locked/link.bin' => 'replaced-content',
+            'blocked/newfile.bin' => 'new-content',
+        ]);
+
+        chmod($locked, 0500);
+        chmod($blocked, 0500);
+        if (is_writable($locked) || is_writable($blocked)) {
+            chmod($locked, 0755);
+            chmod($blocked, 0755);
+            self::markTestSkipped('Cannot simulate a failed cleanup: the directory stays writable (running as root?).');
+        }
+
+        $logFile = $this->tempDir . '/error.log';
+        ini_set('error_log', $logFile);
+        try {
+            try {
+                @(new SfxDownloader())->fetch(
+                    'https://example.invalid/phpmicro.sfx.zip',
+                    $dir,
+                );
+                self::fail('Expected a RuntimeException when the second entry cannot be extracted.');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString('Failed to extract entry "blocked/newfile.bin"', $e->getMessage());
+            }
+        } finally {
+            ini_restore('error_log');
+            chmod($locked, 0755);
+            chmod($blocked, 0755);
+        }
+
+        $logContent = @file_get_contents($logFile);
+        self::assertIsString($logContent, 'Failed to read error_log capture file.');
+        self::assertStringContainsString(
+            sprintf('Unable to remove extracted symlink "%s"', $locked . '/link.bin'),
+            $logContent,
+            'The error_log should contain the cleanup warning for the symlink that stayed on disk.',
+        );
+
+        self::assertTrue(is_link($locked . '/link.bin'));
+    }
+
+    public function testWriteStreamThrowsWhenWriteIsShort(): void
+    {
+        $shortWriteDir = $this->tempDir . '/shortwrite';
+        mkdir($shortWriteDir, 0755, true);
+        ShortWriteStreamWrapper::register($shortWriteDir);
+
+        $in = fopen('php://memory', 'wb');
+        self::assertIsResource($in);
+        fwrite($in, 'downloaded-bytes');
+        rewind($in);
+
+        try {
+            $this->invokePrivateSfxMethod('writeStream', $in, 'shortwrite://dest');
+            self::fail('Expected a RuntimeException for the short write.');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('Failed to write to "shortwrite://dest" (short write).', $e->getMessage());
+        }
+
+        self::assertFileDoesNotExist($shortWriteDir . '/dest');
+    }
+
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipThrowsTypedExceptionWhenNoEntryFound(): void
     {
         $zipPath = $this->tempDir . '/orphan.sfx.zip';
@@ -841,13 +928,10 @@ final class SfxDownloaderTest extends TestCase
             self::assertStringContainsString('Could not locate extracted SFX file', $e->getMessage());
         }
 
-        // The useless archive must not survive for a later fetch() to trust.
         self::assertFileDoesNotExist($zipPath);
     }
 
-    /**
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipPrimaryRuleMatchesZipBasename(): void
     {
         $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
@@ -865,9 +949,7 @@ final class SfxDownloaderTest extends TestCase
         self::assertStringEqualsFile($result, 'primary-rule-match');
     }
 
-    /**
-     * @requires extension zip
-     */
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipFallbackPicksFirstFileEntry(): void
     {
         $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
@@ -1003,9 +1085,7 @@ final class SfxDownloaderTest extends TestCase
         ];
     }
 
-    /**
-     * @dataProvider nonHttpSchemeLocationProvider
-     */
+    #[DataProvider('nonHttpSchemeLocationProvider')]
     public function testResolveRedirectUrlRejectsNonHttpScheme(string $location): void
     {
         $this->expectException(\RuntimeException::class);
@@ -1024,8 +1104,6 @@ final class SfxDownloaderTest extends TestCase
 
     public function testHttpsToHttpDowngradeRejectedInDefaultMode(): void
     {
-        // The scheme policy is applied on every hop in every mode: the check
-        // does not depend on $allowInsecure at all.
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Blocked cross-scheme redirect from HTTPS to "http://attacker.example/sfx". Disable redirects or use a trusted mirror.');
 
@@ -1042,17 +1120,13 @@ final class SfxDownloaderTest extends TestCase
 
     public function testHttpsToHttpDowngradeRejectedWithMixedCaseSchemes(): void
     {
-        // A hostile mirror may emit an uppercase-scheme Location header; the
-        // policy must not be bypassable via case differences.
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Blocked cross-scheme redirect from HTTPS to "HTTP://attacker.example/sfx".');
 
         $this->invokePrivateSfxMethod('assertAllowedRedirect', 'HTTPS://mirror.example/php.sfx', 'HTTP://attacker.example/sfx');
     }
 
-    /**
-     * @dataProvider nonHttpSchemeLocationProvider
-     */
+    #[DataProvider('nonHttpSchemeLocationProvider')]
     public function testNonHttpSchemeRejectedFromHttpsOrigin(string $location): void
     {
         $this->expectException(\RuntimeException::class);
@@ -1109,9 +1183,6 @@ final class SfxDownloaderTest extends TestCase
 
     public function testRedirectLimitEnforcedForMixedCaseSchemeUrl(): void
     {
-        // An uppercase-scheme URL must still get the manual redirect loop
-        // (follow_location => 0), not the default context that follows
-        // redirects inside the wrapper.
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Too many redirects (max 5)');
 
@@ -1141,9 +1212,7 @@ final class SfxDownloaderTest extends TestCase
         ];
     }
 
-    /**
-     * @dataProvider nonHttpSchemePathProvider
-     */
+    #[DataProvider('nonHttpSchemePathProvider')]
     public function testRedirectToNonHttpSchemeRejectedFromHttpOrigin(string $path, string $location): void
     {
         $this->expectException(\RuntimeException::class);
@@ -1167,28 +1236,11 @@ final class SfxDownloaderTest extends TestCase
             self::assertStringContainsString('maximum allowed size of 1024 bytes', $e->getMessage());
         }
 
-        // The partial artifact must not be left behind for a later fetch() to reuse.
         self::assertFileDoesNotExist($this->tempDir . '/big');
     }
 
-    /**
-     * When the partial-download artifact cannot be unlinked on transfer abort
-     * (read-only mount, foreign ownership, SELinux denial), the failure must
-     * be surfaced via error_log(): otherwise a truncated file stays on disk
-     * and the next fetch() trusts it as a complete download — silent data
-     * corruption that never self-heals.
-     *
-     * A custom stream wrapper forces unlink() to fail deterministically. The
-     * read-only-directory trick used by the zip-extraction test cannot be
-     * reused here: writeStream() opens the destination with fopen('wb') *before*
-     * the try, so a read-only directory makes that fopen() throw and the
-     * finally-block cleanup (where the unlink lives) is never reached.
-     */
     public function testWriteStreamLogsWarningWhenPartialArtifactCannotBeRemoved(): void
     {
-        // The wrapper maps "failunlink:///..." to a real path under the temp
-        // dir; a "wrap" subdir is created so fetch()'s is_dir() check passes
-        // and the download writes a genuine partial file there.
         $wrapDir = $this->tempDir . '/wrap';
         mkdir($wrapDir, 0755, true);
         FailingUnlinkStreamWrapper::register($this->tempDir);
@@ -1199,8 +1251,6 @@ final class SfxDownloaderTest extends TestCase
 
         try {
             try {
-                // maxDownloadBytes small enough that the /big (65536-byte) body
-                // aborts mid-stream, leaving a partial artifact behind.
                 (new SfxDownloader(1024))->fetch($url, 'failunlink:///wrap');
                 self::fail('Expected a RuntimeException for the oversized download.');
             } catch (\RuntimeException $e) {
@@ -1210,8 +1260,6 @@ final class SfxDownloaderTest extends TestCase
             ini_restore('error_log');
         }
 
-        // The failed removal must be signalled: the operator has to know the
-        // truncated artifact is still on disk.
         $logContent = @file_get_contents($logFile);
         self::assertIsString($logContent, 'Failed to read error_log capture file.');
         self::assertStringContainsString(
@@ -1220,7 +1268,6 @@ final class SfxDownloaderTest extends TestCase
             'The error_log should contain the removal-failure warning.',
         );
 
-        // The unlink failed, so the partial artifact must still be there.
         self::assertFileExists($wrapDir . '/big');
     }
 
@@ -1255,8 +1302,6 @@ final class SfxDownloaderTest extends TestCase
 
     public function testChecksumIsVerifiedBeforeZipExtraction(): void
     {
-        // A corrupt archive that would fail ZipArchive::open(): the SHA-256
-        // mismatch must surface before any extraction is attempted.
         $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
         file_put_contents($zipPath, 'PK' . random_bytes(64));
 
@@ -1336,7 +1381,6 @@ PHP_WRAP);
         }
         self::$serverProcess = $process;
 
-        // Wait until the server accepts connections.
         $port = (int) self::$serverPort;
         $ready = Wait::until(static function () use ($port): bool {
             $sock = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
@@ -1382,17 +1426,6 @@ PHP_WRAP);
     }
 }
 
-/**
- * Stream wrapper that proxies every filesystem operation to a real base
- * directory except unlink(), which always fails — used to exercise the
- * writeStream() finally-block cleanup when partial-artifact removal fails.
- *
- * Registered for the "failunlink://" protocol. A destination directory of
- * "failunlink://" maps to a real directory under the registered base, so the
- * download writes a genuine partial file while its eventual unlink() is
- * forced to fail deterministically (no dependence on filesystem permissions
- * or running as root).
- */
 final class FailingUnlinkStreamWrapper
 {
     private const PROTOCOL = 'failunlink';
@@ -1402,8 +1435,6 @@ final class FailingUnlinkStreamWrapper
     private static string $baseDir = '';
 
     /**
-     * Set by PHP's stream layer on every wrapper instance; declared so PHP 8.2+ does not report a dynamic property.
-     *
      * @var resource|null
      */
     public $context;
@@ -1411,11 +1442,6 @@ final class FailingUnlinkStreamWrapper
     /** @var resource|null */
     private $handle;
 
-    /**
-     * Register the wrapper once for the whole PHPUnit process (single
-     * consumer — only testWriteStreamLogsWarningWhenPartialArtifactCannotBeRemoved
-     * uses the `failunlink://` protocol; never unregistered on purpose).
-     */
     public static function register(string $baseDir): void
     {
         self::$baseDir = rtrim($baseDir, '/');
@@ -1429,9 +1455,6 @@ final class FailingUnlinkStreamWrapper
 
     private function realPath(string $path): string
     {
-        // "failunlink:///wrap/big" -> "/realBase/wrap/big". Strip the scheme
-        // prefix literally (parse_url would split it into path "/wrap/big"
-        // plus a trailing-slash quirk), then re-root under the real base.
         $inner = preg_replace('#^' . self::PROTOCOL . '://#', '', $path);
 
         return self::$baseDir . '/' . ltrim((string) $inner, '/');
@@ -1455,7 +1478,6 @@ final class FailingUnlinkStreamWrapper
 
     public function unlink(): bool
     {
-        // Intentionally fail so the caller's cleanup path is exercised.
         return false;
     }
 
@@ -1512,6 +1534,100 @@ final class FailingUnlinkStreamWrapper
     public function stream_seek(int $offset, int $whence = SEEK_SET): bool
     {
         return is_resource($this->handle) && fseek($this->handle, $offset, $whence) === 0;
+    }
+
+    public function stream_close(): void
+    {
+        if (is_resource($this->handle)) {
+            fclose($this->handle);
+            $this->handle = null;
+        }
+    }
+}
+
+final class ShortWriteStreamWrapper
+{
+    private const PROTOCOL = 'shortwrite';
+
+    private static bool $registered = false;
+
+    private static string $baseDir = '';
+
+    /**
+     * @var resource|null
+     */
+    public $context;
+
+    /** @var resource|null */
+    private $handle;
+
+    public static function register(string $baseDir): void
+    {
+        self::$baseDir = rtrim($baseDir, '/');
+        if (!self::$registered) {
+            if (!@stream_wrapper_register(self::PROTOCOL, self::class)) {
+                throw new \RuntimeException('Unable to register the short-write stream wrapper.');
+            }
+            self::$registered = true;
+        }
+    }
+
+    private function realPath(string $path): string
+    {
+        $inner = preg_replace('#^' . self::PROTOCOL . '://#', '', $path);
+
+        return self::$baseDir . '/' . ltrim((string) $inner, '/');
+    }
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        $real = $this->realPath($path);
+        $handle = fopen($real, $mode);
+        if (!is_resource($handle)) {
+            return false;
+        }
+        $this->handle = $handle;
+        if (($options & STREAM_USE_PATH) === STREAM_USE_PATH) {
+            $openedPath = $real;
+        }
+
+        return true;
+    }
+
+    public function stream_write(string $data): int
+    {
+        $written = is_resource($this->handle) ? fwrite($this->handle, $data) : false;
+        if ($written === false) {
+            return 0;
+        }
+
+        return max(0, $written - 1);
+    }
+
+    public function stream_eof(): bool
+    {
+        return true;
+    }
+
+    public function unlink(string $path): bool
+    {
+        return @unlink($this->realPath($path));
+    }
+
+    /**
+     * @return array<int, mixed>|false
+     */
+    public function url_stat(string $path): array|false
+    {
+        $real = $this->realPath($path);
+        if (!is_file($real)) {
+            return false;
+        }
+
+        /** @var array<int, mixed>|false $stat */
+        $stat = stat($real);
+
+        return $stat;
     }
 
     public function stream_close(): void

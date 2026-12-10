@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Test\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\DependencyInjection\WorkermanCompilerPass;
 use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Reference;
@@ -130,7 +131,6 @@ final class WorkermanCompilerPassTest extends TestCase
         $this->container->register('named_middleware', StaticFilesMiddleware::class)
             ->setArguments(['$rootDirectory' => __DIR__]);
 
-        // A missing directory does not fail the container build.
         $this->compilerPass->process($this->container);
 
         $this->assertSame(['/does/not/exist/public', __DIR__], $this->recordedStaticRoots());
@@ -214,6 +214,10 @@ final class WorkermanCompilerPassTest extends TestCase
         yield 'text' => ['abc'];
         yield 'decimal string' => ['1.5'];
         yield 'negative string' => ['-3'];
+        yield 'negative int' => [-3];
+        yield 'too big int' => [31_536_001];
+        yield 'too big string' => ['31536001'];
+        yield 'overflowing string' => ['999999999999999999999'];
         yield 'float' => [1.5];
         yield 'bool' => [true];
     }
@@ -241,7 +245,7 @@ final class WorkermanCompilerPassTest extends TestCase
         $this->assertArrayNotHasKey('jitter', $config['task.c']);
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('invalidJitterProvider')]
+    #[DataProvider('invalidJitterProvider')]
     public function testInvalidJitterFailsAtContainerBuild(mixed $jitter): void
     {
         $this->container->register('workerman.config_loader', \stdClass::class);
@@ -252,6 +256,70 @@ final class WorkermanCompilerPassTest extends TestCase
         $this->expectExceptionMessage('"jitter" of the task "task.bad"');
 
         $this->compilerPass->process($this->container);
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function invalidScheduleProvider(): iterable
+    {
+        yield 'zero int' => [0];
+        yield 'negative int' => [-5];
+        yield 'zero string' => ['0'];
+        yield 'negative string' => ['-5'];
+        yield 'too big int' => [31_536_001];
+        yield 'too big string' => ['31536001'];
+        yield 'php int max' => [PHP_INT_MAX];
+        yield 'overflowing string' => ['999999999999999999999999'];
+        yield 'float' => [60.0];
+        yield 'bool' => [true];
+        yield 'plus string' => ['+5'];
+        yield 'leading space' => [' 60'];
+        yield 'trailing space' => ['60 '];
+        yield 'decimal string' => ['60.0'];
+    }
+
+    #[DataProvider('invalidScheduleProvider')]
+    public function testInvalidIntegerScheduleFailsAtContainerBuild(mixed $schedule): void
+    {
+        $this->container->register('workerman.config_loader', \stdClass::class);
+        $this->container->register('task.bad', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => $schedule]);
+
+        $this->expectException(\Symfony\Component\DependencyInjection\Exception\InvalidArgumentException::class);
+        $this->expectExceptionMessage('"schedule" of the task "task.bad"');
+
+        $this->compilerPass->process($this->container);
+    }
+
+    public function testIntegerScheduleIsCastAndBoundsAreAccepted(): void
+    {
+        $this->container->register('workerman.config_loader', \stdClass::class);
+        $this->container->register('task.min', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => '1']);
+        $this->container->register('task.minInt', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => 1]);
+        $this->container->register('task.max', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => 31_536_000]);
+        $this->container->register('task.maxString', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => '31536000']);
+        $this->container->register('task.iso', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => 'PT1M']);
+
+        $this->compilerPass->process($this->container);
+
+        $config = [];
+        foreach ($this->container->getDefinition('workerman.config_loader')->getMethodCalls() as [$method, $arguments]) {
+            if ($method === 'setSchedulerConfig') {
+                $config = $arguments[0];
+            }
+        }
+
+        self::assertSame(1, $config['task.min']['schedule']);
+        self::assertSame(1, $config['task.minInt']['schedule']);
+        self::assertSame(31_536_000, $config['task.max']['schedule']);
+        self::assertSame(31_536_000, $config['task.maxString']['schedule']);
+        self::assertSame('PT1M', $config['task.iso']['schedule']);
     }
 
     public function testHandlesNoTaggedServices(): void
@@ -328,7 +396,7 @@ final class WorkermanCompilerPassTest extends TestCase
         $this->assertSame(KernelInterface::class, (string) $args[0]);
         $this->assertInstanceOf(Reference::class, $args[1]);
         $this->assertSame('workerman.response_converter', (string) $args[1]);
-        $this->assertNull($args[2]); // logger (optional)
+        $this->assertNull($args[2]);
         $this->assertSame('%workerman.trusted_hosts%', $args[3]);
     }
 
@@ -459,7 +527,6 @@ final class WorkermanCompilerPassTest extends TestCase
             ->addTag('workerman.response_converter.strategy', ['priority' => 100]);
         $this->container->register('strategy.medium', \stdClass::class)
             ->addTag('workerman.response_converter.strategy', ['priority' => 50]);
-        // Register another low-priority strategy to verify stable sort behavior
         $this->container->register('strategy.low.another', \stdClass::class)
             ->addTag('workerman.response_converter.strategy', ['priority' => 0]);
 
@@ -468,8 +535,6 @@ final class WorkermanCompilerPassTest extends TestCase
         $responseConverter = $this->container->getDefinition('workerman.response_converter');
         $references = array_keys($responseConverter->getArguments()[0]);
 
-        // Expected: descending priority (100, 50, 0, 0). For equal priorities,
-        // uasort preserves insertion order (low before low.another).
         $expected = ['strategy.high', 'strategy.medium', 'strategy.low', 'strategy.low.another'];
         $this->assertSame($expected, $references, 'Response converter strategies must be sorted by priority descending');
     }

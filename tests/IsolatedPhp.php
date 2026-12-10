@@ -4,37 +4,39 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
-/**
- * Builds the `php` command for isolated test subprocesses (#823).
- *
- * The subprocess runs with `-n` (no php.ini), so the grpc extension is not loaded: its shutdown
- * handler deadlocks in forked children (FAQ-007). `-n` also drops every extension that is a
- * shared module (pcntl in the official Docker images), and an extension that is built in (posix
- * there) must not be loaded again. So the module is added with `-d extension=` only when this
- * PHP has it loaded but a `-n` PHP does not.
- */
 final class IsolatedPhp
 {
-    /** Extensions that the isolated fixtures call. Never add grpc here. */
     private const REQUIRED = ['pcntl', 'posix'];
 
     /** @var list<string>|null */
     private static ?array $loadedWithoutIni = null;
 
     /**
-     * The command prefix: add the script and its arguments after it.
-     *
      * @return list<string>
      */
     public static function command(): array
     {
         $extensionDir = (string) ini_get('extension_dir');
         $loadedHere = array_values(array_filter(self::REQUIRED, extension_loaded(...)));
+        $required = self::REQUIRED;
+
+        if (getenv('WMB_SUBPROCESS_COVERAGE_DIR') !== false && extension_loaded('pcov')) {
+            $required[] = 'pcov';
+            $loadedHere[] = 'pcov';
+        }
+
         $command = [PHP_BINARY, '-n', '-d', 'extension_dir=' . $extensionDir];
 
-        foreach (self::extensionsToLoad(self::REQUIRED, $loadedHere, self::loadedWithoutIni($extensionDir)) as $extension) {
+        foreach (self::extensionsToLoad($required, $loadedHere, self::loadedWithoutIni($extensionDir)) as $extension) {
             $command[] = '-d';
             $command[] = 'extension=' . $extension;
+        }
+
+        if (\in_array('pcov', $required, true)) {
+            $command[] = '-d';
+            $command[] = 'pcov.enabled=1';
+            $command[] = '-d';
+            $command[] = 'pcov.directory=' . \dirname(__DIR__) . '/src';
         }
 
         return $command;
@@ -42,10 +44,9 @@ final class IsolatedPhp
 
     /**
      * @param list<string> $required
-     * @param list<string> $loadedHere extensions of the normal runtime
-     * @param list<string> $loadedWithoutIni extensions of the runtime started with `-n`
-     *
-     * @return list<string> shared modules to load explicitly
+     * @param list<string> $loadedHere
+     * @param list<string> $loadedWithoutIni
+     * @return list<string>
      */
     public static function extensionsToLoad(array $required, array $loadedHere, array $loadedWithoutIni): array
     {

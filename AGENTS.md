@@ -17,6 +17,7 @@ in `tests/RequestConverterTest.php` is the only exception.
 | `tests/` | PHPUnit tests; most sit flat in `tests/`, named after the class. `tests/App/` is the test application |
 | `benchmarks/` | PHPBench subjects (`composer bench`) |
 | `e2e/` | Minimal Symfony app used by the PHAR/binary build tests |
+| `tools/` | Contributor tooling loaded by the linters: the `CrazyGoat/no_narrative_comments` PHP-CS-Fixer rule (see CONTRIBUTING.md) |
 | `bin/` | Lint script, worktree scripts, `pick-issue.sh`, project tools (see [bin/README.md](bin/README.md)) |
 | `docs/` | Product docs (`build-packaging.md`, `security.md`, `troubleshooting.md`), process docs, `helpers/` knowledge base |
 | `.pi/agents/` | Prompts of the coder and review subagents |
@@ -40,8 +41,9 @@ composer bench           # PHPBench
 `bin/lint.sh` runs `composer validate --strict`, `composer audit` (skipped when
 `LINT_SKIP_AUDIT=1`, which the pre-push hook sets: audit needs the network and a new advisory
 would block every push; CI always audits), PHP-CS-Fixer (dry run),
-PHPStan (**level 8**), Rector (dry run), `bin/kb-lint.php`, `bin/check-changelog.php`,
-`bin/check-exception-usage.php`, `shellcheck` on every shell script (including extensionless
+PHPStan (**level 8**, plus the cognitive-complexity limits in `phpstan.neon.dist`, which only go
+down), Rector (dry run), `bin/kb-lint.php`, `bin/check-changelog.php`,
+`bin/check-exception-usage.php`, `bin/check-test-annotations.php`, `shellcheck` on every shell script (including extensionless
 ones such as `bin/docker-test`) and `hadolint` on the Dockerfile. It runs every step and fails
 if any step failed. `shellcheck` and `hadolint` must be installed; a missing tool is a failure.
 `bin/pick-issue.sh`, `bin/worktree.sh` and `bin/worktree-done.sh` are byte-identical copies of
@@ -55,16 +57,21 @@ or relaxing the PHPStan level to make a check pass is forbidden; report the conf
 
 ## Tests and ports
 
-- `composer test` boots a real Workerman daemon on ports **8888**, **9999** and **9991**
-  (hard-coded in `tests/App/Kernel.php`; only the listen address can be set, with
-  `WMB_LISTEN_ADDR`). "Address already in use" means a stale daemon: `php tests/App/index.php stop`.
-  On slow hosts raise `COMPOSER_PROCESS_TIMEOUT`.
-- Because of the fixed ports, two worktrees cannot run `composer test` on the same host at the
-  same time; run the suites one after another with `composer test` on the host (recommended).
-  `bin/docker-test-worktree <path>` is meant to isolate parallel runs but is known to be broken
-  for real git worktrees (the `.git` file points to a host path), so do not rely on it.
-  `bin/docker-test` works for a normal checkout. Lint does not run in the image (it has no `shellcheck`/`hadolint`); run
-  `bin/lint.sh` on the host. Details: [CONTRIBUTING.md](CONTRIBUTING.md).
+- `composer test` boots a real Workerman daemon on ports **8888**, **9999** and **9991** by
+  default. `tests/App/TestPorts.php` is the single source for the kernel, the readiness
+  checks, the wait script and every HTTP test client; override a port with `WMB_PORT_HTTP`,
+  `WMB_PORT_SECOND` or `WMB_PORT_THIRD` (1..65535). The listen address is `WMB_LISTEN_ADDR`
+  (default `127.0.0.1`). "Address already in use" means a stale daemon:
+  `php tests/App/index.php stop`. On slow hosts raise `COMPOSER_PROCESS_TIMEOUT`.
+- Two worktrees can run `composer test` on the same host at the same time when each uses
+  its own port set, e.g. in the second worktree:
+  `WMB_PORT_HTTP=18888 WMB_PORT_SECOND=19999 WMB_PORT_THIRD=19991 composer test`.
+  Override all three: a partial override can still collide with the first worktree.
+  `bin/docker-test-worktree <path>` isolates parallel runs in containers and mounts the
+  shared `.git` common dir read-only, so it works for a real linked worktree too;
+  `bin/docker-test` works for a normal checkout. Lint does not run in the image (it has no
+  `shellcheck`/`hadolint`); run `bin/lint.sh` on the host.
+  Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 - `UtilsTest` signal tests need `pcntl` and `posix`; without them set
   `WORKERMAN_ALLOW_PCNTL_SKIP=1` (CI never skips them).
 - `bin/` scripts have PHPUnit coverage (`tests/BinDirectoryTest.php`,

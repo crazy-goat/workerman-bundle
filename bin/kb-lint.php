@@ -2,60 +2,8 @@
 
 declare(strict_types=1);
 
-/**
- * Lints the subagent knowledge base under docs/helpers/.
- *
- * The knowledge base is read by every implementation and review subagent, so
- * it has to stay small, tagged and searchable. This script enforces that:
- * every entry carries machine-readable front matter, ids are unique, the tag
- * index is in sync with the entries, near-duplicates are reported, and the
- * per-file line budget is watched.
- *
- * Usage: php bin/kb-lint.php [options]
- *
- * Options:
- *   --fix               regenerate the tag index of every knowledge-base file
- *                       and normalise its trailing newline
- *   --json              machine-readable output (JSON on stdout)
- *   --root=DIR          repository root (default: the parent of bin/)
- *   --help              show this help
- *
- * Environment:
- *   KB_LINT_ROOT        same as --root=, overridden by it. The resolved root is
- *                       always printed, and using this variable is reported as a
- *                       warning — a lint whose target can be switched invisibly
- *                       is not a gate.
- *
- * Exit codes:
- *   0  clean (warnings may still be printed)
- *   1  lint failure (an error was found, or --fix was needed and not given)
- *   2  usage error
- *
- * Entry front matter — markdown has no per-section front matter, so an entry
- * carries a single-line HTML comment **immediately after** its `###` heading.
- * It renders as nothing and parses with one regex:
- *
- *     ### Some entry title
- *     <!-- kb: id=FAQ-012 date=2026-08-11 tags=http,head trigger="HEAD headers" hits=0 status=active -->
- *
- * Grammar: `<!-- kb:` + space-separated `key=value` pairs + `-->`, all on one
- * line. A value is either bare (no whitespace) or double-quoted. Required
- * keys: id, date, tags, trigger, hits, status. Optional: gate (mandatory for
- * `status=promoted`).
- *
- * Decay (the retro step applies it, this script reports it):
- *   - `promoted` — already encoded as a test or a rule: the body collapses to
- *     a one-liner plus `gate=` pointing at the check that replaced it.
- *   - `stale` — 0 hits in STALE_AFTER_CYCLES cycles: listed here, removed by
- *     the retro.
- *
- * Only the retro step writes to docs/helpers/; coder and review subagents
- * propose candidate entries in their reports. See docs/helpers/README.md.
- */
-
 const ROOT_ENV = 'KB_LINT_ROOT';
 
-/** Knowledge-base file (relative to the root) => id prefix of its entries. */
 const KB_FILES = [
     'docs/helpers/faq.md' => 'FAQ',
     'docs/helpers/decisions.md' => 'DEC',
@@ -65,34 +13,19 @@ const REQUIRED_KEYS = ['id', 'date', 'tags', 'trigger', 'hits', 'status'];
 const OPTIONAL_KEYS = ['gate'];
 const KNOWN_STATUSES = ['active', 'promoted', 'stale'];
 
-/** Advisory line budget per file; the generated tag index does not count. */
 const LINE_BUDGET = 300;
 
-/** A `promoted` entry is a pointer, not knowledge: at most this many body lines. */
 const PROMOTED_MAX_BODY_LINES = 2;
 
-/** An entry with 0 hits over this many cycles is `stale` and gets removed. */
 const STALE_AFTER_CYCLES = 20;
 
-/**
- * Near-duplicate detection: overlap coefficient |A ∩ B| / min(|A|, |B|) over
- * the normalised token sets of title + body. The overlap coefficient (not
- * Jaccard) is used on purpose — a short entry fully contained in a long one is
- * a duplicate even though Jaccard would score it low.
- */
 const DUPLICATE_THRESHOLD = 0.75;
 
-/**
- * A pair is compared only when the *larger* of the two entries reaches this
- * token count. Applying the minimum to both entries would skip exactly the
- * short-entry-inside-a-long-one case the overlap coefficient exists for.
- */
 const DUPLICATE_MIN_TOKENS = 15;
 
 const INDEX_START = '<!-- kb-index:start -->';
 const INDEX_END = '<!-- kb-index:end -->';
 
-/** Words carrying no topical signal, dropped before comparing two entries. */
 const STOP_WORDS = [
     'a', 'an', 'and', 'are', 'as', 'at', 'be', 'but', 'by', 'for', 'from', 'has', 'have', 'in', 'into',
     'is', 'it', 'its', 'no', 'not', 'of', 'on', 'or', 'that', 'the', 'this', 'to', 'was', 'were', 'when',
@@ -100,8 +33,6 @@ const STOP_WORDS = [
 ];
 
 /**
- * One knowledge-base entry.
- *
  * @phpstan-type Entry array{
  *     file: string,
  *     line: int,
@@ -125,8 +56,6 @@ function readLines(string $path): array
 }
 
 /**
- * Parses the single-line front-matter comment of an entry.
- *
  * @return array{pairs: array<string, string>, error: ?string}
  */
 function parseFrontMatter(string $line): array
@@ -149,62 +78,81 @@ function parseFrontMatter(string $line): array
             continue;
         }
 
-        $keyStart = $i;
-        while ($i < $length && (ctype_alpha($spec[$i]) || $spec[$i] === '_')) {
-            $i++;
-        }
-        $key = substr($spec, $keyStart, $i - $keyStart);
+        $pair = readFrontMatterPair($spec, $i);
+        $error = $pair['error'] ?? frontMatterPairError($pairs, $pair['key'], $pair['value']);
 
-        if ($key === '' || $i >= $length || $spec[$i] !== '=') {
-            return ['pairs' => [], 'error' => 'malformed front matter: expected key=value at offset ' . $keyStart];
+        if ($error !== null) {
+            return ['pairs' => [], 'error' => $error];
         }
 
-        $i++; // consume '='
-
-        if ($i < $length && $spec[$i] === '"') {
-            $i++;
-            $valueStart = $i;
-            while ($i < $length && $spec[$i] !== '"') {
-                $i++;
-            }
-
-            if ($i >= $length) {
-                return ['pairs' => [], 'error' => sprintf('unterminated quoted value for "%s"', $key)];
-            }
-
-            $value = substr($spec, $valueStart, $i - $valueStart);
-            $i++; // consume the closing quote
-        } else {
-            $valueStart = $i;
-            while ($i < $length && !ctype_space($spec[$i])) {
-                $i++;
-            }
-            $value = substr($spec, $valueStart, $i - $valueStart);
-        }
-
-        if (isset($pairs[$key])) {
-            return ['pairs' => [], 'error' => sprintf('duplicate front-matter key "%s"', $key)];
-        }
-
-        // An HTML comment ends at its first "-->", whatever the quoting says, so
-        // a value containing one parses here but renders as visible text.
-        if (str_contains($value, '-->')) {
-            return ['pairs' => [], 'error' => sprintf('front-matter value for "%s" must not contain "-->"', $key)];
-        }
-
-        $pairs[$key] = $value;
+        $pairs[$pair['key']] = $pair['value'];
+        $i = $pair['end'];
     }
 
     return ['pairs' => $pairs, 'error' => null];
 }
 
 /**
- * How many lines the generated index occupies, its scaffolding included.
- *
- * `writeIndex()` emits `## Tag index`, a blank line, the two markers and a
- * trailing blank line. All of that is generated, so none of it is charged to
- * the line budget.
- *
+ * @return array{key: string, value: string, end: int, error: ?string}
+ */
+function readFrontMatterPair(string $spec, int $keyStart): array
+{
+    $length = \strlen($spec);
+    $i = $keyStart;
+    while ($i < $length && (ctype_alpha($spec[$i]) || $spec[$i] === '_')) {
+        $i++;
+    }
+    $key = substr($spec, $keyStart, $i - $keyStart);
+
+    if ($key === '' || $i >= $length || $spec[$i] !== '=') {
+        return ['key' => $key, 'value' => '', 'end' => $i, 'error' => 'malformed front matter: expected key=value at offset ' . $keyStart];
+    }
+
+    $i++;
+
+    if ($i < $length && $spec[$i] === '"') {
+        return readQuotedFrontMatterValue($spec, $key, $i + 1);
+    }
+
+    $valueStart = $i;
+    while ($i < $length && !ctype_space($spec[$i])) {
+        $i++;
+    }
+
+    return ['key' => $key, 'value' => substr($spec, $valueStart, $i - $valueStart), 'end' => $i, 'error' => null];
+}
+
+/**
+ * @return array{key: string, value: string, end: int, error: ?string}
+ */
+function readQuotedFrontMatterValue(string $spec, string $key, int $valueStart): array
+{
+    $closingQuote = strpos($spec, '"', $valueStart);
+
+    if ($closingQuote === false) {
+        return ['key' => $key, 'value' => '', 'end' => \strlen($spec), 'error' => sprintf('unterminated quoted value for "%s"', $key)];
+    }
+
+    return ['key' => $key, 'value' => substr($spec, $valueStart, $closingQuote - $valueStart), 'end' => $closingQuote + 1, 'error' => null];
+}
+
+/**
+ * @param array<string, string> $pairs
+ */
+function frontMatterPairError(array $pairs, string $key, string $value): ?string
+{
+    if (isset($pairs[$key])) {
+        return sprintf('duplicate front-matter key "%s"', $key);
+    }
+
+    if (str_contains($value, '-->')) {
+        return sprintf('front-matter value for "%s" must not contain "-->"', $key);
+    }
+
+    return null;
+}
+
+/**
  * @param list<string> $lines
  * @param array{start: int, end: int, body: list<string>} $index
  */
@@ -230,8 +178,6 @@ function indexFootprint(array $lines, array $index): int
 }
 
 /**
- * Splits one knowledge-base file into entries and locates its tag index.
- *
  * @return array{
  *     entries: list<array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>}>,
  *     errors: list<string>,
@@ -243,154 +189,223 @@ function indexFootprint(array $lines, array $index): int
  */
 function parseFile(string $relative, string $absolute): array
 {
-    $lines = readLines($absolute);
-    /** @var list<array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>}> $entries */
-    $entries = [];
-    $errors = [];
-    $index = null;
-    $firstSection = null;
-    $staleHeading = null;
-    $inFence = false;
-    $indexStart = null;
-    $current = null;
-    /** @var list<string>|null $currentBody reference to the body of the entry being collected */
-    $currentBody = null;
+    return (new KbFileParser($relative, readLines($absolute)))->parse();
+}
 
-    foreach ($lines as $offset => $line) {
+final class KbFileParser
+{
+    /** @var list<array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>}> */
+    private array $entries = [];
+
+    /** @var list<string> */
+    private array $errors = [];
+
+    /** @var array{start: int, end: int, body: list<string>, footprint: int}|null */
+    private ?array $index = null;
+
+    private ?int $firstSection = null;
+
+    private ?int $staleHeading = null;
+
+    private bool $inFence = false;
+
+    private ?int $indexStart = null;
+
+    private ?int $currentEntry = null;
+
+    /**
+     * @param list<string> $lines
+     */
+    public function __construct(
+        private readonly string $relative,
+        private readonly array $lines,
+    ) {
+    }
+
+    /**
+     * @return array{
+     *     entries: list<array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>}>,
+     *     errors: list<string>,
+     *     lines: int,
+     *     index: ?array{start: int, end: int, body: list<string>, footprint: int},
+     *     first_section: ?int,
+     *     index_heading: ?int
+     * }
+     */
+    public function parse(): array
+    {
+        foreach ($this->lines as $offset => $line) {
+            $this->parseLine($offset, $line);
+        }
+
+        if ($this->indexStart !== null) {
+            $this->errors[] = sprintf('%s:%d: tag index start marker is never closed', $this->relative, $this->indexStart);
+        }
+
+        if ($this->index !== null) {
+            $this->index['footprint'] = indexFootprint($this->lines, $this->index);
+        }
+
+        return [
+            'entries' => array_map($this->withoutFrontMatterLine(...), $this->entries),
+            'errors' => $this->errors,
+            'lines' => $this->countLines(),
+            'index' => $this->index,
+            'first_section' => $this->firstSection,
+            'index_heading' => $this->staleHeading,
+        ];
+    }
+
+    private function parseLine(int $offset, string $line): void
+    {
         $number = $offset + 1;
         $trimmed = trim($line);
 
         if (str_starts_with($trimmed, '```')) {
-            $inFence = !$inFence;
+            $this->inFence = !$this->inFence;
         }
 
-        if (!$inFence && $trimmed === INDEX_START) {
-            $indexStart = $number;
+        if (!$this->inFence && $trimmed === INDEX_START) {
+            $this->indexStart = $number;
 
-            continue;
+            return;
         }
 
-        if (!$inFence && $trimmed === INDEX_END) {
-            if ($indexStart === null) {
-                $errors[] = sprintf('%s:%d: tag index end marker without a start marker', $relative, $number);
+        if (!$this->inFence && $trimmed === INDEX_END) {
+            $this->closeIndex($number);
 
-                continue;
-            }
-
-            if ($index !== null) {
-                // --fix rewrites one block only, so a leftover would survive the
-                // next lint and silently contradict the regenerated index.
-                $errors[] = sprintf('%s:%d: more than one tag index block — keep exactly one', $relative, $number);
-                $indexStart = null;
-
-                continue;
-            }
-
-            $index = [
-                'start' => $indexStart,
-                'end' => $number,
-                'body' => \array_slice($lines, $indexStart, $number - $indexStart - 1),
-                'footprint' => 0,
-            ];
-            $indexStart = null;
-
-            continue;
+            return;
         }
 
-        if ($inFence || !str_starts_with($trimmed, '#')) {
-            if ($currentBody !== null) {
-                $currentBody[] = $line;
-            }
+        if ($this->inFence || !str_starts_with($trimmed, '#')) {
+            $this->appendToCurrentEntry($line);
 
-            continue;
+            return;
         }
 
-        if (preg_match('/^(#{1,3})\s+(.*)$/', $trimmed, $matches) !== 1) {
-            continue;
+        if (preg_match('/^(#{1,3})\s+(.*)$/', $trimmed, $matches) === 1) {
+            $this->openHeading($offset, $matches[1], trim($matches[2]));
+        }
+    }
+
+    private function closeIndex(int $number): void
+    {
+        if ($this->indexStart === null) {
+            $this->errors[] = sprintf('%s:%d: tag index end marker without a start marker', $this->relative, $number);
+
+            return;
         }
 
-        if ($matches[1] === '##' && $firstSection === null) {
-            $firstSection = $number;
+        if ($this->index !== null) {
+            $this->errors[] = sprintf('%s:%d: more than one tag index block — keep exactly one', $this->relative, $number);
+            $this->indexStart = null;
+
+            return;
         }
 
-        if ($staleHeading === null && trim($matches[2]) === 'Tag index') {
-            $staleHeading = $number;
+        $this->index = [
+            'start' => $this->indexStart,
+            'end' => $number,
+            'body' => \array_slice($this->lines, $this->indexStart, $number - $this->indexStart - 1),
+            'footprint' => 0,
+        ];
+        $this->indexStart = null;
+    }
+
+    private function appendToCurrentEntry(string $line): void
+    {
+        if ($this->currentEntry !== null) {
+            $this->entries[$this->currentEntry]['body'][] = $line;
+        }
+    }
+
+    private function openHeading(int $offset, string $level, string $title): void
+    {
+        $number = $offset + 1;
+
+        if ($level === '##' && $this->firstSection === null) {
+            $this->firstSection = $number;
         }
 
-        $current = null;
-        unset($currentBody);
-        $currentBody = null;
-
-        if ($matches[1] !== '###') {
-            continue;
+        if ($this->staleHeading === null && $title === 'Tag index') {
+            $this->staleHeading = $number;
         }
 
-        $title = trim($matches[2]);
-        $metaLine = $lines[$offset + 1] ?? '';
-        $parsed = parseFrontMatter($metaLine);
+        $this->currentEntry = null;
+
+        if ($level !== '###') {
+            return;
+        }
+
+        $parsed = parseFrontMatter($this->lines[$offset + 1] ?? '');
 
         if ($parsed['error'] !== null) {
-            $errors[] = sprintf('%s:%d: "%s": %s', $relative, $number + 1, $title, $parsed['error']);
+            $this->errors[] = sprintf('%s:%d: "%s": %s', $this->relative, $number + 1, $title, $parsed['error']);
         }
 
-        $entries[] = [
-            'file' => $relative,
+        $this->entries[] = [
+            'file' => $this->relative,
             'line' => $number,
             'title' => $title,
             'meta' => $parsed['pairs'],
             'body' => [],
         ];
-        $current = $title;
-        $currentBody = &$entries[\count($entries) - 1]['body'];
+        $this->currentEntry = \count($this->entries) - 1;
     }
 
-    if ($indexStart !== null) {
-        $errors[] = sprintf('%s:%d: tag index start marker is never closed', $relative, $indexStart);
-    }
-
-    if ($index !== null) {
-        $index['footprint'] = indexFootprint($lines, $index);
-    }
-
-    // The front-matter line is part of the entry, not of its body.
-    foreach ($entries as $key => $entry) {
-        $body = $entry['body'];
-        if ($body !== [] && str_starts_with(trim($body[0]), '<!--')) {
-            $body = array_slice($body, 1);
+    /**
+     * @param array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>} $entry
+     * @return array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>}
+     */
+    private function withoutFrontMatterLine(array $entry): array
+    {
+        if ($entry['body'] !== [] && str_starts_with(trim($entry['body'][0]), '<!--')) {
+            $entry['body'] = \array_slice($entry['body'], 1);
         }
-        $entries[$key]['body'] = $body;
+
+        return $entry;
     }
 
-    // A file ending in a newline yields a trailing empty element; it is not a line.
-    $lineCount = \count($lines);
-    if ($lineCount > 0 && end($lines) === '') {
-        $lineCount--;
-    }
+    private function countLines(): int
+    {
+        $lineCount = \count($this->lines);
+        if ($lineCount > 0 && $this->lines[$lineCount - 1] === '') {
+            $lineCount--;
+        }
 
-    return [
-        'entries' => $entries,
-        'errors' => $errors,
-        'lines' => $lineCount,
-        'index' => $index,
-        'first_section' => $firstSection,
-        'index_heading' => $staleHeading,
-    ];
+        return $lineCount;
+    }
 }
 
 /**
  * @param array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>} $entry
- *
  * @return list<string>
  */
 function validateEntry(array $entry, string $prefix): array
 {
-    $errors = [];
     $meta = $entry['meta'];
     $where = sprintf('%s:%d: "%s"', $entry['file'], $entry['line'], $entry['title']);
 
     if ($meta === []) {
-        return $errors; // the parse error was already reported
+        return [];
     }
+
+    return [
+        ...frontMatterKeyErrors($meta, $where),
+        ...identityErrors($meta, $where, $prefix),
+        ...tagErrors($meta['tags'] ?? '', $where),
+        ...lifecycleErrors($meta, $where),
+        ...promotedEntryErrors($entry, $where),
+    ];
+}
+
+/**
+ * @param array<string, string> $meta
+ * @return list<string>
+ */
+function frontMatterKeyErrors(array $meta, string $where): array
+{
+    $errors = [];
 
     foreach (REQUIRED_KEYS as $key) {
         if (!isset($meta[$key]) || trim($meta[$key]) === '') {
@@ -404,6 +419,17 @@ function validateEntry(array $entry, string $prefix): array
         }
     }
 
+    return $errors;
+}
+
+/**
+ * @param array<string, string> $meta
+ * @return list<string>
+ */
+function identityErrors(array $meta, string $where, string $prefix): array
+{
+    $errors = [];
+
     $id = $meta['id'] ?? '';
     if ($id !== '' && preg_match('/^' . $prefix . '-\d{3}$/', $id) !== 1) {
         $errors[] = sprintf('%s: id "%s" must match %s-NNN', $where, $id, $prefix);
@@ -414,21 +440,42 @@ function validateEntry(array $entry, string $prefix): array
         $errors[] = sprintf('%s: date "%s" is not an ISO-8601 calendar date (YYYY-MM-DD)', $where, $date);
     }
 
-    $tags = $meta['tags'] ?? '';
-    if ($tags !== '') {
-        $seen = [];
-        foreach (explode(',', $tags) as $tag) {
-            if (preg_match('/^[a-z0-9][a-z0-9-]*$/', $tag) !== 1) {
-                $errors[] = sprintf('%s: tag "%s" must be lowercase [a-z0-9-]', $where, $tag);
+    return $errors;
+}
 
-                continue;
-            }
-            if (isset($seen[$tag])) {
-                $errors[] = sprintf('%s: tag "%s" is repeated', $where, $tag);
-            }
-            $seen[$tag] = true;
-        }
+/**
+ * @return list<string>
+ */
+function tagErrors(string $tags, string $where): array
+{
+    if ($tags === '') {
+        return [];
     }
+
+    $errors = [];
+    $seen = [];
+    foreach (explode(',', $tags) as $tag) {
+        if (preg_match('/^[a-z0-9][a-z0-9-]*$/', $tag) !== 1) {
+            $errors[] = sprintf('%s: tag "%s" must be lowercase [a-z0-9-]', $where, $tag);
+
+            continue;
+        }
+        if (isset($seen[$tag])) {
+            $errors[] = sprintf('%s: tag "%s" is repeated', $where, $tag);
+        }
+        $seen[$tag] = true;
+    }
+
+    return $errors;
+}
+
+/**
+ * @param array<string, string> $meta
+ * @return list<string>
+ */
+function lifecycleErrors(array $meta, string $where): array
+{
+    $errors = [];
 
     $hits = $meta['hits'] ?? '';
     if ($hits !== '' && preg_match('/^\d+$/', $hits) !== 1) {
@@ -445,20 +492,33 @@ function validateEntry(array $entry, string $prefix): array
         );
     }
 
-    if ($status === 'promoted') {
-        if (($meta['gate'] ?? '') === '') {
-            $errors[] = sprintf('%s: a promoted entry must name the gate that replaced it (gate="…")', $where);
-        }
+    return $errors;
+}
 
-        $bodyLines = \count(array_filter($entry['body'], static fn(string $line): bool => trim($line) !== ''));
-        if ($bodyLines > PROMOTED_MAX_BODY_LINES) {
-            $errors[] = sprintf(
-                '%s: a promoted entry collapses to at most %d line(s) plus its gate link, found %d',
-                $where,
-                PROMOTED_MAX_BODY_LINES,
-                $bodyLines,
-            );
-        }
+/**
+ * @param array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>} $entry
+ * @return list<string>
+ */
+function promotedEntryErrors(array $entry, string $where): array
+{
+    if (($entry['meta']['status'] ?? '') !== 'promoted') {
+        return [];
+    }
+
+    $errors = [];
+
+    if (($entry['meta']['gate'] ?? '') === '') {
+        $errors[] = sprintf('%s: a promoted entry must name the gate that replaced it (gate="…")', $where);
+    }
+
+    $bodyLines = \count(array_filter($entry['body'], static fn(string $line): bool => trim($line) !== ''));
+    if ($bodyLines > PROMOTED_MAX_BODY_LINES) {
+        $errors[] = sprintf(
+            '%s: a promoted entry collapses to at most %d line(s) plus its gate link, found %d',
+            $where,
+            PROMOTED_MAX_BODY_LINES,
+            $bodyLines,
+        );
     }
 
     return $errors;
@@ -474,10 +534,7 @@ function isIsoDate(string $value): bool
 }
 
 /**
- * Normalised token set of an entry, used for near-duplicate detection.
- *
  * @param array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>} $entry
- *
  * @return array<string, true>
  */
 function tokenSet(array $entry): array
@@ -512,10 +569,7 @@ function overlapCoefficient(array $a, array $b): float
 }
 
 /**
- * Renders the tag index body (the lines between the two markers).
- *
  * @param list<array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>}> $entries
- *
  * @return list<string>
  */
 function renderIndex(array $entries): array
@@ -548,9 +602,6 @@ function renderIndex(array $entries): array
 }
 
 /**
- * Writes a freshly rendered tag index into a file, creating the section when
- * the markers are missing.
- *
  * @param list<array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>}> $entries
  * @param array{start: int, end: int, body: list<string>, footprint: int}|null $index
  */
@@ -566,12 +617,6 @@ function writeIndex(string $absolute, array $entries, ?array $index, ?int $first
     } else {
         $at = $firstSection !== null ? $firstSection - 1 : \count($lines);
 
-        // The heading must be separated from the preceding content by exactly
-        // one blank line, regardless of how many blank lines (or none) the
-        // input had there. Find the start of the blank run before the insertion
-        // point, drop it from the head slice, and let the separator below
-        // re-add exactly one. `$at` is kept for the tail slice so the dropped
-        // blanks are not re-emitted after the inserted section.
         $headEnd = $at;
         while ($headEnd > 0 && trim($lines[$headEnd - 1] ?? '') === '') {
             --$headEnd;
@@ -586,20 +631,9 @@ function writeIndex(string $absolute, array $entries, ?array $index, ?int $first
         $lines = [...\array_slice($lines, 0, $headEnd), ...$section, ...\array_slice($lines, $at)];
     }
 
-    // Normalise the write path to POSIX: exactly one trailing newline,
-    // whatever state the input was in. Only the write path changes; readLines()
-    // still exposes the input's trailing state to the parser.
     file_put_contents($absolute, rtrim(implode("\n", $lines), "\n") . "\n");
 }
 
-/**
- * Rewrites a file that does not end in exactly one LF newline.
- *
- * `writeIndex()` is only reached when the tag index is missing or out of sync,
- * so a file whose index is already correct would otherwise never be normalised
- * by `--fix` (issue #694). A file that already ends in exactly one newline is
- * left untouched, so no spurious rewrite happens.
- */
 function normalizeTrailingNewline(string $absolute): void
 {
     $contents = file_get_contents($absolute);
@@ -608,8 +642,6 @@ function normalizeTrailingNewline(string $absolute): void
         return;
     }
 
-    // Only LF files are normalised. Rewriting just the tail of a CRLF file
-    // would leave it with mixed line endings, and the knowledge base is LF-only.
     if (str_contains($contents, "\r")) {
         return;
     }
@@ -640,7 +672,6 @@ function printUsage(array $args): void
 
 /**
  * @param list<string> $argv
- *
  * @return array{fix: bool, json: bool, root: string, root_from_env: bool}
  */
 function parseArgs(array $argv): array
@@ -697,123 +728,133 @@ function parseArgs(array $argv): array
 }
 
 /**
- * @param array{fix: bool, json: bool, root: string, root_from_env: bool} $options
+ * @param list<array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>}> $entries
+ * @param array<string, string> $seenIds
+ * @param-out array<string, string> $seenIds
+ * @return array{errors: list<string>, stale: list<string>}
  */
-function main(array $options): int
+function checkEntries(array $entries, string $prefix, array &$seenIds): array
 {
     $errors = [];
-    $warnings = [];
+    $stale = [];
 
-    // Which tree was linted is part of the result: an environment variable that
-    // silently redirects the lint must never be invisible in its output.
-    if ($options['root_from_env']) {
-        $warnings[] = sprintf('root overridden via %s', ROOT_ENV);
+    foreach ($entries as $entry) {
+        $errors = [...$errors, ...validateEntry($entry, $prefix)];
+
+        $id = $entry['meta']['id'] ?? '';
+        $location = sprintf('%s:%d', $entry['file'], $entry['line']);
+
+        if ($id !== '' && isset($seenIds[$id])) {
+            $errors[] = sprintf('%s: duplicate id %s (already used by %s)', $location, $id, $seenIds[$id]);
+        } elseif ($id !== '') {
+            $seenIds[$id] = $location;
+        }
+
+        if (($entry['meta']['status'] ?? '') === 'stale') {
+            $stale[] = sprintf('%s: %s "%s"', $location, $id, $entry['title']);
+        }
     }
 
-    $stale = [];
-    $duplicates = [];
-    $files = [];
-    $allEntries = [];
-    $seenIds = [];
+    return ['errors' => $errors, 'stale' => $stale];
+}
 
-    foreach (KB_FILES as $relative => $prefix) {
-        $absolute = $options['root'] . '/' . $relative;
+/**
+ * @param array{
+ *     entries: list<array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>}>,
+ *     errors: list<string>,
+ *     lines: int,
+ *     index: ?array{start: int, end: int, body: list<string>, footprint: int},
+ *     first_section: ?int,
+ *     index_heading: ?int
+ * } $parsed
+ * @return array{errors: list<string>, warnings: list<string>}
+ */
+function checkIndex(string $relative, string $absolute, array $parsed, bool $fix): array
+{
+    if ($parsed['index'] === null && $parsed['index_heading'] !== null) {
+        return ['errors' => [sprintf(
+            '%s:%d: a "Tag index" heading but no index markers (add %s / %s below it, or remove the heading, then run --fix)',
+            $relative,
+            $parsed['index_heading'],
+            INDEX_START,
+            INDEX_END,
+        )], 'warnings' => []];
+    }
 
-        if (!is_file($absolute)) {
-            $errors[] = sprintf('%s: knowledge-base file is missing', $relative);
-
-            continue;
+    if ($parsed['index'] === null) {
+        if (!$fix) {
+            return ['errors' => [sprintf('%s: no tag index (add %s / %s, or run --fix)', $relative, INDEX_START, INDEX_END)], 'warnings' => []];
         }
 
-        $parsed = parseFile($relative, $absolute);
-        $errors = [...$errors, ...$parsed['errors']];
+        writeIndex($absolute, $parsed['entries'], null, $parsed['first_section']);
 
-        foreach ($parsed['entries'] as $entry) {
-            $errors = [...$errors, ...validateEntry($entry, $prefix)];
+        return ['errors' => [], 'warnings' => [sprintf('%s: tag index created', $relative)]];
+    }
 
-            $id = $entry['meta']['id'] ?? '';
-            if ($id !== '') {
-                if (isset($seenIds[$id])) {
-                    $errors[] = sprintf(
-                        '%s:%d: duplicate id %s (already used by %s)',
-                        $entry['file'],
-                        $entry['line'],
-                        $id,
-                        $seenIds[$id],
-                    );
-                } else {
-                    $seenIds[$id] = sprintf('%s:%d', $entry['file'], $entry['line']);
-                }
-            }
+    if (renderIndex($parsed['entries']) === $parsed['index']['body']) {
+        return ['errors' => [], 'warnings' => []];
+    }
 
-            if (($entry['meta']['status'] ?? '') === 'stale') {
-                $stale[] = sprintf('%s:%d: %s "%s"', $entry['file'], $entry['line'], $id, $entry['title']);
-            }
+    if (!$fix) {
+        return ['errors' => [sprintf('%s: tag index is out of sync with the entries (run --fix)', $relative)], 'warnings' => []];
+    }
 
-            $allEntries[] = $entry;
-        }
+    writeIndex($absolute, $parsed['entries'], $parsed['index'], $parsed['first_section']);
 
-        // The generated index is not knowledge, so neither it nor the heading and
-        // blank lines generated around it use up the budget.
-        $indexLines = $parsed['index'] !== null ? $parsed['index']['footprint'] : 0;
-        $budgeted = $parsed['lines'] - $indexLines;
+    return ['errors' => [], 'warnings' => [sprintf('%s: tag index regenerated', $relative)]];
+}
 
-        if ($budgeted > LINE_BUDGET) {
-            $warnings[] = sprintf(
-                '%s: %d lines (index excluded) is over the %d-line budget — promote or drop entries',
-                $relative,
-                $budgeted,
-                LINE_BUDGET,
-            );
-        }
+/**
+ * @param array<string, string> $seenIds
+ * @param-out array<string, string> $seenIds
+ * @return array{errors: list<string>, warnings: list<string>, stale: list<string>, entries: list<array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>}>, file: array{path: string, entries: int, lines: int, budgeted_lines: int, over_budget: bool}}
+ */
+function lintFile(string $relative, string $absolute, string $prefix, bool $fix, array &$seenIds): array
+{
+    $parsed = parseFile($relative, $absolute);
+    $checked = checkEntries($parsed['entries'], $prefix, $seenIds);
+    $warnings = [];
 
-        if ($parsed['index'] === null && $parsed['index_heading'] !== null) {
-            // --fix would splice a second heading next to this one, and the file would
-            // then lint clean (#838). Ask for a manual repair instead.
-            $errors[] = sprintf(
-                '%s:%d: a "Tag index" heading but no index markers (add %s / %s below it, or remove the heading, then run --fix)',
-                $relative,
-                $parsed['index_heading'],
-                INDEX_START,
-                INDEX_END,
-            );
-        } elseif ($parsed['index'] === null) {
-            if ($options['fix']) {
-                writeIndex($absolute, $parsed['entries'], null, $parsed['first_section']);
-                $warnings[] = sprintf('%s: tag index created', $relative);
-            } else {
-                $errors[] = sprintf('%s: no tag index (add %s / %s, or run --fix)', $relative, INDEX_START, INDEX_END);
-            }
-        } else {
-            $expected = renderIndex($parsed['entries']);
+    $indexLines = $parsed['index'] !== null ? $parsed['index']['footprint'] : 0;
+    $budgeted = $parsed['lines'] - $indexLines;
 
-            if ($expected !== $parsed['index']['body']) {
-                if ($options['fix']) {
-                    writeIndex($absolute, $parsed['entries'], $parsed['index'], $parsed['first_section']);
-                    $warnings[] = sprintf('%s: tag index regenerated', $relative);
-                } else {
-                    $errors[] = sprintf('%s: tag index is out of sync with the entries (run --fix)', $relative);
-                }
-            }
-        }
+    if ($budgeted > LINE_BUDGET) {
+        $warnings[] = sprintf(
+            '%s: %d lines (index excluded) is over the %d-line budget — promote or drop entries',
+            $relative,
+            $budgeted,
+            LINE_BUDGET,
+        );
+    }
 
-        // The index being in sync does not mean the file needs no fix: `--fix`
-        // also normalises the trailing newline (#694).
-        if ($options['fix']) {
-            normalizeTrailingNewline($absolute);
-        }
+    $index = checkIndex($relative, $absolute, $parsed, $fix);
 
-        $files[] = [
+    if ($fix) {
+        normalizeTrailingNewline($absolute);
+    }
+
+    return [
+        'errors' => [...$parsed['errors'], ...$checked['errors'], ...$index['errors']],
+        'warnings' => [...$warnings, ...$index['warnings']],
+        'stale' => $checked['stale'],
+        'entries' => $parsed['entries'],
+        'file' => [
             'path' => $relative,
             'entries' => \count($parsed['entries']),
             'lines' => $parsed['lines'],
             'budgeted_lines' => $budgeted,
             'over_budget' => $budgeted > LINE_BUDGET,
-        ];
-    }
+        ],
+    ];
+}
 
-    // Near-duplicate detection across both files. Promoted entries are
-    // one-line pointers by design, so they never take part.
+/**
+ * @param list<array{file: string, line: int, title: string, meta: array<string, string>, body: list<string>}> $allEntries
+ * @return list<string>
+ */
+function findDuplicates(array $allEntries): array
+{
+    $duplicates = [];
     $comparable = array_values(array_filter(
         $allEntries,
         static fn(array $entry): bool => ($entry['meta']['status'] ?? '') !== 'promoted',
@@ -845,30 +886,43 @@ function main(array $options): int
         }
     }
 
-    $warnings = [...$warnings, ...$duplicates];
-    $ok = $errors === [];
+    return $duplicates;
+}
 
-    if ($options['json']) {
-        echo json_encode([
-            'ok' => $ok,
-            'root' => $options['root'],
-            'root_from_env' => $options['root_from_env'],
-            'files' => $files,
-            'entries' => \count($allEntries),
-            'errors' => $errors,
-            'warnings' => $warnings,
-            'stale' => $stale,
-            'duplicates' => $duplicates,
-            'line_budget' => LINE_BUDGET,
-            'stale_after_cycles' => STALE_AFTER_CYCLES,
-        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+/**
+ * @param array{fix: bool, json: bool, root: string, root_from_env: bool} $options
+ * @param array{errors: list<string>, warnings: list<string>, stale: list<string>, duplicates: list<string>, files: list<array{path: string, entries: int, lines: int, budgeted_lines: int, over_budget: bool}>, entries: int} $report
+ */
+function printJsonReport(array $options, array $report): int
+{
+    $ok = $report['errors'] === [];
 
-        exit($ok ? 0 : 1);
-    }
+    echo json_encode([
+        'ok' => $ok,
+        'root' => $options['root'],
+        'root_from_env' => $options['root_from_env'],
+        'files' => $report['files'],
+        'entries' => $report['entries'],
+        'errors' => $report['errors'],
+        'warnings' => $report['warnings'],
+        'stale' => $report['stale'],
+        'duplicates' => $report['duplicates'],
+        'line_budget' => LINE_BUDGET,
+        'stale_after_cycles' => STALE_AFTER_CYCLES,
+    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
 
+    return $ok ? 0 : 1;
+}
+
+/**
+ * @param array{fix: bool, json: bool, root: string, root_from_env: bool} $options
+ * @param array{errors: list<string>, warnings: list<string>, stale: list<string>, duplicates: list<string>, files: list<array{path: string, entries: int, lines: int, budgeted_lines: int, over_budget: bool}>, entries: int} $report
+ */
+function printTextReport(array $options, array $report): int
+{
     fwrite(STDOUT, sprintf("kb-lint: root %s\n", $options['root']));
 
-    foreach ($files as $file) {
+    foreach ($report['files'] as $file) {
         fwrite(STDOUT, sprintf(
             "kb-lint: %s — %d entries, %d lines (%d budgeted, limit %d)\n",
             $file['path'],
@@ -879,32 +933,74 @@ function main(array $options): int
         ));
     }
 
-    foreach ($stale as $entry) {
+    foreach ($report['stale'] as $entry) {
         fwrite(STDOUT, sprintf("kb-lint: stale (0 hits in %d cycles, remove at the next retro): %s\n", STALE_AFTER_CYCLES, $entry));
     }
 
-    foreach ($warnings as $warning) {
+    foreach ($report['warnings'] as $warning) {
         fwrite(STDOUT, 'kb-lint: warning: ' . $warning . "\n");
     }
 
-    foreach ($errors as $error) {
+    foreach ($report['errors'] as $error) {
         fwrite(STDERR, 'kb-lint: error: ' . $error . "\n");
     }
 
-    if (!$ok) {
-        fwrite(STDERR, sprintf("kb-lint: FAILED — %d error(s)\n", \count($errors)));
+    if ($report['errors'] !== []) {
+        fwrite(STDERR, sprintf("kb-lint: FAILED — %d error(s)\n", \count($report['errors'])));
 
-        exit(1);
+        return 1;
     }
 
     fwrite(STDOUT, sprintf(
         "kb-lint: OK — %d entries, %d warning(s), %d stale\n",
-        \count($allEntries),
-        \count($warnings),
-        \count($stale),
+        $report['entries'],
+        \count($report['warnings']),
+        \count($report['stale']),
     ));
 
-    exit(0);
+    return 0;
+}
+
+/**
+ * @param array{fix: bool, json: bool, root: string, root_from_env: bool} $options
+ */
+function main(array $options): int
+{
+    $errors = [];
+    $warnings = $options['root_from_env'] ? [sprintf('root overridden via %s', ROOT_ENV)] : [];
+    $stale = [];
+    $files = [];
+    $allEntries = [];
+    $seenIds = [];
+
+    foreach (KB_FILES as $relative => $prefix) {
+        $absolute = $options['root'] . '/' . $relative;
+
+        if (!is_file($absolute)) {
+            $errors[] = sprintf('%s: knowledge-base file is missing', $relative);
+
+            continue;
+        }
+
+        $linted = lintFile($relative, $absolute, $prefix, $options['fix'], $seenIds);
+        $errors = [...$errors, ...$linted['errors']];
+        $warnings = [...$warnings, ...$linted['warnings']];
+        $stale = [...$stale, ...$linted['stale']];
+        $allEntries = [...$allEntries, ...$linted['entries']];
+        $files[] = $linted['file'];
+    }
+
+    $duplicates = findDuplicates($allEntries);
+    $report = [
+        'errors' => $errors,
+        'warnings' => [...$warnings, ...$duplicates],
+        'stale' => $stale,
+        'duplicates' => $duplicates,
+        'files' => $files,
+        'entries' => \count($allEntries),
+    ];
+
+    exit($options['json'] ? printJsonReport($options, $report) : printTextReport($options, $report));
 }
 
 try {
