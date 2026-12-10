@@ -17,6 +17,17 @@ final class CoverageCiGateTest extends TestCase
         self::assertStringContainsString('composer coverage:check', $workflow);
     }
 
+    public function testTestsJobRequiresLiveServer(): void
+    {
+        $workflow = self::readWorkflow();
+
+        self::assertMatchesRegularExpression(
+            '/- name: Run tests with coverage(?:(?!- name:).)*WORKERMAN_REQUIRE_LIVE_SERVER: \'1\'/s',
+            $workflow,
+            'The tests job must set WORKERMAN_REQUIRE_LIVE_SERVER=1 so live-server skips fail',
+        );
+    }
+
     public function testCoverageGateRunsOnceOnLowestMatrixLegOnly(): void
     {
         $workflow = self::readWorkflow();
@@ -95,6 +106,28 @@ final class CoverageCiGateTest extends TestCase
             (float) $matches['threshold'],
             'The coverage gate threshold must be non-zero so the gate can actually fail',
         );
+    }
+
+    public function testCoverageScriptMergesSubprocessCoverage(): void
+    {
+        $composerFile = __DIR__ . '/../composer.json';
+        $composer = json_decode((string) file_get_contents($composerFile), true);
+        self::assertIsArray($composer);
+
+        $scripts = $composer['scripts']['test:coverage'] ?? null;
+        self::assertIsArray($scripts);
+
+        $commands = implode("\n", $scripts);
+        $phpunit = strpos($commands, '--coverage-php var/coverage-main.cov');
+        $stop = strrpos($commands, 'index.php stop');
+        $merge = strpos($commands, 'php bin/merge-coverage.php var/coverage-main.cov var/coverage-subprocess var/coverage.xml');
+        self::assertNotFalse($phpunit);
+        self::assertNotFalse($stop);
+        self::assertNotFalse($merge);
+        self::assertLessThan($stop, $phpunit, 'PHPUnit must run before the daemon is stopped');
+        self::assertLessThan($merge, $stop, 'The daemon must stop before its coverage is merged');
+        self::assertStringContainsString('WMB_SUBPROCESS_COVERAGE_DIR=var/coverage-subprocess', $commands);
+        self::assertLessThan(strpos($commands, 'index.php start -d'), strpos($commands, 'rm -rf var/coverage-subprocess'));
     }
 
     public function testCoverageScriptExistsAndIsExecutable(): void

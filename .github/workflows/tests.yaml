@@ -128,6 +128,8 @@ jobs:
         run: composer update --no-interaction --prefer-dist
 
       - name: Run tests with coverage
+        env:
+          WORKERMAN_REQUIRE_LIVE_SERVER: '1'
         run: composer test:coverage
 
       - name: Check coverage threshold
@@ -152,6 +154,32 @@ jobs:
           name: ${{ steps.artifact.outputs.name }}
           path: var/coverage.xml
           if-no-files-found: ignore
+
+  phar-e2e:
+    name: PHAR E2E
+    runs-on: ubuntu-latest
+    needs: [changes, lint]
+    if: needs.changes.outputs.code == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.2'
+          extensions: zip, pcntl, posix
+          ini-values: phar.readonly=0
+          tools: composer:v2
+
+      - name: Create var directory
+        run: mkdir -p var
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Build and boot the PHAR
+        run: composer test:build:phar
 
   tests-root-permissions:
     name: Tests (root-only cache permissions)
@@ -224,7 +252,7 @@ jobs:
   # not part of `needs`.
   ci-ok:
     name: ci-ok
-    needs: [changes, docs, lint, tests, tests-root-permissions]
+    needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e]
     if: always()
     runs-on: ubuntu-latest
     permissions:
