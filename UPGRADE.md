@@ -24,6 +24,96 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Unreleased
+
+### `Runner` throws `CacheWarmupException` if the cache re-warm fails
+
+`Runner::run()` now throws `CacheWarmupException` if the cache re-warm fails after an environment change ([#1040](https://github.com/crazy-goat/workerman-bundle/issues/1040)). It keeps the original failure as the previous exception. Catch `WorkermanExceptionInterface` to handle this failure with other bundle exceptions. An existing `\RuntimeException` catch still works.
+
+---
+
+## Upgrading to 0.33
+
+### Workerman 5.2 or newer is required
+
+The bundle now requires `workerman/workerman: ^5.2` instead of `^5.0`.
+Workerman 5.1.4 added the 10 MB `workerman.log` cut-off
+(`Worker::$logFileMaxSize`) that the logging and deployment docs describe, and
+CI tests the 5.2 line. A Workerman 5.0.x install therefore behaved differently
+from what the docs promised, and no test covered it.
+
+**Migration:** run `composer update workerman/workerman` and make sure the
+installed version is 5.2 or newer. If you pinned Workerman below 5.2 in your
+own `composer.json`, raise the constraint. There is no code change on your
+side; the bundle only calls APIs that exist in 5.2.
+
+---
+
+## Upgrading to 0.32
+
+### WebSocket listeners are rejected
+
+The bundle accepted `ws://` and `wss://` in `servers[].listen`, mapped them to the
+Workerman `websocket://` protocol, but had no WebSocket handler. The handshake
+succeeded and the first WebSocket message then closed the connection with a
+`TypeError`. Real WebSocket support is tracked in
+[#909](https://github.com/crazy-goat/workerman-bundle/issues/909).
+
+Configuration with a WebSocket listen address now fails at startup with
+`WebSocket listeners (ws://, wss://) are not supported yet in "<listen>". Use http:// or https://.`
+instead of starting a server that cannot serve a single message.
+
+**Migration:** use `http://` or `https://` for HTTP servers. There is no
+drop-in replacement for a WebSocket endpoint until WebSocket support lands.
+If your own code references `ListenScheme::Ws` or `ListenScheme::Wss`, remove
+those references — the enum now has only `Http` and `Https`.
+
+### Scheduler jitter and integer schedule are validated
+
+A negative `jitter` and an integer `schedule` (or a digits-only string)
+outside `1`–`31536000` seconds now fail at container build.
+Before, a negative jitter was silently ignored and a too big integer
+saturated to `PHP_INT_MAX`, so the task never ran.
+
+**Migration:** set `jitter` to `0` or more, or use an integer interval from
+`1` to `31536000`. For a longer plan use a cron expression, an ISO 8601
+duration or a relative date, which are not capped.
+
+### log_file rejects stream paths
+
+`log_file` must be a file path that Workerman can append to and stat.
+`/dev/stdout`, `/dev/stderr`, `/dev/fd/1`, `/dev/fd/2`, `/dev/tty`,
+`/proc/self/fd/N` and `php://...` now fail at container build.
+Before, `/dev/stderr` emitted a warning on every log line and `php://stderr`
+wrote the lines but warned about `filesize()`.
+
+**Migration:** remove `log_file` to use the default `var/log/workerman.log`,
+or point it at a regular file. To send logs to stdout, run the server in the
+foreground.
+
+### Scheduler task children no longer run PHP shutdown
+
+To keep the scheduler's SIGCHLD, stop and reload handling alive on the
+`ext-event` loop, a task child now ends through a
+`php -n -r 'exit(<code>);'` hand-off instead of `exit()` in the fork
+([#1023](https://github.com/crazy-goat/workerman-bundle/issues/1023)).
+Destructors and `register_shutdown_function()` callbacks registered in a task
+child do not run. Put cleanup in the task method itself (for example in a
+`try`/`finally`) instead of a destructor or shutdown function. A task that
+calls `exit()` itself is reported as a successful run regardless of the exit
+code; throw an exception instead if the scheduler should log a failure.
+
+### response_chunk_size must be at least 1
+
+`response_chunk_size` now defaults to 8192 bytes, the effective minimum that
+the streamed response strategy already enforced. Values from 1 to 8191 are
+still raised to 8192. A value of `0` or a negative value now fails at
+container build; before, it was accepted and silently became 8192.
+
+**Migration:** remove the key to use the default, or set a value of at least 1.
+
+---
+
 ## Upgrading to 0.28
 
 ### `RebootStrategyInterface::needsPeakMemory()` removed

@@ -68,7 +68,7 @@ services:
 In the first form, `name` is the name of the tag, so it cannot be the task name.
 Then the task name is the service ID.
 
-`jitter` must be a whole number of seconds. A numeric string such as `'30'` is cast to a number. Any other value (for example `'abc'` or `1.5`) stops the container build with an error that names the service.
+`jitter` must be a whole number of seconds from `0` to `31536000`. A numeric string such as `'30'` is cast to a number. Any other value (for example `'abc'`, `1.5` or `-3`) stops the container build with an error that names the service.
 
 If a task cannot be set up when the scheduler starts, the scheduler writes a `skipped` line to the log and goes on with the other tasks.
 
@@ -76,7 +76,7 @@ If a task cannot be set up when the scheduler starts, the scheduler writes a `sk
 
 | Format | Example | Meaning |
 |---|---|---|
-| Integer | `60` or `'60'` | Every 60 seconds. A string of only digits is read as seconds too, so `#[AsTask(schedule: '60')]` works. |
+| Integer | `60` or `'60'` | Every 60 seconds. A string of only digits is read as seconds too, so `#[AsTask(schedule: '60')]` works. The value must be from `1` to `31536000` (one year). |
 | ISO 8601 duration | `PT1M` | Every minute. |
 | Relative date | `1 minute` | Every minute. It is read by PHP `DateInterval`. |
 | ISO 8601 date and time | `2023-08-01T01:00:00+08:00` | One time, at this moment. |
@@ -85,6 +85,9 @@ If a task cannot be set up when the scheduler starts, the scheduler writes a `sk
 Notes:
 
 - A date and time runs one time only. If the moment is in the past, the task never runs.
+- An integer interval below `1` or above `31536000` seconds stops the container build with an error that names the service.
+  This is a typo guard for the integer form only: an ISO 8601 duration or a relative date such as `P2Y` or `2 years` is not capped.
+  Use a cron expression for a long plan.
 - A cron expression needs the package `dragonmantank/cron-expression`. Install it with `composer require dragonmantank/cron-expression`. Without it, the text is read as a relative date, and it is most likely not valid.
 - Cron uses the PHP default time zone of the server. Set it with `date.timezone` in `php.ini` or with `date_default_timezone_set()`. An ISO 8601 date and time has its own offset.
 
@@ -120,7 +123,10 @@ With a cron schedule, the times do not move.
 ## One run is one child process
 
 For every run, the scheduler makes a child process with `pcntl_fork()`.
-The child runs your method and then ends.
+The child runs your method and then ends through a bare `php -n -r 'exit(<code>);'` hand-off.
+That hand-off does not run PHP shutdown in the fork: shutdown would run libevent's cleanup on the
+inherited `EventBase` and break the scheduler's SIGCHLD, stop and reload handling on the `ext-event` loop.
+Destructors and `register_shutdown_function()` callbacks in task children therefore do not run.
 The title of the child is `[Scheduler] <task name>`.
 Your task cannot block the scheduler, and a crash in the task does not stop the scheduler.
 
@@ -130,6 +136,12 @@ Before a run, the scheduler takes the lock.
 If the lock is not free, the last run is still going.
 Then the scheduler skips this run and plans the next one.
 So two runs of the same task never work at the same time.
+A scheduler reload keeps a running task's lock file: the new scheduler leaves a task PID file
+in place, so a locked file blocks the new run until the old child ends, while a stale file the
+process can open and owns is reused by the next run. A file it cannot open or does not own is
+rejected and logged. The old child deletes its own file while it still holds the lock, including
+on the `exit()`/fatal-error hand-off path. A run that is still going therefore blocks the new run
+instead of overlapping it.
 
 The scheduler does not check the [reload strategies](reload-strategies.md) `exception`, `max_requests`, `memory` and `always`.
 But `workerman:server reload` and a `file_monitor` reload restart it, and then the fixed times start again.
@@ -180,10 +192,14 @@ final class AlertOnTaskError
 
 A task that throws an exception is reported with `TaskErrorEvent`, and the child still exits with code 0.
 A method that does not exist is reported in the same way, with `TaskErrorEvent`.
-The child exits with code 1 only when the service cannot be loaded or an event listener throws.
-The scheduler logs a child that exits with a code other than 0 or that is killed by a signal (`SIGKILL` is not logged when the `grpc` extension is loaded).
+The child exits with code 1 only when the service cannot be loaded, an event listener throws,
+or the task hits a fatal error.
+A task that calls `exit()` itself is reported as a successful run; throw an exception instead
+if the scheduler should log a failure.
+The scheduler logs a child that exits with a code other than 0 or that is killed by a signal.
 
-If the `grpc` extension is loaded, the child ends with `SIGKILL` and does not run destructors.
+If `pcntl_exec` is not available, the child is ended with `SIGKILL` instead, so destructors do not run.
+The hand-off process uses `php -n`, so the `grpc` extension is not loaded there and cannot hang the exit.
 See [Troubleshooting](troubleshooting.md#grpc-extension-and-fork-safety).
 
 ## Examples
