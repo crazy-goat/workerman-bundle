@@ -91,14 +91,14 @@ jobs:
           - php-version: '8.4'
             symfony-version: '7.4.*'
           - php-version: '8.4'
-            symfony-version: '8.0.*'
+            symfony-version: '8.1.*'
 
           - php-version: '8.5'
             symfony-version: '6.4.*'
           - php-version: '8.5'
             symfony-version: '7.4.*'
           - php-version: '8.5'
-            symfony-version: '8.0.*'
+            symfony-version: '8.1.*'
 
     steps:
       - name: Checkout
@@ -119,8 +119,8 @@ jobs:
         run: |
           export SYMFONY_VERSION=${{ matrix.symfony-version }}
           # symfony/*-contracts packages version 2.x/3.x only — they have no
-          # 6.4/7.4/8.0 line, so they are excluded from the matrix rewrite (#588, #808).
-          sed -i -E "/contracts/!s/(\"symfony\/[a-z-]+\":\s*\")[^\"]+/\1$SYMFONY_VERSION/g" composer.json
+          # 6.4/7.4/8.1 line, so they are excluded from the matrix rewrite (#588, #808).
+          sed -i -E "/contracts/!s/(\"symfony\/[a-z0-9-]+\":\s*\")[^\"]+/\1$SYMFONY_VERSION/g" composer.json
 
       # Matrix jobs intentionally resolve fresh dependencies after rewriting
       # Symfony constraints; lint and benchmark install the committed lock.
@@ -128,6 +128,8 @@ jobs:
         run: composer update --no-interaction --prefer-dist
 
       - name: Run tests with coverage
+        env:
+          WORKERMAN_REQUIRE_LIVE_SERVER: '1'
         run: composer test:coverage
 
       - name: Check coverage threshold
@@ -138,6 +140,7 @@ jobs:
         run: composer coverage:check
 
       - name: Sanitize artifact name
+        if: always()
         id: artifact
         run: |
           name="coverage-${{ matrix.php-version }}-${{ matrix.symfony-version }}"
@@ -151,6 +154,32 @@ jobs:
           name: ${{ steps.artifact.outputs.name }}
           path: var/coverage.xml
           if-no-files-found: ignore
+
+  phar-e2e:
+    name: PHAR E2E
+    runs-on: ubuntu-latest
+    needs: [changes, lint]
+    if: needs.changes.outputs.code == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.2'
+          extensions: zip, pcntl, posix
+          ini-values: phar.readonly=0
+          tools: composer:v2
+
+      - name: Create var directory
+        run: mkdir -p var
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Build and boot the PHAR
+        run: composer test:build:phar
 
   tests-root-permissions:
     name: Tests (root-only cache permissions)
@@ -223,7 +252,7 @@ jobs:
   # not part of `needs`.
   ci-ok:
     name: ci-ok
-    needs: [changes, docs, lint, tests, tests-root-permissions]
+    needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e]
     if: always()
     runs-on: ubuntu-latest
     permissions:
