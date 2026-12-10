@@ -341,9 +341,7 @@ final class StaticFilesMiddlewareTest extends TestCase
         file_put_contents($utf8File, 'utf8 content');
 
         try {
-            $next = static function (Request $request): Response {
-                return new Response(404);
-            };
+            $next = (static fn(Request $request): Response => new Response(404));
 
             $spaceResponse = $middleware($this->createRequest('/hello%20world.txt'), $next);
             $this->assertSame(200, $spaceResponse->getStatusCode(), 'A %20-encoded space name must be served');
@@ -360,13 +358,7 @@ final class StaticFilesMiddlewareTest extends TestCase
         }
     }
 
-    /**
-     * Issue #905: decoding once must not open traversal holes — an
-     * encoded `..` or NUL is still blocked, and a double-encoded name
-     * stays a literal (missing) file name instead of becoming `..`.
-     *
-     * @dataProvider encodedTraversalProvider
-     */
+    #[DataProvider('encodedTraversalProvider')]
     public function testEncodedTraversalAndDoubleEncodingPassToNext(string $path): void
     {
         $middleware = new StaticFilesMiddleware($this->rootDirectory);
