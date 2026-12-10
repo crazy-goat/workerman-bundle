@@ -29,8 +29,9 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
 
     public function convert(SymfonyResponse $response, array $headers, TcpConnection $connection, string $protocolVersion, string $requestMethod = 'GET', bool $shouldClose = false): WorkermanResponse
     {
-        if (strcasecmp($requestMethod, 'HEAD') === 0) {
-            return $this->convertHead($response, $headers, $connection, $protocolVersion, $shouldClose);
+        $headOnlyResponse = $this->convertBodylessOrHead($response, $headers, $connection, $protocolVersion, $requestMethod, $shouldClose);
+        if ($headOnlyResponse instanceof \Workerman\Protocols\Http\Response) {
+            return $headOnlyResponse;
         }
 
         $isHttp10 = $protocolVersion === '1.0';
@@ -91,9 +92,52 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
             $connection->context->responseSentDirectly = true;
         }
 
-        if ($dropped) {
-            $this->logger->warning('Streamed response was cut: the send buffer is full or the connection is closed. The connection is closed.');
-            $connection->destroy();
+        $this->failDroppedConnection($dropped, $connection);
+
+        return new WorkermanResponse($response->getStatusCode(), $headers, '');
+    }
+
+    /**
+     * @param array<string, string|list<string|null>> $headers
+     */
+    private function convertBodylessOrHead(SymfonyResponse $response, array $headers, TcpConnection $connection, string $protocolVersion, string $requestMethod, bool $shouldClose): ?WorkermanResponse
+    {
+        if ($this->isBodylessStatus($response->getStatusCode())) {
+            return $this->convertBodyless($response, $headers, $connection, $protocolVersion, $shouldClose);
+        }
+
+        if (strcasecmp($requestMethod, 'HEAD') === 0) {
+            return $this->convertHead($response, $headers, $connection, $protocolVersion, $shouldClose);
+        }
+
+        return null;
+    }
+
+    private function failDroppedConnection(bool $dropped, TcpConnection $connection): void
+    {
+        if (!$dropped) {
+            return;
+        }
+
+        $this->logger->warning('Streamed response was cut: the send buffer is full or the connection is closed. The connection is closed.');
+        $connection->destroy();
+    }
+
+    private function isBodylessStatus(int $statusCode): bool
+    {
+        return $statusCode < 200 || $statusCode === 204 || $statusCode === 304;
+    }
+
+    /**
+     * @param array<string, string|list<string|null>> $headers
+     */
+    private function convertBodyless(SymfonyResponse $response, array $headers, TcpConnection $connection, string $protocolVersion, bool $shouldClose = false): WorkermanResponse
+    {
+        $head = $this->buildHeaderString($headers, $response->getStatusCode(), $protocolVersion, $shouldClose, false);
+        $connection->send($head, true);
+
+        if ($connection->context instanceof \stdClass) {
+            $connection->context->responseSentDirectly = true;
         }
 
         return new WorkermanResponse($response->getStatusCode(), $headers, '');
@@ -117,7 +161,7 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
     /**
      * @param array<string, string|list<string|null>> $headers
      */
-    private function buildHeaderString(array $headers, int $statusCode, string $protocolVersion, bool $shouldClose = false): string
+    private function buildHeaderString(array $headers, int $statusCode, string $protocolVersion, bool $shouldClose = false, bool $chunked = true): string
     {
         $reason = WorkermanResponse::PHRASES[$statusCode] ?? 'Unknown';
         $head = "HTTP/{$protocolVersion} {$statusCode} {$reason}\r\n";
@@ -147,7 +191,7 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
             $head .= "Connection: close\r\n";
         }
 
-        if ($protocolVersion !== '1.0') {
+        if ($protocolVersion !== '1.0' && $chunked) {
             $head .= "Transfer-Encoding: chunked\r\n";
         }
 

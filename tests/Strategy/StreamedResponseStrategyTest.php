@@ -424,6 +424,78 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertTrue($this->connection->context->responseSentDirectly);
     }
 
+    public function testBodylessStatus304SendsHeadOnlyWithNoTransferEncoding(): void
+    {
+        $this->connection->context = new \stdClass();
+
+        $sendCalls = [];
+        $this->connection
+            ->expects($this->exactly(1))
+            ->method('send')
+            ->willReturnCallback(function (mixed $data, bool $raw = false) use (&$sendCalls): void {
+                $sendCalls[] = ['data' => $data, 'raw' => $raw];
+            });
+
+        $callbackRan = false;
+        $streamedResponse = new StreamedResponse(function () use (&$callbackRan): void {
+            $callbackRan = true;
+            echo 'must not run for 304';
+        }, Response::HTTP_NOT_MODIFIED);
+
+        $strategy = new StreamedResponseStrategy();
+
+        $workermanResponse = $strategy->convert($streamedResponse, [], $this->connection, '1.1');
+
+        $this->assertFalse($callbackRan, '304 must not execute the stream callback');
+        $this->assertSame('', $workermanResponse->rawBody());
+        $this->assertSame(304, $workermanResponse->getStatusCode());
+
+        $this->assertCount(1, $sendCalls, '304 must send only the head — no chunks, no chunked terminator');
+        $this->assertStringStartsWith('HTTP/1.1 304 Not Modified', $sendCalls[0]['data']);
+        $this->assertStringNotContainsString('Transfer-Encoding', $sendCalls[0]['data']);
+        $this->assertTrue($sendCalls[0]['raw']);
+        $this->assertSame('', explode("\r\n\r\n", (string) $sendCalls[0]['data'], 2)[1] ?? '', '304 must not emit a body after the head terminator');
+
+        $this->assertInstanceOf(\stdClass::class, $this->connection->context);
+        $this->assertTrue($this->connection->context->responseSentDirectly);
+    }
+
+    public function testBodylessStatus204SendsHeadOnlyWithNoTransferEncoding(): void
+    {
+        $this->connection->context = new \stdClass();
+
+        $sendCalls = [];
+        $this->connection
+            ->expects($this->exactly(1))
+            ->method('send')
+            ->willReturnCallback(function (mixed $data, bool $raw = false) use (&$sendCalls): void {
+                $sendCalls[] = ['data' => $data, 'raw' => $raw];
+            });
+
+        $callbackRan = false;
+        $streamedResponse = new StreamedResponse(function () use (&$callbackRan): void {
+            $callbackRan = true;
+            echo 'must not run for 204';
+        }, Response::HTTP_NO_CONTENT);
+
+        $strategy = new StreamedResponseStrategy();
+
+        $workermanResponse = $strategy->convert($streamedResponse, [], $this->connection, '1.1');
+
+        $this->assertFalse($callbackRan, '204 must not execute the stream callback');
+        $this->assertSame('', $workermanResponse->rawBody());
+        $this->assertSame(204, $workermanResponse->getStatusCode());
+
+        $this->assertCount(1, $sendCalls, '204 must send only the head — no chunks, no chunked terminator');
+        $this->assertStringStartsWith('HTTP/1.1 204 No Content', $sendCalls[0]['data']);
+        $this->assertStringNotContainsString('Transfer-Encoding', $sendCalls[0]['data']);
+        $this->assertTrue($sendCalls[0]['raw']);
+        $this->assertSame('', explode("\r\n\r\n", (string) $sendCalls[0]['data'], 2)[1] ?? '', '204 must not emit a body after the head terminator');
+
+        $this->assertInstanceOf(\stdClass::class, $this->connection->context);
+        $this->assertTrue($this->connection->context->responseSentDirectly);
+    }
+
     public function testConvertHttp11WithShouldCloseEchoesConnectionClose(): void
     {
         $this->connection->context = new \stdClass();
