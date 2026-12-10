@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use GuzzleHttp\Client;
-use GuzzleHttp\HandlerStack;
 
 use function PHPUnit\Framework\assertIsArray;
 
@@ -13,13 +13,18 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 final class MiddlewareTest extends WebTestCase
 {
+    use RequiresLiveServer;
+
     protected function setUp(): void
     {
-        $socket = @fsockopen('127.0.0.1', 9999, $errorCode, $errorMessage, 1);
+        $socket = @fsockopen(TestPorts::connectHost(), TestPorts::second(), $errorCode, $errorMessage, 1);
         if ($socket === false) {
-            self::markTestSkipped(
-                sprintf('Live Workerman server is not running on 127.0.0.1:9999 (%s)', $errorMessage),
-            );
+            self::failLiveServer(sprintf(
+                'Live Workerman server is not running on %s:%d (%s)',
+                TestPorts::connectHost(),
+                TestPorts::second(),
+                $errorMessage,
+            ));
         }
         fclose($socket);
     }
@@ -42,9 +47,6 @@ final class MiddlewareTest extends WebTestCase
         assertIsArray($responseHeaders['X-Third-Middleware']);
     }
 
-    /**
-     * Verify middleware-added request headers do not leak across keep-alive requests (closes #533).
-     */
     public function testMiddlewareRequestHeadersDoNotLeakAcrossRequests(): void
     {
         $client = $this->createHttpClient();
@@ -63,22 +65,17 @@ final class MiddlewareTest extends WebTestCase
 
     private function createHttpClient(): Client
     {
-        return new Client([
-            'http_errors' => false,
-            'handler' => HandlerStack::create(),
-            'headers' => ['Connection' => 'keep-alive'],
-        ]);
+        return BoundedHttpClient::create(['headers' => ['Connection' => 'keep-alive']]);
     }
 
     /**
      * @param mixed[] $options
-     *
      * @return mixed[]
      */
     private function createResponse(string $method, array $options = [], ?Client $client = null): array
     {
         $client ??= $this->createHttpClient();
-        $response = $client->request($method, 'http://127.0.0.1:9999/request_test', $options);
+        $response = $client->request($method, TestPorts::url(TestPorts::second(), '/request_test'), $options);
 
         $result = json_decode((string) $response->getBody(), true);
         assertIsArray($result);

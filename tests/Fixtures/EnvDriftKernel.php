@@ -13,13 +13,6 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
 use Symfony\Component\HttpKernel\Kernel as BaseKernel;
 
-/**
- * Minimal kernel for the Runner env-drift boot-level test (issue #1037).
- *
- * Loads an env-based `config/packages/workerman.yaml` from a temp project
- * dir, so the container build records the used env vars (via `%env()%`)
- * and the cache warmer snapshots them (issue #996).
- */
 final class EnvDriftKernel extends BaseKernel
 {
     use MicroKernelTrait;
