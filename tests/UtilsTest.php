@@ -202,6 +202,9 @@ final class UtilsTest extends TestCase
             $this->markTestSkipped('pcntl and posix extensions are required for this test.');
         }
 
+        $previousHandler = \pcntl_signal_get_handler(SIGUSR1);
+        $this->touchedSigusr1Handler = true;
+
         \pcntl_signal(SIGUSR1, static fn(): null => null);
 
         $warningRaised = false;
@@ -222,7 +225,7 @@ final class UtilsTest extends TestCase
             $this->assertFalse($warningRaised, 'reload() must not raise E_USER_WARNING on success.');
         } finally {
             \restore_error_handler();
-            \pcntl_signal(SIGUSR1, SIG_DFL);
+            \pcntl_signal(SIGUSR1, $previousHandler);
         }
     }
 
