@@ -178,14 +178,7 @@ final class RequestConverter
                 continue;
             }
 
-            if (\strpbrk($name, " \t") !== false) {
-                continue;
-            }
-
-            if ($nameLower === 'x-http-method-override'
-                && \strcasecmp($rawRequest->method(), 'POST') === 0
-                && \strcasecmp(\trim($stringValue), 'HEAD') === 0
-            ) {
+            if (self::shouldSkipHeader($name, $nameLower, $stringValue, $rawRequest->method())) {
                 continue;
             }
 
@@ -214,6 +207,17 @@ final class RequestConverter
         }
 
         return $server;
+    }
+
+    private static function shouldSkipHeader(string $name, string $nameLower, string $stringValue, string $method): bool
+    {
+        if (\strpbrk($name, " \t") !== false) {
+            return true;
+        }
+
+        return $nameLower === 'x-http-method-override'
+            && \strcasecmp($method, 'POST') === 0
+            && \strcasecmp(\trim($stringValue), 'HEAD') === 0;
     }
 
     private static function logDroppedUnderscoreHeader(string $name): void
