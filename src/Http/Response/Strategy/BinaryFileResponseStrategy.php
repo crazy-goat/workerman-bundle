@@ -49,10 +49,25 @@ final readonly class BinaryFileResponseStrategy implements RequestMethodAwareRes
 
         $tempFileObject = $this->reflector->getTempFileObject($response);
         if ($tempFileObject instanceof \SplTempFileObject) {
+            $offset = max(0, $this->reflector->getOffset($response) ?? 0);
+            $maxlen = $this->reflector->getMaxlen($response);
+            $remaining = ($maxlen !== null && $maxlen > 0) ? $maxlen : null;
+
             $tempFileObject->rewind();
+            if ($offset > 0) {
+                $tempFileObject->fseek($offset);
+            }
+
             $content = '';
-            while (!$tempFileObject->eof()) {
-                $content .= $tempFileObject->fread(8192);
+            while (!$tempFileObject->eof() && ($remaining === null || $remaining > 0)) {
+                $chunk = $tempFileObject->fread($remaining === null ? 8192 : min(8192, $remaining));
+                if ($chunk === false || $chunk === '') {
+                    break;
+                }
+                $content .= $chunk;
+                if ($remaining !== null) {
+                    $remaining -= \strlen($chunk);
+                }
             }
             $workermanResponse->withBody($content);
 
