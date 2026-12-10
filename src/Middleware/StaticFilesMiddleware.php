@@ -85,12 +85,6 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             return $next($request);
         }
 
-        // Workerman Request::path() returns the raw path without decoding
-        // percent-encoding (issue #905), so decode once here and use the
-        // decoded path for both the allowlist check and the resolver.
-        // Decoding twice would turn `%252e%252e` into `..`, so this is
-        // the only decode; the NUL, backslash and root guards in
-        // getPublicPathFile() run on the decoded path.
         $path = rawurldecode($request->path());
 
         if ($this->isAllowlistExtensionMismatch($path)) {

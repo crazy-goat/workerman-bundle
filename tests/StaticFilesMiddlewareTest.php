@@ -331,12 +331,6 @@ final class StaticFilesMiddlewareTest extends TestCase
         $this->assertFalse($called, "Next should not be called for valid file");
     }
 
-    /**
-     * Issue #905: Workerman Request::path() returns the raw path, so a
-     * percent-encoded file name must be decoded once before lookup.
-     * The UTF-8 name is built from its percent-encoded form so this file
-     * stays ASCII-only.
-     */
     public function testPercentEncodedSpaceAndUtf8NamesAreServed(): void
     {
         $middleware = new StaticFilesMiddleware($this->rootDirectory);
