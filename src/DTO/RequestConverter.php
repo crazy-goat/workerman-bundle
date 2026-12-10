@@ -90,14 +90,35 @@ final class RequestConverter
      */
     private static function detectFormData(string $contentType): array
     {
-        $contentType = strtolower($contentType);
-        $isFormUrlEncoded = str_starts_with($contentType, 'application/x-www-form-urlencoded');
-        $isMultipart = str_starts_with($contentType, 'multipart/form-data');
+        $lowerContentType = strtolower($contentType);
+        $isFormUrlEncoded = str_starts_with($lowerContentType, 'application/x-www-form-urlencoded');
+        $isMultipart = str_starts_with($lowerContentType, 'multipart/form-data')
+            || self::workermanDetectsMultipart($contentType);
 
         return [
             'isMultipart' => $isMultipart,
             'isFormData' => $isFormUrlEncoded || $isMultipart,
         ];
+    }
+
+    private static function workermanDetectsMultipart(string $contentType): bool
+    {
+        if (stripos($contentType, 'boundary') === false) {
+            return false;
+        }
+
+        $probe = new class ("POST / HTTP/1.1\r\n\r\n") extends \CrazyGoat\WorkermanBundle\Http\Request {
+            public bool $isMultipart = false;
+
+            protected function parseUploadFiles(string $httpPostBoundary): void
+            {
+                $this->isMultipart = true;
+            }
+        };
+        $probe->setHeader('content-type', $contentType);
+        $probe->post();
+
+        return $probe->isMultipart;
     }
 
     /**

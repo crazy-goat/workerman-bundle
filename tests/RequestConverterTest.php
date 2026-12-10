@@ -1725,6 +1725,79 @@ final class RequestConverterTest extends TestCase
         $this->assertTrue($result['isFormData']);
     }
 
+    public function testDetectFormDataWithBoundaryOnNonMultipartContentType(): void
+    {
+        $result = $this->callPrivateStaticMethod('detectFormData', ['application/json; boundary=----b']);
+
+        $this->assertTrue($result['isMultipart']);
+        $this->assertTrue($result['isFormData']);
+    }
+
+    public function testDetectFormDataWithQuotedBoundaryOnNonMultipartContentType(): void
+    {
+        $result = $this->callPrivateStaticMethod('detectFormData', ['application/json; boundary="----b"']);
+
+        $this->assertTrue($result['isMultipart']);
+        $this->assertTrue($result['isFormData']);
+    }
+
+    public function testDetectFormDataWithEmptyBoundaryIsNotMultipart(): void
+    {
+        $result = $this->callPrivateStaticMethod('detectFormData', ['application/json; boundary=']);
+
+        $this->assertFalse($result['isMultipart']);
+        $this->assertFalse($result['isFormData']);
+    }
+
+    #[DataProvider('multipartBoundaryVariants')]
+    public function testJsonBodyFollowsWorkermanMultipartDetection(string $parameter): void
+    {
+        $body = '{"note":"hello"}';
+        $buffer = "POST /test HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json; {$parameter}\r\n"
+            . 'Content-Length: ' . \strlen($body) . "\r\n\r\n" . $body;
+        $request = new Request($buffer);
+        $workermanParsedJson = $request->post('note') === 'hello';
+
+        $symfonyRequest = RequestConverter::toSymfonyRequest($request);
+
+        $this->assertSame($workermanParsedJson ? $body : '', $symfonyRequest->getContent());
+        $this->assertSame([], $symfonyRequest->request->all());
+    }
+
+    /** @return iterable<string, array<string>> */
+    public static function multipartBoundaryVariants(): iterable
+    {
+        yield 'uppercase parameter' => ['BOUNDARY=example'];
+        yield 'empty quoted boundary' => ['boundary=""'];
+    }
+
+    public function testNonMultipartContentTypeWithBoundaryIsConvertedAsMultipart(): void
+    {
+        $buffer = $this->createMultipartRequest(
+            boundary: 'TestBoundaryJson',
+            fields: [
+                [
+                    'name' => 'note',
+                    'content' => 'hello',
+                ],
+                [
+                    'name' => 'test_file',
+                    'filename' => 'test.txt',
+                    'content' => 'test content',
+                ],
+            ],
+            contentType: 'application/json',
+        );
+
+        $rawRequest = new Request($buffer);
+        $symfonyRequest = RequestConverter::toSymfonyRequest($rawRequest);
+
+        $this->assertTrue($symfonyRequest->files->has('test_file'));
+        $this->assertSame('hello', $symfonyRequest->request->get('note'));
+        $this->assertSame('', $symfonyRequest->getContent());
+        $this->assertSame('application/json; boundary=TestBoundaryJson', $symfonyRequest->headers->get('Content-Type'));
+    }
+
     public function testBuildServerBagWithConnection(): void
     {
         $buffer = "GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n";
@@ -1820,16 +1893,20 @@ final class RequestConverterTest extends TestCase
     }
 
     /**
-     * @param array<int, array{name: string, filename: string, content: string}> $fields
+     * @param array<int, array{name: string, filename?: string, content: string}> $fields
      */
-    private function createMultipartRequest(string $boundary, array $fields): string
+    private function createMultipartRequest(string $boundary, array $fields, string $contentType = 'multipart/form-data'): string
     {
         $body = '';
 
         foreach ($fields as $field) {
             $body .= "--{$boundary}\r\n";
-            $body .= "Content-Disposition: form-data; name=\"{$field['name']}\"; filename=\"{$field['filename']}\"\r\n";
-            $body .= "Content-Type: text/plain\r\n\r\n";
+            if (isset($field['filename'])) {
+                $body .= "Content-Disposition: form-data; name=\"{$field['name']}\"; filename=\"{$field['filename']}\"\r\n";
+                $body .= "Content-Type: text/plain\r\n\r\n";
+            } else {
+                $body .= "Content-Disposition: form-data; name=\"{$field['name']}\"\r\n\r\n";
+            }
             $body .= $field['content'] . "\r\n";
         }
 
@@ -1837,7 +1914,7 @@ final class RequestConverterTest extends TestCase
 
         $buffer = "POST /test HTTP/1.1\r\n";
         $buffer .= "Host: localhost\r\n";
-        $buffer .= "Content-Type: multipart/form-data; boundary={$boundary}\r\n";
+        $buffer .= "Content-Type: {$contentType}; boundary={$boundary}\r\n";
         $buffer .= 'Content-Length: ' . strlen($body) . "\r\n";
         $buffer .= "\r\n";
 
