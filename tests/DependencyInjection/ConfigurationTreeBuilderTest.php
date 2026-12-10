@@ -324,14 +324,9 @@ final class ConfigurationTreeBuilderTest extends TestCase
     }
 
     /**
-     * Regression guard for #1182: `processes: 0` and negatives used to pass
-     * validation and were then silently clamped to one worker by Workerman,
-     * hiding a typo. One field per process() call (FAQ-035).
-     *
-     * @dataProvider provideInvalidServerProcessesOverrides
-     *
      * @param array<string, int|string> $override
      */
+    #[DataProvider('provideInvalidServerProcessesOverrides')]
     public function testConfiguredTreeRejectsNonPositiveServerProcesses(array $override): void
     {
         $configurator = $this->createDefinitionConfigurator();
