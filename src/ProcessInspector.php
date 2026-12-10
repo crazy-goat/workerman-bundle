@@ -94,6 +94,11 @@ final readonly class ProcessInspector
             return $this->snapshotMatchesFingerprint($snapshot, $fingerprint);
         }
 
+        return $this->matchesFingerprintNonLinux($pid, $fingerprint);
+    }
+
+    private function matchesFingerprintNonLinux(int $pid, MasterFingerprint $fingerprint): bool
+    {
         if (!$this->isProcessAlive($pid)) {
             return false;
         }
@@ -210,48 +215,65 @@ final readonly class ProcessInspector
     }
 
     /**
+     * @param list<string> $arguments
      * @phpstan-impure
      */
-    private function readUidViaPs(int $pid): ?int
+    private function runPsOutputLine(array $arguments, int $pid, string $label, string $execDisabledMessage, string $failureSuffix = ''): PsOutputLine
     {
-        $result = ($this->psRunner)(['-o', 'uid=', '-p', (string) $pid]);
+        $result = ($this->psRunner)($arguments);
 
         if ($result === null) {
-            $this->logger->warning('Cannot read process UID: exec() is disabled', [
+            $this->logger->warning($execDisabledMessage, [
                 'pid' => $pid,
             ]);
 
-            return null;
+            return new PsOutputLine(null, true);
         }
 
         $output = $result['output'];
         $exitCode = $result['exitCode'];
 
         if ($exitCode === 126 || $exitCode === 127) {
-            $this->logger->warning('Cannot read process UID: ps command not available', [
+            $this->logger->warning($label . ': ps command not available' . $failureSuffix, [
                 'pid' => $pid,
                 'exit_code' => $exitCode,
             ]);
 
-            return null;
+            return new PsOutputLine(null, true);
         }
 
         if ($exitCode !== 0) {
             if (posix_kill($pid, 0)) {
-                $this->logger->warning('Cannot read process UID: ps exited non-zero on a signalable PID', [
+                $this->logger->warning($label . ': ps exited non-zero on a signalable PID' . $failureSuffix, [
                     'pid' => $pid,
                     'exit_code' => $exitCode,
                 ]);
+
+                return new PsOutputLine(null, true);
             }
 
-            return null;
+            return new PsOutputLine(null, false);
         }
 
         if ($output === []) {
+            return new PsOutputLine(null, false);
+        }
+
+        return new PsOutputLine(trim($output[0]), false);
+    }
+
+    /**
+     * @phpstan-impure
+     */
+    private function readUidViaPs(int $pid): ?int
+    {
+        $result = $this->runPsOutputLine(['-o', 'uid=', '-p', (string) $pid], $pid, 'Cannot read process UID', 'Cannot read process UID: exec() is disabled');
+
+        $candidate = $result->value;
+        if ($candidate === null) {
             return null;
         }
 
-        $candidate = trim($output[0]);
         if (!\ctype_digit($candidate)) {
             $this->logger->warning('Cannot read process UID: ps output is not a numeric UID', [
                 'pid' => $pid,
@@ -269,44 +291,9 @@ final readonly class ProcessInspector
      */
     private function readParentPidViaPs(int $pid): int
     {
-        $result = ($this->psRunner)(['-o', 'ppid=', '-p', (string) $pid]);
+        $result = $this->runPsOutputLine(['-o', 'ppid=', '-p', (string) $pid], $pid, 'Cannot read parent PID', 'Cannot read parent PID: exec() is disabled; treating as no parent');
 
-        if ($result === null) {
-            $this->logger->warning('Cannot read parent PID: exec() is disabled; treating as no parent', [
-                'pid' => $pid,
-            ]);
-
-            return 0;
-        }
-
-        $output = $result['output'];
-        $exitCode = $result['exitCode'];
-
-        if ($exitCode === 126 || $exitCode === 127) {
-            $this->logger->warning('Cannot read parent PID: ps command not available', [
-                'pid' => $pid,
-                'exit_code' => $exitCode,
-            ]);
-
-            return 0;
-        }
-
-        if ($exitCode !== 0) {
-            if (posix_kill($pid, 0)) {
-                $this->logger->warning('Cannot read parent PID: ps exited non-zero on a signalable PID', [
-                    'pid' => $pid,
-                    'exit_code' => $exitCode,
-                ]);
-            }
-
-            return 0;
-        }
-
-        if ($output === []) {
-            return 0;
-        }
-
-        return (int) trim($output[0]);
+        return $result->value === null ? 0 : (int) $result->value;
     }
 
     /**
@@ -314,46 +301,13 @@ final readonly class ProcessInspector
      */
     private function readProcessCommandViaPs(int $pid): ?string
     {
-        $result = ($this->psRunner)(['-ww', '-o', 'args=', '-p', (string) $pid]);
+        $result = $this->runPsOutputLine(['-ww', '-o', 'args=', '-p', (string) $pid], $pid, 'Cannot inspect process command', 'Cannot inspect process command: exec() is disabled');
 
-        if ($result === null) {
-            $this->logger->warning('Cannot inspect process command: exec() is disabled', [
-                'pid' => $pid,
-            ]);
-
+        if ($result->hardFailure) {
             return null;
         }
 
-        $output = $result['output'];
-        $exitCode = $result['exitCode'];
-
-        if ($exitCode === 126 || $exitCode === 127) {
-            $this->logger->warning('Cannot inspect process command: ps command not available', [
-                'pid' => $pid,
-                'exit_code' => $exitCode,
-            ]);
-
-            return null;
-        }
-
-        if ($exitCode !== 0) {
-            if (posix_kill($pid, 0)) {
-                $this->logger->warning('Cannot inspect process command: ps exited non-zero on a signalable PID', [
-                    'pid' => $pid,
-                    'exit_code' => $exitCode,
-                ]);
-
-                return null;
-            }
-
-            return '';
-        }
-
-        if ($output === []) {
-            return '';
-        }
-
-        return trim($output[0]);
+        return $result->value ?? '';
     }
 
     public function waitForProcessToStop(int $pid, int $stopTimeout, bool $graceful): bool
@@ -505,45 +459,12 @@ final readonly class ProcessInspector
      */
     private function readProcessStateViaPs(int $pid): ?string
     {
-        $result = ($this->psRunner)(['-o', 'stat=', '-p', (string) $pid]);
+        $result = $this->runPsOutputLine(['-o', 'stat=', '-p', (string) $pid], $pid, 'Cannot inspect process state', 'Cannot inspect process state: exec() is disabled; treating process as alive', '; treating process as alive');
 
-        if ($result === null) {
-            $this->logger->warning('Cannot inspect process state: exec() is disabled; treating process as alive', [
-                'pid' => $pid,
-            ]);
-
+        if ($result->hardFailure) {
             return null;
         }
 
-        $output = $result['output'];
-        $exitCode = $result['exitCode'];
-
-        if ($exitCode === 126 || $exitCode === 127) {
-            $this->logger->warning('Cannot inspect process state: ps command not available; treating process as alive', [
-                'pid' => $pid,
-                'exit_code' => $exitCode,
-            ]);
-
-            return null;
-        }
-
-        if ($exitCode !== 0) {
-            if (posix_kill($pid, 0)) {
-                $this->logger->warning('Cannot inspect process state: ps exited non-zero on a signalable PID; treating process as alive', [
-                    'pid' => $pid,
-                    'exit_code' => $exitCode,
-                ]);
-
-                return null;
-            }
-
-            return '';
-        }
-
-        if ($output === []) {
-            return '';
-        }
-
-        return trim($output[0]);
+        return $result->value ?? '';
     }
 }
