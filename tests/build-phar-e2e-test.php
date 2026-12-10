@@ -3,10 +3,6 @@
 
 declare(strict_types=1);
 
-/**
- * Integration test: full Symfony app → build PHAR → start/stop/reload server → HTTP requests.
- */
-
 $exitCode = 0;
 $appDir = __DIR__ . '/../e2e';
 
@@ -50,19 +46,55 @@ function assertEq(mixed $expected, mixed $actual, string $msg): void
     }
 }
 
+/**
+ * @param array{0: list<string>, 1: int} $result
+ */
+function assertCommandSucceeds(array $result, string $msg): void
+{
+    [$out, $ret] = $result;
+    if ($ret !== 0) {
+        throw new \RuntimeException($msg . ' (exit ' . $ret . '): ' . implode("\n", $out));
+    }
+}
+
+/**
+ * @return array{0: int, 1: string}
+ */
+function waitForHealth(string $url, int $attempts = 20): array
+{
+    for ($i = 0; $i < $attempts; ++$i) {
+        [$code, $body, $err] = httpGet($url, 2);
+        if ($code === 200) {
+            return [$code, $body];
+        }
+        usleep(250_000);
+    }
+
+    throw new \RuntimeException('HTTP health check did not become ready: ' . ($err ?? 'no response'));
+}
+
 try {
     echo "=== PHAR E2E Integration Test ===\n\n";
 
-    // ---- 1. Install ----
     echo "1) Installing dependencies...\n";
     $out = [];
-    exec('composer install --no-interaction --working-dir=' . escapeshellarg($appDir) . ' 2>&1', $out, $ret);
+    exec('composer update --no-interaction --working-dir=' . escapeshellarg($appDir) . ' 2>&1', $out, $ret);
     if ($ret !== 0) {
         throw new \RuntimeException('Composer install failed');
     }
 
-    // ---- 2. Build PHAR ----
     echo "\n2) Building PHAR...\n";
+    $bundleDir = $appDir . '/vendor/crazy-goat/workerman-bundle';
+    $rootDir = dirname($appDir);
+    foreach (['src', 'resources'] as $bundlePath) {
+        exec('rm -rf ' . escapeshellarg($bundleDir . '/' . $bundlePath));
+        exec('cp -a ' . escapeshellarg($rootDir . '/' . $bundlePath) . ' ' . escapeshellarg($bundleDir . '/' . $bundlePath));
+    }
+
+    $cacheDir = $appDir . '/var/cache';
+    if (is_dir($cacheDir)) {
+        exec('rm -rf ' . escapeshellarg($cacheDir));
+    }
     $pharPath = $appDir . '/build/test-app.phar';
     $out = [];
     exec(sprintf(
@@ -71,59 +103,52 @@ try {
         escapeshellarg($appDir),
     ), $out, $ret);
     if ($ret !== 0 || !file_exists($pharPath)) {
-        throw new \RuntimeException('PHAR build failed');
+        throw new \RuntimeException('PHAR build failed (exit ' . $ret . '): ' . implode("\n", $out));
     }
     $size = filesize($pharPath);
     echo "   PHAR: {$pharPath} (" . number_format((float) ($size === false ? 0 : $size)) . " bytes)\n";
 
-    // ---- 3. Start ----
     echo "\n3) Starting server...\n";
     [$out, $ret] = pharExec($pharPath, 'start -d');
+    assertCommandSucceeds([$out, $ret], 'PHAR start failed');
     echo "   " . (trim(implode("\n   ", $out)) ?: 'Started') . "\n";
-    sleep(2);
 
-    // ---- 4. HTTP ----
     echo "\n4) HTTP GET /health...\n";
-    [$code, $body] = httpGet('http://127.0.0.1:8887/health');
+    [$code, $body] = waitForHealth('http://127.0.0.1:8887/health');
     assertEq(200, $code, 'HTTP status');
     $data = json_decode($body, true);
     assertEq('ok', $data['status'] ?? null, 'Response status');
     echo "   HTTP/{$code}: {$body}\n";
 
-    // ---- 5. Reload ----
     echo "\n5) Reloading server...\n";
     [$out, $ret] = pharExec($pharPath, 'reload');
+    assertCommandSucceeds([$out, $ret], 'PHAR reload failed');
     echo "   " . trim(implode("\n   ", $out)) . "\n";
-    sleep(1);
 
-    // ---- 6. HTTP after reload ----
     echo "\n6) HTTP after reload...\n";
-    [$code, $body] = httpGet('http://127.0.0.1:8887/health');
+    [$code, $body] = waitForHealth('http://127.0.0.1:8887/health');
     assertEq(200, $code, 'HTTP status after reload');
+    assertEq('ok', json_decode($body, true)['status'] ?? null, 'Response status after reload');
     echo "   HTTP/{$code}: {$body}\n";
 
-    // ---- 7. Restart ----
     echo "\n7) Restarting server...\n";
     [$out, $ret] = pharExec($pharPath, 'restart -d');
+    assertCommandSucceeds([$out, $ret], 'PHAR restart failed');
     echo "   " . (trim(implode("\n   ", $out)) ?: 'Restarted') . "\n";
-    sleep(2);
 
-    // ---- 8. HTTP after restart ----
     echo "\n8) HTTP after restart...\n";
-    [$code, $body] = httpGet('http://127.0.0.1:8887/health');
+    [$code, $body] = waitForHealth('http://127.0.0.1:8887/health');
     assertEq(200, $code, 'HTTP status after restart');
+    assertEq('ok', json_decode($body, true)['status'] ?? null, 'Response status after restart');
     echo "   HTTP/{$code}: {$body}\n";
 
-    // ---- 9. Stop ----
     echo "\n9) Stopping server...\n";
     [$out, $ret] = pharExec($pharPath, 'stop');
+    assertCommandSucceeds([$out, $ret], 'PHAR stop failed');
     echo "   " . trim(implode("\n   ", $out)) . "\n";
-    sleep(1);
 
-    // ---- 10. HTTP after stop (should fail) ----
     echo "\n10) Verifying server is stopped...\n";
     [$code, , ] = httpGet('http://127.0.0.1:8887/health', 2);
-    // Connection refused → $code === 0. Any real HTTP code means the server is still up.
     if ($code !== 0) {
         throw new \RuntimeException('Server still responding after stop (HTTP ' . $code . ')');
     }
@@ -135,7 +160,6 @@ try {
     echo "\n!!! FAILED: {$e->getMessage()}\n";
     $exitCode = 1;
 } finally {
-    // Ensure server is stopped
     if (isset($pharPath) && file_exists($pharPath)) {
         exec(sprintf(
             'APP_RUNTIME=CrazyGoat\WorkermanBundle\Runtime %s -d phar.readonly=0 %s workerman:server stop 2>&1',
