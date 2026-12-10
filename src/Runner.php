@@ -83,9 +83,14 @@ readonly class Runner implements RunnerInterface
         $this->createWorkers($config, $schedulerConfig, $processConfig);
         $this->configureMasterWorker($config);
 
-        MasterWorker::runAll();
+        $this->runWorkers();
 
         return 0;
+    }
+
+    protected function runWorkers(): void
+    {
+        MasterWorker::runAll();
     }
 
     /**
@@ -126,15 +131,7 @@ readonly class Runner implements RunnerInterface
         }
 
         if ($pid === 0) {
-            $success = false;
-            try {
-                $this->kernelFactory->createKernel()->boot();
-                $success = true;
-            } catch (\Throwable $e) {
-                fwrite(STDERR, $e->getMessage() . PHP_EOL);
-            }
-
-            \posix_kill(\posix_getpid(), $success ? \SIGKILL : \SIGTERM);
+            $this->warmUpInChild();
         }
 
         $timeout = $this->getCacheWarmupTimeout();
@@ -171,6 +168,32 @@ readonly class Runner implements RunnerInterface
             throw new CacheWarmupException(\sprintf('Cache warmup timed out after %d seconds', $timeout));
         }
 
+        $this->checkWarmupStatus($status);
+    }
+
+    private function warmUpInChild(): void
+    {
+        $success = false;
+        try {
+            $kernel = $this->kernelFactory->createKernel();
+            $kernel->boot();
+            $container = $kernel->getContainer();
+            $warmer = $container->has('workerman.config_loader')
+                ? $container->get('workerman.config_loader')
+                : null;
+            if ($warmer instanceof ConfigLoader) {
+                $warmer->warmUp($kernel->getCacheDir());
+            }
+            $success = true;
+        } catch (\Throwable $e) {
+            fwrite(STDERR, $e->getMessage() . PHP_EOL);
+        }
+
+        \posix_kill(\posix_getpid(), $success ? \SIGKILL : \SIGTERM);
+    }
+
+    private function checkWarmupStatus(int $status): void
+    {
         if (!\pcntl_wifexited($status)) {
             if (!\pcntl_wifsignaled($status)) {
                 throw new CacheWarmupException(\sprintf(
