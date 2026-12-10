@@ -118,11 +118,6 @@ final class BinaryFileResponseStrategyTest extends TestCase
         $this->assertSame('Temp file content', $workermanResponse->rawBody());
     }
 
-    /**
-     * Issue #1115: a Range request on a temp-file response used to send the
-     * whole file with a 206 status and a Content-Range for a sub-range.
-     * The body must contain only the requested range.
-     */
     public function testConvertHonoursRangeOnTempFileObject(): void
     {
         if (!property_exists(BinaryFileResponse::class, 'tempFileObject')) {
@@ -151,10 +146,6 @@ final class BinaryFileResponseStrategyTest extends TestCase
         $this->assertSame('56789', $workermanResponse->rawBody());
     }
 
-    /**
-     * Issue #1115: an open-ended range (maxlen -1, "to the end") on a
-     * temp-file response must send from the offset to the end of the file.
-     */
     public function testConvertHonoursOpenRangeOnTempFileObject(): void
     {
         if (!property_exists(BinaryFileResponse::class, 'tempFileObject')) {
