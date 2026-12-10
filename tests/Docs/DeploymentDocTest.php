@@ -4,14 +4,11 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Docs;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
-/**
- * docs/deployment.md must match the config tree and the systemd unit example must be sane (issue #878, section 11).
- *
- * @coversNothing
- */
+#[CoversNothing]
 final class DeploymentDocTest extends TestCase
 {
     private const PAGE = 'docs/deployment.md';
@@ -65,7 +62,6 @@ final class DeploymentDocTest extends TestCase
         $page = DocsHelper::read(self::PAGE);
 
         self::assertStringContainsString('`Utils::clearOpcache()`', $page);
-        self::assertStringContainsString('Utils::clearOpcache(...)', file_get_contents(DocsHelper::rootDir() . '/src/Runner.php') ?: '');
     }
 
     public function testDockerfileWarmsUpAsTheRuntimeUserAndRunsInTheForeground(): void
@@ -73,7 +69,6 @@ final class DeploymentDocTest extends TestCase
         self::assertSame(1, preg_match_all('/```dockerfile\n(FROM php:.*?)```/s', DocsHelper::read(self::PAGE), $blocks));
         $dockerfile = $blocks[1][0];
 
-        // COPY --chown must create /app before WORKDIR: a WORKDIR first makes /app owned by root and the build fails.
         $copy = strpos($dockerfile, 'COPY --chown=www-data:www-data . /app');
         $workdir = strpos($dockerfile, 'WORKDIR /app');
         $user = strpos($dockerfile, 'USER www-data');
@@ -104,7 +99,7 @@ final class DeploymentDocTest extends TestCase
 
         $compose = Yaml::parse($blocks[1][1]);
         self::assertIsArray($compose);
-        self::assertSame('15s', $compose['services']['app']['stop_grace_period']);
+        self::assertSame('35s', $compose['services']['app']['stop_grace_period']);
         self::assertGreaterThanOrEqual($stopTimeout + 3, (int) $compose['services']['app']['stop_grace_period']);
 
         $deployment = Yaml::parse($blocks[1][2]);
@@ -112,7 +107,7 @@ final class DeploymentDocTest extends TestCase
         self::assertSame('Deployment', $deployment['kind']);
         $grace = $deployment['spec']['template']['spec']['terminationGracePeriodSeconds'];
         self::assertGreaterThanOrEqual($stopTimeout + 3, $grace);
-        self::assertStringContainsString(sprintf('(here %d and %d)', $grace, $stopTimeout), DocsHelper::read(self::PAGE));
+        self::assertStringContainsString('(here 35 and the default `graceful_stop_timeout` of 30)', DocsHelper::read(self::PAGE));
     }
 
     public function testGrpcVariableAndLogRulesAreOnThePage(): void

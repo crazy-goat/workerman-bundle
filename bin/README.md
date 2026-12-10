@@ -44,6 +44,16 @@ is below a threshold. Usage: `php bin/check-coverage.php <clover.xml> <threshold
 The threshold is required (a number from 0 to 100); without it the script exits 2 and
 never passes. Used by `composer coverage:check`.
 
+### `merge-coverage.php`
+
+Merges PHPUnit's serialized coverage with the coverage written by fixture
+runners and the test daemon, then writes the Clover report that
+`check-coverage.php` reads. Usage:
+`php bin/merge-coverage.php <main.cov> <subprocess-dir> <clover.xml>`.
+`composer test:coverage` wires the three paths; the subprocess files are
+written only when `WMB_SUBPROCESS_COVERAGE_DIR` is set and a coverage driver
+is active.
+
 ### `check-changelog.php`
 
 Structurally validates `CHANGELOG.md`: exactly one `[Unreleased]` heading and
@@ -100,6 +110,26 @@ Exit codes: 0 = every type is referenced, 1 = one or more unused types,
 does not match `InvalidCacheDirectoryException`; a `use` import counts as a
 reference, and a self-reference inside the class's own file does not.
 
+### `check-test-annotations.php`
+
+Fails when a PHPUnit or PHPBench doc annotation (`@requires`, `@dataProvider`,
+`@group`, `@covers`, `@Revs`, `@Bench\Revs`, …) is left in a docblock under
+`src/`, `tests/`, `benchmarks/`, `bin/`, `e2e/` or `tools/`. The
+`CrazyGoat/no_narrative_comments` PHP-CS-Fixer rule leaves such docblocks alone so
+the annotation is never lost silently (#1194); this check makes sure it is
+converted to the matching attribute. The tag list is shared with the rule
+(`tools/php-cs-fixer/TestAnnotationTags.php`). Wired into `composer lint`;
+`tests/TestAnnotationsLintTest.php` drives the script as a subprocess against
+synthetic fixtures.
+
+**Usage:**
+```bash
+php bin/check-test-annotations.php               # what composer lint runs
+php bin/check-test-annotations.php --root=/path/to/checkout
+```
+
+Exit codes: 0 = no doc annotations, 1 = one or more found, 2 = usage error.
+
 ### `check-upgrade-exceptions.php`
 
 Verifies that the exception-hierarchy tree in `UPGRADE.md` (the `text` fenced
@@ -112,10 +142,14 @@ and every explicit `(extends X)` annotation must match the declaration.
 Since #1045 it also verifies every exception type named in `UPGRADE.md`
 outside the tree — the `| Before | After |` table, per-version prose and the
 `use` / `catch` / `new` references in the PHP examples — against
-`src/Exception/`, so the table cannot drift the way the tree did. A leading
-backslash marks an external type (PHP built-ins like `\InvalidArgumentException`)
-and is skipped; inline code spans are matched fence-aware so a fenced block's
-closing fence cannot shift the span pairing.
+`src/Exception/`, so the table cannot drift the way the tree did. A name
+whose namespace is not `CrazyGoat\WorkermanBundle\...` marks an external
+type (PHP built-ins like `\InvalidArgumentException`, third-party types
+like `Symfony\...\NotFoundHttpException`) and is skipped; inline code
+spans are matched only when their backticks are not adjacent to another
+backtick, so a fenced block's closing fence cannot pair with an inline
+span. `use X as Y;` aliases and every type of a multi-catch clause are
+checked (issue #1105).
 Wired into `composer lint`, so the pre-push hook and the CI Lint job run it
 too; `tests/UpgradeExceptionsLintTest.php` drives the same script as a
 subprocess against synthetic fixtures.
@@ -134,7 +168,7 @@ missing root, missing/unreadable `UPGRADE.md` or `src/Exception/`).
 
 Runs every static analysis, linter and formatter check: `composer validate --strict`,
 `composer audit`, PHP-CS-Fixer (dry run), PHPStan, Rector (dry run), `kb-lint.php`,
-`check-changelog.php`, `check-exception-usage.php`, `check-upgrade-exceptions.php`, `shellcheck` on every shell script
+`check-changelog.php`, `check-exception-usage.php`, `check-upgrade-exceptions.php`, `check-test-annotations.php`, `shellcheck` on every shell script
 (including extensionless ones such as `docker-test`) and `hadolint` on the Dockerfile.
 It runs every step, even after one failed, and exits non-zero if any failed. A missing
 tool (`shellcheck`, `hadolint`) is a failure. `composer lint` calls this script.

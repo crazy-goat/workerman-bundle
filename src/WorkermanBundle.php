@@ -39,6 +39,8 @@ final class WorkermanBundle extends AbstractBundle
      *     user?: string|null,
      *     group?: string|null,
      *     stop_timeout?: int,
+     *     graceful_sigterm?: bool,
+     *     graceful_stop_timeout?: int,
      *     cache_warmup_timeout: int,
      *     status_timeout?: int,
      *     pid_file?: string,
@@ -49,6 +51,12 @@ final class WorkermanBundle extends AbstractBundle
      *     keepalive_timeout?: int,
      *     response_chunk_size?: int,
      *     trusted_hosts?: list<string>,
+     *     restart?: array{
+     *         delay?: int,
+     *         max_delay?: int,
+     *         max_failures?: int,
+     *         healthy_after?: int,
+     *     },
      *     servers?: list<ServerConfig>,
      *     reload_strategy?: array{
      *         exception?: array{active?: bool, allowed_exceptions?: list<string>},
@@ -91,10 +99,6 @@ final class WorkermanBundle extends AbstractBundle
         $this->servicesConfigurator->configure($config, $builder);
 
         $timeout = $config['cache_warmup_timeout'];
-        // Shared env bridge (issue #759 review N-1): precedence lives in
-        // CacheWarmupTimeoutConfig::readEnvRaw() so the two paths cannot
-        // drift again (F-1). Whitespace-only / non-scalar treated as absent
-        // there; a present value is strictly parsed like resolve() (F-4 parity).
         $envOverride = CacheWarmupTimeoutConfig::readEnvRaw();
         if ($envOverride !== null) {
             $timeout = CacheWarmupTimeoutConfig::parseEnvRaw($envOverride);
