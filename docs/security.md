@@ -290,7 +290,7 @@ workerman:
 
 ## SSL Certificate and Key Validation
 
-When configuring HTTPS or WSS servers, the `local_cert` and `local_pk` options specify the paths to the SSL certificate and private key files:
+When configuring HTTPS servers, the `local_cert` and `local_pk` options specify the paths to the SSL certificate and private key files:
 
 ```yaml
 # config/packages/workerman.yaml
@@ -302,7 +302,7 @@ workerman:
           local_pk: '%kernel.project_dir%/config/tls/server.key'
 ```
 
-The same `local_cert`/`local_pk` pair is used for `wss://` (WebSocket over SSL) listeners — no additional keys are needed. Both files must be PEM-encoded, existing, and readable by the server process.
+WebSocket listeners (`ws://`, `wss://`) are not supported yet, so there is no WebSocket-over-SSL configuration. The [design note](websocket.md) records the decision. Both files must be PEM-encoded, existing, and readable by the server process.
 
 > **Note:** **Symlinked certificate and key paths are rejected.** If your deployment points `local_cert` or `local_pk` at a symlink, the server fails to start with `SSL certificate path must not be a symlink: <path>` or `SSL private key path must not be a symlink: <path>` — deploy the actual files instead.
 
@@ -331,6 +331,22 @@ Symlinked certificate and key paths are **rejected by default**. This prevents:
 - `SSL private key path must be a regular file: <path>`
 
 These checks are applied in addition to the existing `is_readable()` validation, which catches non-existent files and permission issues.
+
+## PHAR Exclude Patterns (ReDoS Protection)
+
+`build.exclude_patterns` are user-supplied PCRE regexes applied to every file path during
+`workerman:build:phar`. A pathological pattern such as `(a+)+` could otherwise backtrack
+catastrophically and hang the build. Two layers prevent that:
+
+- **Rejected at compile time**: patterns with nested unbounded quantifiers, and patterns PCRE
+  refuses to compile, fail with `InvalidArgumentException` before the source tree is traversed.
+- **Bounded at match time**: for the whole filtering pass the PCRE backtrack and recursion limits
+  are lowered to fixed ceilings and restored afterwards. A pattern that hits a limit is treated
+  as "no match" instead of hanging the build.
+
+The threat is an accidental denial of service by the person configuring the build, not a remote
+attacker: patterns come from your own configuration. Details and safe idioms:
+[build-packaging.md](build-packaging.md).
 
 ## SFX Download Protection (Zip-Slip)
 
@@ -542,6 +558,7 @@ COPY . /app
 WORKDIR /app
 RUN bin/console cache:warmup
 USER www-data
+STOPSIGNAL SIGQUIT
 CMD ["bin/console", "workerman:server", "start"]
 ```
 

@@ -105,7 +105,6 @@ final class BuildPharCommandTest extends TestCase
         self::assertStringContainsString('Console\\Application', $stub);
         self::assertStringContainsString("'prod'", $stub);
         self::assertStringContainsString('__HALT_COMPILER();', $stub);
-        // No silent error suppression in the stub
         self::assertStringNotContainsString('@mkdir', $stub);
     }
 
@@ -138,8 +137,6 @@ final class BuildPharCommandTest extends TestCase
 
     public function testCommandFailsWhenPharReadonlyIsSet(): void
     {
-        // Use PharCapabilities with pharReadOnly=true to simulate the error
-        // path without depending on the runtime INI setting.
         $pharBuilder = new PharBuilder($this->tempDir, 'test', new PharCapabilities(true, true));
         $command = new BuildPharCommand($this->makeConfigLoader(), $pharBuilder, new BuildPathResolver(), $this->tempDir);
 
@@ -182,6 +179,47 @@ final class BuildPharCommandTest extends TestCase
         self::assertFileExists($this->tempDir . '/build/test.phar');
 
         \Phar::unlinkArchive($this->tempDir . '/build/test.phar');
+    }
+
+    public function testCommandIncludeTestsOptionIncludesTestsDirectory(): void
+    {
+        if ((bool) ini_get('phar.readonly')) {
+            self::markTestSkipped('phar.readonly is On — cannot test PHAR creation.');
+        }
+
+        mkdir($this->tempDir . '/src', 0755, true);
+        mkdir($this->tempDir . '/vendor', 0755, true);
+        mkdir($this->tempDir . '/tests', 0755, true);
+        file_put_contents($this->tempDir . '/src/App.php', '<?php');
+        file_put_contents($this->tempDir . '/vendor/autoload.php', '<?php // stub');
+        file_put_contents($this->tempDir . '/tests/IncludedTest.php', '<?php // test');
+
+        $configLoader = $this->makeConfigLoader([
+            'build_dir' => $this->tempDir . '/build',
+            'kernel_class' => 'App\\Kernel',
+            'phar_filename' => 'test.phar',
+            'bin_filename' => 'test.bin',
+            'sfx' => ['url' => null, 'file' => null, 'sha256' => null, 'allow_insecure' => false],
+            'exclude_patterns' => [],
+            'exclude_files' => [],
+            'custom_ini' => null,
+        ]);
+
+        $command = new BuildPharCommand($configLoader, new PharBuilder($this->tempDir, 'test'), new BuildPathResolver(), $this->tempDir);
+
+        $statusCode = $command->run(new ArrayInput(['--include-tests' => true]), new BufferedOutput());
+
+        self::assertSame(0, $statusCode);
+
+        $pharPath = $this->tempDir . '/build/test.phar';
+        self::assertFileExists($pharPath);
+
+        $phar = new \Phar($pharPath);
+        self::assertTrue(isset($phar['src/App.php']));
+        self::assertTrue(isset($phar['tests/IncludedTest.php']));
+
+        unset($phar);
+        \Phar::unlinkArchive($pharPath);
     }
 
     /**
