@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\Phar;
 
 use CrazyGoat\WorkermanBundle\Phar\ExcludePattern;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class ExcludePatternTest extends TestCase
@@ -33,7 +34,6 @@ final class ExcludePatternTest extends TestCase
     /** @return iterable<string, array{0:string}> */
     public static function provideNestedUnboundedQuantifiers(): iterable
     {
-        // Classic catastrophic-backtracking textbook cases (issue #334).
         yield 'plus over plus'         => ['(a+)+'];
         yield 'star over star'         => ['(a*)*b'];
         yield 'plus over any'          => ['(.+)+'];
@@ -44,9 +44,8 @@ final class ExcludePatternTest extends TestCase
         yield 'star over plus'         => ['(a+)*'];
     }
 
-    /**
-     * @dataProvider provideNestedUnboundedQuantifiers
-     */
+    #[DataProvider('provideNestedUnboundedQuantifiers')]
+    #[DataProvider('provideGuardRejections')]
     public function testRejectsNestedUnboundedQuantifiersAtConstruction(string $rawInput): void
     {
         $this->expectException(\InvalidArgumentException::class);
@@ -55,29 +54,77 @@ final class ExcludePatternTest extends TestCase
         new ExcludePattern($rawInput);
     }
 
+    /** @return iterable<string, array{0:string}> */
+    public static function provideGuardRejections(): iterable
+    {
+        yield 'non-capturing group'            => ['(?:a+)+'];
+        yield 'lookahead group'                => ['(?=a+)+'];
+        yield 'negative lookahead group'       => ['(?!a+)*'];
+        yield 'named group'                    => ['(?<name>a+)+'];
+        yield 'inline flag group'              => ['(?i:a+)+'];
+        yield 'bounded inner quantifier'       => ['(a{2})+'];
+        yield 'bounded outer over bounded'     => ['(a{2}){3}'];
+        yield 'quantifier inside nested group' => ['((a+)b)+'];
+        yield 'outer group of nested pair'     => ['((ab)c+)*'];
+        yield 'delimited pattern'              => ['#(a+)+#'];
+        yield 'escaped char before quantifier' => ['(\.+)+'];
+        yield 'class before quantifier'        => ['([ab]+)+'];
+    }
+
+    /** @return iterable<string, array{0:string, 1:string, 2:bool}> */
+    public static function provideGuardAcceptances(): iterable
+    {
+        yield 'escaped quantifier in group'    => ['(a\+)+', 'a+a+', true];
+        yield 'escaped parenthesis'            => ['\(a+\)', '(aa)', true];
+        yield 'quantifier inside class'        => ['([+*?])+', '+*?', true];
+        yield 'escaped bracket inside class'   => ['([\]+])+', ']+', true];
+        yield 'parenthesis inside class'       => ['([()]a)+', '(a', true];
+        yield 'group without inner quantifier' => ['(ab)+', 'abab', true];
+        yield 'group bounded without inner'    => ['(ab){2}', 'abab', true];
+        yield 'unterminated brace is literal'  => ['(a+){', 'aa{', true];
+        yield 'lone brace without close'       => ['a{', 'a{', true];
+        yield 'quantifier after closed group'  => ['(ab)c+', 'abcc', true];
+        yield 'inline flag without group body' => ['(?i)a+', 'AA', true];
+        yield 'named group without quantifier' => ['(?<n>ab)+', 'abab', true];
+        yield 'atomic group'                   => ['(?>a+)', 'aa', true];
+        yield 'lookbehind group'               => ['(?<=a)b', 'ab', false];
+        yield 'escaped backslash'              => ['a\\\\', 'a\\', true];
+        yield 'sequential groups'              => ['(a+)(b)+', 'abb', true];
+    }
+
+    #[DataProvider('provideGuardAcceptances')]
+    public function testGuardAcceptsPatternsWithoutNestedUnboundedQuantifiers(string $raw, string $subject, bool $expected): void
+    {
+        self::assertSame($expected, (new ExcludePattern($raw))->matches($subject));
+    }
+
+    public function testRejectionMessageNamesTheRawPattern(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage(
+            'Exclude pattern "#(a+)+#" contains a nested unbounded quantifier '
+            . '(e.g. "(a+)+", "(.+)*", "(a|a)+"). Such patterns can trigger '
+            . 'catastrophic PCRE backtracking and would hang the PHAR build. '
+            . 'Please rewrite the pattern using atomic groups ("(?>...)") '
+            . 'or possessive quantifiers supported by PCRE, or constrain it '
+            . 'with explicit non-nested bounds.',
+        );
+
+        new ExcludePattern('#(a+)+#');
+    }
+
     public function testRejectsInvalidPcreAtConstruction(): void
     {
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('not a valid PCRE regex');
 
-        // Unbalanced character class — PCRE rejects this.
         new ExcludePattern('#src/[unterminated#');
     }
 
     public function testMatchesCompletesQuicklyUnderBacktrackLimit(): void
     {
-        // The ReDoS safety net from #334: a pathological pattern that
-        // somehow slipped past the structural check must not hang the build.
-        // matches() runs @preg_match and treats a false result (limit
-        // tripped) as "no match". The bounded pcre.backtrack_limit /
-        // pcre.recursion_limit are established once per filtering pass by
-        // PcreLimitGuard (issue #568); outside a pass, PHP's defaults
-        // (1_000_000 / 100_000) match the guard's ceilings, so the same
-        // bound applies and the call still completes quickly.
         $pattern = new ExcludePattern('#.*foo.*#');
 
-        // Snapshot before, then deliberately use a known-bad pattern that
-        // will trip the limit.
         $previous = ini_get('pcre.backtrack_limit');
         self::assertIsString($previous);
 
@@ -85,12 +132,8 @@ final class ExcludePatternTest extends TestCase
         $pattern->matches(str_repeat('a', 1000) . str_repeat('b', 1000));
         $elapsed = microtime(true) - $start;
 
-        // The call must complete quickly — if the guard is missing, the
-        // pathological pattern could hang for seconds.
         self::assertLessThan(1.0, $elapsed, 'matches() took too long; backtrack-limit guard is not effective.');
 
-        // matches() no longer touches the ini value itself (issue #568);
-        // it must leave it exactly as it found it.
         self::assertSame($previous, ini_get('pcre.backtrack_limit'));
     }
 }

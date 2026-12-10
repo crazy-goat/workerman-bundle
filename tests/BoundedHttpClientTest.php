@@ -4,22 +4,19 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\Psr7\Response;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-/**
- * Guards issue #1028: every real HTTP client in tests/ carries a connect
- * timeout and a total timeout, so a stalled response fails the test instead
- * of hanging the suite.
- */
 final class BoundedHttpClientTest extends TestCase
 {
     public function testCreateCarriesTimeouts(): void
     {
         $handler = new MockHandler([new Response(200)]);
 
-        BoundedHttpClient::create([], $handler)->request('GET', 'http://127.0.0.1:8888/response_test');
+        BoundedHttpClient::create([], $handler)->request('GET', TestPorts::url(TestPorts::http(), '/response_test'));
 
         $options = $handler->getLastOptions();
         self::assertSame(1, $options['timeout']);
@@ -31,7 +28,7 @@ final class BoundedHttpClientTest extends TestCase
     {
         $handler = new MockHandler([new Response(200)]);
 
-        BoundedHttpClient::create(['timeout' => 20], $handler)->request('GET', 'http://127.0.0.1:9999/response_test_file_big');
+        BoundedHttpClient::create(['timeout' => 20], $handler)->request('GET', TestPorts::url(TestPorts::second(), '/response_test_file_big'));
 
         $options = $handler->getLastOptions();
         self::assertSame(20, $options['timeout']);
@@ -52,9 +49,8 @@ final class BoundedHttpClientTest extends TestCase
 
     /**
      * @param array<string, mixed> $options
-     *
-     * @dataProvider unboundedOverrideProvider
      */
+    #[DataProvider('unboundedOverrideProvider')]
     public function testCreateRejectsAnOverrideThatRemovesABound(array $options): void
     {
         $this->expectException(\InvalidArgumentException::class);
@@ -62,12 +58,6 @@ final class BoundedHttpClientTest extends TestCase
         BoundedHttpClient::create($options);
     }
 
-    /**
-     * A test or a lint check must fail when a client without timeouts is
-     * added (#1028): scan every tests/ file for a bare client construction
-     * and require both timeouts (or the shared factory); a raw
-     * curl_init() client needs CURLOPT_CONNECTTIMEOUT and CURLOPT_TIMEOUT.
-     */
     public function testNoUnboundedHttpClientInTests(): void
     {
         $offenders = [];
@@ -79,13 +69,10 @@ final class BoundedHttpClientTest extends TestCase
                 continue;
             }
             $source = (string) file_get_contents($file->getPathname());
-            // A raw curl client needs both curl timeouts in the same file.
             if (str_contains($source, 'curl_init(')
                 && (!str_contains($source, 'CURLOPT_CONNECTTIMEOUT') || !str_contains($source, 'CURLOPT_TIMEOUT'))) {
                 $offenders[] = $file->getFilename() . ': curl_init() without CURLOPT_CONNECTTIMEOUT and CURLOPT_TIMEOUT';
             }
-            // The factory itself is the one place that builds a client
-            // from the shared options; testCreateCarriesTimeouts covers it.
             if ($file->getFilename() === 'BoundedHttpClient.php') {
                 continue;
             }
@@ -93,8 +80,6 @@ final class BoundedHttpClientTest extends TestCase
                 continue;
             }
             foreach ($matches[1] as $arguments) {
-                // Quoted keys: 'timeout' is a substring of connect_timeout,
-                // so a bare str_contains() would accept connect_timeout alone.
                 $bounded = str_contains($arguments, "'connect_timeout'") && str_contains($arguments, "'timeout'");
                 if (!$bounded) {
                     $offenders[] = $file->getFilename() . ': ' . trim($arguments);

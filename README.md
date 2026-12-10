@@ -48,7 +48,7 @@ This section documents the differences between [crazy-goat/workerman-bundle](htt
 
 10. **PHAR/BIN runtime support** — `runtime_dir` config key with `WORKERMAN_RUNTIME_DIR` env var, `PharHelper` for runtime path resolution, automatic runtime directory creation, skips file monitor in PHAR mode, `KernelFactory` with PHAR-aware `getCacheDir()`/`getLogDir()`.
 
-11. **Custom exception hierarchy** — 22 exception classes (plus 2 marker interfaces) under `WorkermanExceptionInterface` → `WorkermanException` → category bases (`ServerException`, `KernelException`, `MiddlewareException`, `SchedulerException`, `ValidationException`) with specific exceptions for the bundle's error cases. Upstream uses only generic PHP exceptions.
+11. **Custom exception hierarchy** — 23 exception classes (plus 2 marker interfaces) under `WorkermanExceptionInterface` → `WorkermanException` → category bases (`ServerException`, `KernelException`, `MiddlewareException`, `SchedulerException`, `ValidationException`) with specific exceptions for the bundle's error cases. Upstream uses only generic PHP exceptions.
 
 12. **`Utils::reload()`** — programmatic worker reload from application code with `reloadAllWorkers: true` param.
 
@@ -56,7 +56,7 @@ This section documents the differences between [crazy-goat/workerman-bundle](htt
 
 14. **Extended `Request` class** — adds the `setHeader()` method to Workerman's Request, required by the middleware system. `withHeader()` is a deprecated alias (since 0.23.0, removed in 1.0).
 
-15. **`ListenScheme` enum** — type-safe HTTP/HTTPS/WS/WSS scheme parsing. Upstream uses inline `str_starts_with()` checks.
+15. **`ListenScheme` enum** — type-safe HTTP/HTTPS scheme parsing with a clear error for unsupported WebSocket schemes. Upstream uses inline `str_starts_with()` checks.
 
 16. **Trigger factory improvement** — uses `CronExpression::isValidExpression()` for proper cron detection. Upstream uses a fragile heuristic (`count(explode(' ', $expr)) === 5 && str_contains($expr, '*')`).
 
@@ -70,7 +70,7 @@ This section documents the differences between [crazy-goat/workerman-bundle](htt
 
 ### Code quality / DX
 
-- Full custom exception hierarchy (22 classes plus 2 marker interfaces) instead of generic `\Exception`
+- Full custom exception hierarchy (23 classes plus 2 marker interfaces) instead of generic `\Exception`
 - `readonly` classes where appropriate
 - Extracted `ConfigurationTreeBuilder`, `ServicesConfigurator`, `WorkermanCompilerPass` as separate testable classes (upstream uses anonymous closures/files)
 - `ServerManager` extracted as standalone service (testable)
@@ -88,7 +88,7 @@ This section documents the differences between [crazy-goat/workerman-bundle](htt
 - PHP 8.2 or newer.
 - `ext-pcntl` and `ext-posix`.
 - Symfony 6.4, 7 or 8.
-- Workerman 5.
+- Workerman 5.2 or newer.
 - Linux or macOS. Windows is not supported.
 
 Optional: `ext-event`, `ext-inotify`, `ext-zip` and `dragonmantank/cron-expression`.
@@ -162,7 +162,7 @@ when@dev:
 > **Note:** `processes` is the number of workers of a server. If you leave it out, the default is the number of CPUs times 2. In a container the CPU limit is used, not the CPUs of the host. See [docs/configuration.md](docs/configuration.md#servers).
 
 > **Note:** `listen` is required. If you leave it out, the server does not start and you get an `Unsupported listen scheme` error.
-> Supported URI schemes: `http://`, `https://`, `ws://` (WebSocket), `wss://` (WebSocket over SSL). `https://` and `wss://` listeners additionally require `local_cert` and `local_pk` — see the [TLS example](docs/security.md#ssl-certificate-and-key-validation).
+> Supported URI schemes: `http://`, `https://`. WebSocket listeners (`ws://`, `wss://`) are not supported yet and are rejected with a clear error — see [the design note](docs/websocket.md) and [#909](https://github.com/crazy-goat/workerman-bundle/issues/909). `https://` listeners additionally require `local_cert` and `local_pk` — see the [TLS example](docs/security.md#ssl-certificate-and-key-validation).
 
 ## Configuration reference
 
