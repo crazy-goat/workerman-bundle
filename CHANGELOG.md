@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking**: `Runner::run()` now throws `CacheWarmupException` if the cache re-warm fails after an environment change. A `WorkermanExceptionInterface` or `\RuntimeException` catch handles this exception. The exception keeps the original failure as its previous exception. See [UPGRADE.md](UPGRADE.md#runner-throws-cachewarmupexception-if-the-cache-re-warm-fails) (#1040)
+- `MasterFingerprintTest` now verifies that the code closes the stream before it removes the temporary file. (#1177)
+
+### Fixed
+
+- `Runner` now refreshes the configuration cache after a change to a tracked environment variable, even if Symfony already built the container. (#1037)
+- `Runner::getCacheDir()` now initializes the kernel before it reads `APP_CACHE_DIR`. It uses the value that the kernel factory sets. (#1166)
+- `MasterFingerprint::writeTo()` now names the temporary file in the exception and error log if it cannot rename or remove the file. (#1176)
+- For media types other than `multipart/form-data`, the converter now passes parsed POST fields to Symfony when Workerman detects a multipart boundary. `getContent()` returns an empty string, as it does for `multipart/form-data`. The converter does not change the `Content-Type` header or upload validation (#1113)
+
 ## [0.33.0] - 2026-12-03
 
 ### Added
@@ -38,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/build-packaging.md` no longer claims the PCRE limits for `build.exclude_patterns` are set around every `preg_match` call (they are set once per filtering pass since #568), and `docs/security.md` gains a ReDoS section for exclude patterns (#1196)
 - `bin/docker-test-worktree` now works in a real linked git worktree: it mounts the repository's common `.git` dir (from `git rev-parse --git-common-dir`, resolved when relative, with the caller's git environment cleared) read-only at its host path so `git ls-files` succeeds in the container, removes the whole `var/cache/<env>` (all envs, not only the workerman config cache) before and after a run (also on failure), refuses a symlinked `var/cache` and removes a symlinked env dir as a link so cleanup never follows it outside the worktree, and the image reuses an existing group when the host GID is taken (macOS GID 20), so `groupadd` no longer fails (#867)
 - `UtilsTest` now restores the SIGUSR1 handler it saved instead of resetting it to `SIG_DFL`, and its `tearDown()` asserts that the bootstrap's `SIG_IGN` guard is still in place, so a later test that sends SIGUSR1 can no longer kill PHPUnit under a random test order ([#915](https://github.com/crazy-goat/workerman-bundle/issues/915))
+- `bin/docker-test-worktree` now parses its arguments before touching Docker: `--help` works without Docker installed, the image auto-build runs after the worktree is resolved and the port overrides are validated, and it builds the requested worktree instead of the caller's directory, refusing clearly when the worktree has no `Dockerfile` (#1161)
 
 ## [0.32.0] - 2026-11-06
 

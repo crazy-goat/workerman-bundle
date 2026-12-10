@@ -24,6 +24,14 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Unreleased
+
+### `Runner` throws `CacheWarmupException` if the cache re-warm fails
+
+`Runner::run()` now throws `CacheWarmupException` if the cache re-warm fails after an environment change ([#1040](https://github.com/crazy-goat/workerman-bundle/issues/1040)). It keeps the original failure as the previous exception. Catch `WorkermanExceptionInterface` to handle this failure with other bundle exceptions. An existing `\RuntimeException` catch still works.
+
+---
+
 ## Upgrading to 0.33
 
 ### Workerman 5.2 or newer is required
