@@ -5,15 +5,13 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\Attribute;
 
 use CrazyGoat\WorkermanBundle\Attribute\AsProcess;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Depends;
 use PHPUnit\Framework\TestCase;
 
-#[\PHPUnit\Framework\Attributes\CoversClass(AsProcess::class)]
+#[CoversClass(AsProcess::class)]
 final class AsProcessTest extends TestCase
 {
-    // ──────────────────────────────────────────────
-    // Constructor round-trip
-    // ──────────────────────────────────────────────
-
     public function testConstructorWithDefaultValues(): void
     {
         $attribute = new AsProcess();
@@ -21,6 +19,8 @@ final class AsProcessTest extends TestCase
         $this->assertNull($attribute->name);
         $this->assertNull($attribute->processes);
         $this->assertNull($attribute->method);
+        $this->assertNull($attribute->restartDelay);
+        $this->assertNull($attribute->maxRestartDelay);
     }
 
     public function testConstructorWithAllParameters(): void
@@ -29,11 +29,15 @@ final class AsProcessTest extends TestCase
             name: 'my_process',
             processes: 4,
             method: 'execute',
+            restartDelay: 2,
+            maxRestartDelay: 30,
         );
 
         $this->assertSame('my_process', $attribute->name);
         $this->assertSame(4, $attribute->processes);
         $this->assertSame('execute', $attribute->method);
+        $this->assertSame(2, $attribute->restartDelay);
+        $this->assertSame(30, $attribute->maxRestartDelay);
     }
 
     public function testConstructorWithOnlyName(): void
@@ -61,9 +65,8 @@ final class AsProcessTest extends TestCase
         $this->assertNotNull($constructor, 'AsProcess must have a constructor');
 
         $params = $constructor->getParameters();
-        $this->assertCount(3, $params);
+        $this->assertCount(5, $params);
 
-        // Second parameter (index 1) is $processes
         $processesParam = $params[1];
         $this->assertSame('processes', $processesParam->getName());
 
@@ -74,10 +77,6 @@ final class AsProcessTest extends TestCase
         $this->assertTrue($type->allowsNull());
     }
 
-    // ──────────────────────────────────────────────
-    // Reflection target
-    // ──────────────────────────────────────────────
-
     public function testAttributeCanBeAppliedToClass(): void
     {
         $reflection = new \ReflectionClass(AsProcess::class);
@@ -86,10 +85,6 @@ final class AsProcessTest extends TestCase
 
         $this->assertSame(\Attribute::TARGET_CLASS, $targets & \Attribute::TARGET_CLASS, 'AsProcess must allow TARGET_CLASS');
     }
-
-    // ──────────────────────────────────────────────
-    // Reflecting off a fixture class
-    // ──────────────────────────────────────────────
 
     public function testReflectAttributeReadsConstructorArguments(): void
     {
@@ -117,20 +112,16 @@ final class AsProcessTest extends TestCase
         $this->assertNull($attribute->method);
     }
 
-    // ──────────────────────────────────────────────
-    // Regression protection
-    // ──────────────────────────────────────────────
-
     public function testConstructorParameterCountIsStable(): void
     {
         $reflection = new \ReflectionClass(AsProcess::class);
         $constructor = $reflection->getConstructor();
         $this->assertNotNull($constructor, 'AsProcess must have a constructor');
 
-        $this->assertCount(3, $constructor->getParameters(), 'AsProcess constructor must have exactly 3 parameters');
+        $this->assertCount(5, $constructor->getParameters(), 'AsProcess constructor must have exactly 5 parameters');
     }
 
-    /** @depends testConstructorParameterCountIsStable */
+    #[Depends('testConstructorParameterCountIsStable')]
     public function testConstructorParameterNamesAreStable(): void
     {
         $reflection = new \ReflectionClass(AsProcess::class);
@@ -142,7 +133,7 @@ final class AsProcessTest extends TestCase
             $constructor->getParameters(),
         );
 
-        $this->assertSame(['name', 'processes', 'method'], $names);
+        $this->assertSame(['name', 'processes', 'method', 'restartDelay', 'maxRestartDelay'], $names);
     }
 
     public function testConstructorParameterTypesAreStable(): void
@@ -157,6 +148,8 @@ final class AsProcessTest extends TestCase
             'name' => ['type' => 'string', 'allowsNull' => true],
             'processes' => ['type' => 'int', 'allowsNull' => true],
             'method' => ['type' => 'string', 'allowsNull' => true],
+            'restartDelay' => ['type' => 'int', 'allowsNull' => true],
+            'maxRestartDelay' => ['type' => 'int', 'allowsNull' => true],
         ];
 
         foreach ($params as $param) {
@@ -178,10 +171,6 @@ final class AsProcessTest extends TestCase
         $this->assertTrue($reflection->isFinal(), 'AsProcess must be final');
     }
 }
-
-// ──────────────────────────────────────────────
-// Fixture classes
-// ──────────────────────────────────────────────
 
 #[AsProcess(name: 'fixture_process', processes: 3, method: 'run')]
 final readonly class FixtureProcess
