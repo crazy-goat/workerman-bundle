@@ -305,14 +305,6 @@ final class ContentLengthDesyncTest extends TestCase
         $this->assertSame('', $parts[1] ?? '', 'HEAD must not emit a body');
     }
 
-    /**
-     * Issue #1116, wire level: a POST carrying
-     * "X-HTTP-Method-Override: HEAD" must produce a bodied response
-     * whose declared length matches the body. Before the fix, the
-     * overridden HEAD made prepare() empty the body while the
-     * Content-Length: 11 survived, so the wire carried a declared
-     * length with 0 body bytes.
-     */
     public function testPostWithHeadMethodOverrideEmitsBodyMatchingDeclaredLength(): void
     {
         $buffer = "POST /test HTTP/1.1\r\n";
@@ -340,12 +332,6 @@ final class ContentLengthDesyncTest extends TestCase
         $this->assertSame('HELLO WORLD', $parts[1] ?? '', 'Body must match the declared length');
     }
 
-    /**
-     * Issue #1116, BinaryFileResponse path: prepare() used to set
-     * maxlen = 0 for the overridden HEAD, routing the strategy to a
-     * bodyless response that still declared the full file size. With
-     * the override dropped, the POST downloads the whole file.
-     */
     public function testPostWithHeadMethodOverrideDownloadsFullFile(): void
     {
         $fixtureContent = str_repeat('w', 5000);

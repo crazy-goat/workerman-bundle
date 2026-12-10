@@ -717,13 +717,6 @@ final class RequestConverterTest extends TestCase
         $this->assertNull($symfonyRequest->server->get('HTTP_CONTENT_MD5'));
     }
 
-    /**
-     * Issue #1116: a POST carrying "X-HTTP-Method-Override: HEAD" must
-     * keep the real POST method. Without the drop in RequestConverter,
-     * Symfony's getMethod() returns HEAD, Response::prepare() empties
-     * the body while Content-Length keeps the GET length, and the
-     * client — which sent a POST — waits for a body that never comes.
-     */
     public function testPostWithHeadMethodOverrideKeepsRealPostMethod(): void
     {
         $buffer = "POST /test HTTP/1.1\r\n";
@@ -739,7 +732,6 @@ final class RequestConverterTest extends TestCase
         $this->assertSame('POST', $symfonyRequest->getRealMethod());
         $this->assertNull($symfonyRequest->headers->get('X-HTTP-Method-Override'));
 
-        // prepare() must not empty the body for what is really a POST.
         $response = new Response('HELLO WORLD', Response::HTTP_OK, ['Content-Length' => '11']);
         $response->prepare($symfonyRequest);
 
@@ -760,10 +752,6 @@ final class RequestConverterTest extends TestCase
         $this->assertSame('POST', $symfonyRequest->getMethod());
     }
 
-    /**
-     * Only the HEAD override is dropped: legitimate overrides such as
-     * POST -> PUT keep working exactly as before.
-     */
     public function testPostWithPutMethodOverrideStillHonoured(): void
     {
         $buffer = "POST /test HTTP/1.1\r\n";
