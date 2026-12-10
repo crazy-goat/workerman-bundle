@@ -68,6 +68,39 @@ final class FileUploadValidator
         }
     }
 
+    /**
+     * @param array<string, mixed> $file
+     * @throws FileUploadValidationException
+     */
+    public static function assertFieldTypes(string $fieldName, array $file): void
+    {
+        foreach (['name', 'tmp_name', 'type'] as $field) {
+            if (isset($file[$field]) && !is_string($file[$field])) {
+                throw new FileUploadValidationException(
+                    sprintf(
+                        'Malformed file upload data for field "%s": field "%s" must be a string, got %s',
+                        $fieldName,
+                        $field,
+                        gettype($file[$field]),
+                    ),
+                );
+            }
+        }
+
+        foreach (['size', 'error'] as $field) {
+            if (isset($file[$field]) && !is_int($file[$field])) {
+                throw new FileUploadValidationException(
+                    sprintf(
+                        'Malformed file upload data for field "%s": field "%s" must be an integer, got %s',
+                        $fieldName,
+                        $field,
+                        gettype($file[$field]),
+                    ),
+                );
+            }
+        }
+    }
+
     public static function expectedArrayError(string $fieldName, mixed $value): FileUploadValidationException
     {
         return new FileUploadValidationException(

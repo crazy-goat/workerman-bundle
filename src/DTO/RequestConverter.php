@@ -400,6 +400,7 @@ final class RequestConverter
     private static function processFileEntry(string $fieldName, array $file): UploadedFile
     {
         FileUploadValidator::assertRequiredFields($fieldName, $file);
+        FileUploadValidator::assertFieldTypes($fieldName, $file);
 
         $type = $file['type'] ?? 'application/octet-stream';
         $error = $file['error'] ?? \UPLOAD_ERR_OK;
