@@ -889,11 +889,6 @@ final class SymfonyControllerTest extends TestCase
         $controller->terminateIfNeeded();
     }
 
-    /**
-     * Issue #1189: a reset failure must log the Throwable itself under the
-     * `exception` context key (PSR-3), so loggers such as Monolog keep the
-     * stack trace — not only the exception message, file and line.
-     */
     public function testServicesResetterFailureIsLoggedAndDoesNotBreakNextRequest(): void
     {
         $exception = new \RuntimeException('reset failed');
