@@ -14,6 +14,7 @@ use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\HttpFoundation\Response;
 use Workerman\Worker;
 
 #[CoversClass(\CrazyGoat\WorkermanBundle\DTO\RequestConverter::class)]
@@ -714,6 +715,70 @@ final class RequestConverterTest extends TestCase
         $this->assertNull($symfonyRequest->server->get('HTTP_CONTENT_TYPE'));
         $this->assertNull($symfonyRequest->server->get('HTTP_CONTENT_LENGTH'));
         $this->assertNull($symfonyRequest->server->get('HTTP_CONTENT_MD5'));
+    }
+
+    public function testPostWithHeadMethodOverrideKeepsRealPostMethod(): void
+    {
+        $buffer = "POST /test HTTP/1.1\r\n";
+        $buffer .= "Host: localhost\r\n";
+        $buffer .= "X-HTTP-Method-Override: HEAD\r\n";
+        $buffer .= "Content-Length: 0\r\n";
+        $buffer .= "\r\n";
+
+        $rawRequest = new Request($buffer);
+        $symfonyRequest = RequestConverter::toSymfonyRequest($rawRequest);
+
+        $this->assertSame('POST', $symfonyRequest->getMethod());
+        $this->assertSame('POST', $symfonyRequest->getRealMethod());
+        $this->assertNull($symfonyRequest->headers->get('X-HTTP-Method-Override'));
+
+        $response = new Response('HELLO WORLD', Response::HTTP_OK, ['Content-Length' => '11']);
+        $response->prepare($symfonyRequest);
+
+        $this->assertSame('HELLO WORLD', $response->getContent());
+    }
+
+    public function testPostWithLowercaseHeadMethodOverrideKeepsRealPostMethod(): void
+    {
+        $buffer = "POST /test HTTP/1.1\r\n";
+        $buffer .= "Host: localhost\r\n";
+        $buffer .= "X-HTTP-Method-Override: head\r\n";
+        $buffer .= "Content-Length: 0\r\n";
+        $buffer .= "\r\n";
+
+        $rawRequest = new Request($buffer);
+        $symfonyRequest = RequestConverter::toSymfonyRequest($rawRequest);
+
+        $this->assertSame('POST', $symfonyRequest->getMethod());
+    }
+
+    public function testPostWithPutMethodOverrideStillHonoured(): void
+    {
+        $buffer = "POST /test HTTP/1.1\r\n";
+        $buffer .= "Host: localhost\r\n";
+        $buffer .= "X-HTTP-Method-Override: PUT\r\n";
+        $buffer .= "Content-Length: 0\r\n";
+        $buffer .= "\r\n";
+
+        $rawRequest = new Request($buffer);
+        $symfonyRequest = RequestConverter::toSymfonyRequest($rawRequest);
+
+        $this->assertSame('PUT', $symfonyRequest->getMethod());
+        $this->assertSame('POST', $symfonyRequest->getRealMethod());
+        $this->assertSame('PUT', $symfonyRequest->headers->get('X-HTTP-Method-Override'));
+    }
+
+    public function testGenuineHeadRequestKeepsHeadMethod(): void
+    {
+        $buffer = "HEAD /test HTTP/1.1\r\n";
+        $buffer .= "Host: localhost\r\n";
+        $buffer .= "\r\n";
+
+        $rawRequest = new Request($buffer);
+        $symfonyRequest = RequestConverter::toSymfonyRequest($rawRequest);
+
+        $this->assertSame('HEAD', $symfonyRequest->getMethod());
+        $this->assertSame('HEAD', $symfonyRequest->getRealMethod());
     }
 
     public function testServerProtocolHasHttpPrefix(): void
