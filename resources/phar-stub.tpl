@@ -6,11 +6,29 @@ Phar::mapPhar('__PHAR_ALIAS__');
 
 $runtimeDir = isset($_SERVER['WORKERMAN_RUNTIME_DIR']) && $_SERVER['WORKERMAN_RUNTIME_DIR'] !== ''
     ? rtrim((string) $_SERVER['WORKERMAN_RUNTIME_DIR'], '/')
-    : dirname(Phar::running(false));
+    // Phar::running() is empty inside a stub; __FILE__ is the PHAR path there.
+    : dirname(Phar::running(false) ?: __FILE__);
 
 $_SERVER['APP_RUNTIME'] = '__RUNTIME_CLASS__';
-$_ENV['APP_CACHE_DIR'] = $runtimeDir . '/var/cache';
-$_ENV['APP_LOG_DIR'] = $runtimeDir . '/var/log';
+
+// Symfony (MicroKernelTrait) and Runner read $_SERVER, while Dotenv and other
+// consumers may read $_ENV or getenv(). Mirror a user-provided value to all
+// three, and fall back to the runtime directory when none is set.
+$pharRuntimeDefaults = [
+    'APP_CACHE_DIR' => $runtimeDir . '/var/cache',
+    'APP_LOG_DIR' => $runtimeDir . '/var/log',
+];
+
+foreach ($pharRuntimeDefaults as $pharEnvName => $pharEnvDefault) {
+    $pharEnvValue = $_SERVER[$pharEnvName] ?? $_ENV[$pharEnvName] ?? getenv($pharEnvName);
+    if (!is_string($pharEnvValue) || $pharEnvValue === '') {
+        $pharEnvValue = $pharEnvDefault;
+    }
+
+    $_SERVER[$pharEnvName] = $pharEnvValue;
+    $_ENV[$pharEnvName] = $pharEnvValue;
+    putenv($pharEnvName . '=' . $pharEnvValue);
+}
 
 foreach (['/var/cache', '/var/log', '/var/run'] as $sub) {
     $dir = $runtimeDir . $sub;
