@@ -314,6 +314,66 @@ final class ConfigurationTreeBuilderTest extends TestCase
         self::assertNull($config['servers'][1]['body_size_cap']);
     }
 
+    /**
+     * @return iterable<string, array{array<string, int|string>}>
+     */
+    public static function provideInvalidServerProcessesOverrides(): iterable
+    {
+        yield 'zero' => [['name' => 'web', 'listen' => 'http://0.0.0.0:80', 'processes' => 0]];
+        yield 'negative' => [['name' => 'web', 'listen' => 'http://0.0.0.0:80', 'processes' => -1]];
+    }
+
+    /**
+     * @param array<string, int|string> $override
+     */
+    #[DataProvider('provideInvalidServerProcessesOverrides')]
+    public function testConfiguredTreeRejectsNonPositiveServerProcesses(array $override): void
+    {
+        $configurator = $this->createDefinitionConfigurator();
+        (new ConfigurationTreeBuilder())->configure($configurator);
+
+        $root = $configurator->rootNode();
+        self::assertInstanceOf(ArrayNodeDefinition::class, $root);
+
+        $processor = new Processor();
+        $node = $root->getNode(true);
+
+        $this->expectException(\Symfony\Component\Config\Definition\Exception\InvalidConfigurationException::class);
+
+        $processor->process($node, [[
+            'servers' => [$override],
+        ]]);
+    }
+
+    public function testConfiguredTreeAcceptsMinimumServerProcesses(): void
+    {
+        $configurator = $this->createDefinitionConfigurator();
+        (new ConfigurationTreeBuilder())->configure($configurator);
+
+        $root = $configurator->rootNode();
+        self::assertInstanceOf(ArrayNodeDefinition::class, $root);
+
+        $processor = new Processor();
+        $node = $root->getNode(true);
+
+        $config = $processor->process($node, [[
+            'servers' => [
+                [
+                    'name' => 'web',
+                    'listen' => 'http://0.0.0.0:80',
+                    'processes' => 1,
+                ],
+                [
+                    'name' => 'other',
+                    'listen' => 'http://0.0.0.0:8080',
+                ],
+            ],
+        ]]);
+
+        self::assertSame(1, $config['servers'][0]['processes']);
+        self::assertNull($config['servers'][1]['processes']);
+    }
+
     public function testConfiguredTreeValidatesRequiredServerName(): void
     {
         $configurator = $this->createDefinitionConfigurator();
