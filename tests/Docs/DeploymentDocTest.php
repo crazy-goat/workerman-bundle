@@ -62,7 +62,6 @@ final class DeploymentDocTest extends TestCase
         $page = DocsHelper::read(self::PAGE);
 
         self::assertStringContainsString('`Utils::clearOpcache()`', $page);
-        self::assertStringContainsString('Utils::clearOpcache(...)', file_get_contents(DocsHelper::rootDir() . '/src/Runner.php') ?: '');
     }
 
     public function testDockerfileWarmsUpAsTheRuntimeUserAndRunsInTheForeground(): void

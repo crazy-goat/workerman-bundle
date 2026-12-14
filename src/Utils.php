@@ -99,9 +99,20 @@ final class Utils
         return \DIRECTORY_SEPARATOR !== '/';
     }
 
-    public static function reload(bool $reloadAllWorkers = false): void
+    public static function reload(bool $reloadAllWorkers = false): bool
     {
-        posix_kill($reloadAllWorkers ? posix_getppid() : posix_getpid(), SIGUSR1);
+        $pid = $reloadAllWorkers ? posix_getppid() : posix_getpid();
+        if (posix_kill($pid, SIGUSR1)) {
+            return true;
+        }
+
+        error_log(\sprintf(
+            'Utils::reload() could not send SIGUSR1 to process %d (%s); the reload did not happen.',
+            $pid,
+            $reloadAllWorkers ? 'parent process (reloadAllWorkers: true)' : 'current process',
+        ));
+
+        return false;
     }
 
     /**

@@ -7,6 +7,7 @@ namespace CrazyGoat\WorkermanBundle;
 use CrazyGoat\WorkermanBundle\Exception\CacheWarmupException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheDirectoryException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheWarmupTimeoutException;
+use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Util\Wait;
@@ -52,18 +53,7 @@ readonly class Runner implements RunnerInterface
         $this->warmUpCache($configLoader);
 
         if ($configLoader->hasTrackedEnvChanged()) {
-            try {
-                $this->warmUpCache($configLoader, true);
-            } catch (\RuntimeException $e) {
-                throw new \RuntimeException(
-                    'The workerman config uses %env()% values that changed since the cache was warmed up, '
-                    . 'but re-warming the cache failed. Make sure the cache directory is writable by the '
-                    . 'user that starts the server, or warm up the cache again as that user '
-                    . '(e.g. APP_ENV=prod php bin/console cache:warmup).',
-                    0,
-                    $e,
-                );
-            }
+            $this->rewarmCacheAfterEnvDrift($configLoader);
             $configLoader = $this->createConfigLoader();
         }
 
@@ -83,9 +73,14 @@ readonly class Runner implements RunnerInterface
         $this->createWorkers($config, $schedulerConfig, $processConfig);
         $this->configureMasterWorker($config);
 
-        MasterWorker::runAll();
+        $this->runWorkers();
 
         return 0;
+    }
+
+    protected function runWorkers(): void
+    {
+        MasterWorker::runAll();
     }
 
     /**
@@ -114,6 +109,25 @@ readonly class Runner implements RunnerInterface
     /**
      * @throws CacheWarmupException
      */
+    private function rewarmCacheAfterEnvDrift(ConfigLoader $configLoader): void
+    {
+        try {
+            $this->warmUpCache($configLoader, true);
+        } catch (CacheWarmupException $e) {
+            throw new CacheWarmupException(
+                'The workerman config uses %env()% values that changed since the cache was warmed up, '
+                . 'but re-warming the cache failed. Make sure the cache directory is writable by the '
+                . 'user that starts the server, or warm up the cache again as that user '
+                . '(e.g. APP_ENV=prod php bin/console cache:warmup).',
+                0,
+                $e,
+            );
+        }
+    }
+
+    /**
+     * @throws CacheWarmupException
+     */
     private function warmUpCache(ConfigLoader $configLoader, bool $force = false): void
     {
         if (!$force && $configLoader->isFresh()) {
@@ -126,15 +140,7 @@ readonly class Runner implements RunnerInterface
         }
 
         if ($pid === 0) {
-            $success = false;
-            try {
-                $this->kernelFactory->createKernel()->boot();
-                $success = true;
-            } catch (\Throwable $e) {
-                fwrite(STDERR, $e->getMessage() . PHP_EOL);
-            }
-
-            \posix_kill(\posix_getpid(), $success ? \SIGKILL : \SIGTERM);
+            $this->warmUpInChild();
         }
 
         $timeout = $this->getCacheWarmupTimeout();
@@ -171,6 +177,32 @@ readonly class Runner implements RunnerInterface
             throw new CacheWarmupException(\sprintf('Cache warmup timed out after %d seconds', $timeout));
         }
 
+        $this->checkWarmupStatus($status);
+    }
+
+    private function warmUpInChild(): void
+    {
+        $success = false;
+        try {
+            $kernel = $this->kernelFactory->createKernel();
+            $kernel->boot();
+            $container = $kernel->getContainer();
+            $warmer = $container->has('workerman.config_loader')
+                ? $container->get('workerman.config_loader')
+                : null;
+            if ($warmer instanceof ConfigLoader) {
+                $warmer->warmUp($kernel->getCacheDir());
+            }
+            $success = true;
+        } catch (\Throwable $e) {
+            fwrite(STDERR, $e->getMessage() . PHP_EOL);
+        }
+
+        \posix_kill(\posix_getpid(), $success ? \SIGKILL : \SIGTERM);
+    }
+
+    private function checkWarmupStatus(int $status): void
+    {
         if (!\pcntl_wifexited($status)) {
             if (!\pcntl_wifsignaled($status)) {
                 throw new CacheWarmupException(\sprintf(
@@ -200,13 +232,13 @@ readonly class Runner implements RunnerInterface
 
     /**
      * @param mixed[] $config
-     * @throws \RuntimeException
+     * @throws InvalidStaticRootException
      */
     private function checkStaticRoots(array $config): void
     {
         $missing = $this->firstMissingStaticRoot($config);
         if ($missing !== null) {
-            throw new \RuntimeException(\sprintf('The root directory "%s" of the static files middleware does not exist.', $missing));
+            throw new InvalidStaticRootException(\sprintf('The root directory "%s" of the static files middleware does not exist.', $missing));
         }
     }
 
@@ -215,7 +247,7 @@ readonly class Runner implements RunnerInterface
      */
     private function firstMissingStaticRoot(array $config): ?string
     {
-        if ($this->kernelFactory->isPhar() || !$this->isStartOrRestart()) {
+        if ($this->isPhar() || !$this->isStartOrRestart()) {
             return null;
         }
 
@@ -319,6 +351,11 @@ readonly class Runner implements RunnerInterface
         }
     }
 
+    protected function isPhar(): bool
+    {
+        return $this->kernelFactory->isPhar();
+    }
+
     /**
      * @param mixed[] $config
      * @param mixed[] $schedulerConfig
@@ -375,7 +412,7 @@ readonly class Runner implements RunnerInterface
         }
 
         if ($config['reload_strategy']['file_monitor']['active'] && $this->kernelFactory->isDebug()) {
-            if ($this->kernelFactory->isPhar()) {
+            if ($this->isPhar()) {
                 Worker::log('File monitor is disabled in PHAR mode. Use restart to apply code changes.');
             } else {
                 new FileMonitorWorker(
@@ -415,8 +452,10 @@ readonly class Runner implements RunnerInterface
 
     private function getCacheDir(): string
     {
+        $environment = $this->kernelFactory->getEnvironment();
+
         if (isset($_SERVER['APP_CACHE_DIR']) && $_SERVER['APP_CACHE_DIR'] !== '') {
-            return $_SERVER['APP_CACHE_DIR'] . '/' . $this->kernelFactory->getEnvironment();
+            return $_SERVER['APP_CACHE_DIR'] . '/' . $environment;
         }
 
         return $this->kernelFactory->getCacheDir();

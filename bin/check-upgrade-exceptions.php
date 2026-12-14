@@ -194,15 +194,19 @@ function checkUpgradeExceptionsParseNamedTypes(string $path): array
         }
     }
 
-    if (preg_match_all('/^\h*use\s+(?!function\s|const\s)((?:[A-Za-z_][A-Za-z0-9_]*\\\\)*[A-Za-z_][A-Za-z0-9_]*Exception)\s*;/m', $scope, $uses)) {
+    if (preg_match_all('/^\h*use\s+(?!function\s|const\s)((?:[A-Za-z_][A-Za-z0-9_]*\\\\)*[A-Za-z_][A-Za-z0-9_]*Exception)(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?\s*;/m', $scope, $uses)) {
         foreach ($uses[1] as $name) {
             checkUpgradeExceptionsAddNamedType($names, $name);
         }
     }
 
-    if (preg_match_all('/\bcatch\s*\(\s*(\\\\?[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*Exception)\b/', $scope, $catches)) {
-        foreach ($catches[1] as $name) {
-            checkUpgradeExceptionsAddNamedType($names, $name);
+    if (preg_match_all('/\bcatch\s*\(([^)]*)\)/', $scope, $catchGroups)) {
+        foreach ($catchGroups[1] as $group) {
+            if (preg_match_all('/(\\\\?[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*Exception)\b/', $group, $catches)) {
+                foreach ($catches[1] as $name) {
+                    checkUpgradeExceptionsAddNamedType($names, $name);
+                }
+            }
         }
     }
 
@@ -220,7 +224,16 @@ function checkUpgradeExceptionsParseNamedTypes(string $path): array
  */
 function checkUpgradeExceptionsAddNamedType(array &$names, string $name): void
 {
-    if (str_starts_with(ltrim($name), '\\')) {
+    $qualified = ltrim(trim($name), '\\');
+    $separator = strrpos($qualified, '\\');
+
+    if ($separator !== false) {
+        $namespace = substr($qualified, 0, $separator);
+
+        if ($namespace !== 'CrazyGoat\\WorkermanBundle' && !str_starts_with($namespace, 'CrazyGoat\\WorkermanBundle\\')) {
+            return;
+        }
+    } elseif (str_starts_with(ltrim($name), '\\')) {
         return;
     }
 

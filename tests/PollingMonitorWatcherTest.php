@@ -397,6 +397,43 @@ final class PollingMonitorWatcherTest extends TestCase
         self::assertGreaterThan(1, $ticks, 'A budget of 2 over 5 files must require more than one tick');
     }
 
+    public function testLaterSourceDirIsReachedWhenFirstDirFillsBudget(): void
+    {
+        $dirA = $this->tempDir . '/a';
+        $dirB = $this->tempDir . '/b';
+        \mkdir($dirA, 0700);
+        \mkdir($dirB, 0700);
+        \file_put_contents($dirA . '/a1.php', '<?php');
+        \file_put_contents($dirA . '/a2.php', '<?php');
+        \file_put_contents($dirB . '/b1.php', '<?php');
+        \clearstatcache();
+
+        $worker = $this->createMock(Worker::class);
+        $worker->name = 'test';
+
+        $watcher = $this->createWatcher(
+            $worker,
+            [$dirA, $dirB],
+            ['*.php'],
+            null,
+            PollingMonitorWatcher::DEFAULT_POLLING_INTERVAL,
+            2,
+        );
+        $this->setLastMTime($watcher, \time() + 3600);
+
+        $this->invokeCheckFileSystemChanges($watcher);
+        $this->assertNotEmpty($this->getIterators($watcher), 'Tick 1 must leave B parked mid-sweep at a budget of 2');
+
+        $ticks = 1;
+        while ($this->getIterators($watcher) !== [] && $ticks < 6) {
+            $this->invokeCheckFileSystemChanges($watcher);
+            ++$ticks;
+        }
+
+        $this->assertSame([], $this->getIterators($watcher), 'The sweep across both source dirs must complete within a bounded number of ticks');
+        self::assertGreaterThan(1, $ticks, 'A budget of 2 over 3 files must require more than one tick');
+    }
+
     public function testMaxFilesPerTickRespectsBound(): void
     {
         for ($i = 0; $i < 600; $i++) {

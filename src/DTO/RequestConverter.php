@@ -90,14 +90,35 @@ final class RequestConverter
      */
     private static function detectFormData(string $contentType): array
     {
-        $contentType = strtolower($contentType);
-        $isFormUrlEncoded = str_starts_with($contentType, 'application/x-www-form-urlencoded');
-        $isMultipart = str_starts_with($contentType, 'multipart/form-data');
+        $lowerContentType = strtolower($contentType);
+        $isFormUrlEncoded = str_starts_with($lowerContentType, 'application/x-www-form-urlencoded');
+        $isMultipart = str_starts_with($lowerContentType, 'multipart/form-data')
+            || self::workermanDetectsMultipart($contentType);
 
         return [
             'isMultipart' => $isMultipart,
             'isFormData' => $isFormUrlEncoded || $isMultipart,
         ];
+    }
+
+    private static function workermanDetectsMultipart(string $contentType): bool
+    {
+        if (stripos($contentType, 'boundary') === false) {
+            return false;
+        }
+
+        $probe = new class ("POST / HTTP/1.1\r\n\r\n") extends \CrazyGoat\WorkermanBundle\Http\Request {
+            public bool $isMultipart = false;
+
+            protected function parseUploadFiles(string $httpPostBoundary): void
+            {
+                $this->isMultipart = true;
+            }
+        };
+        $probe->setHeader('content-type', $contentType);
+        $probe->post();
+
+        return $probe->isMultipart;
     }
 
     /**
@@ -157,7 +178,7 @@ final class RequestConverter
                 continue;
             }
 
-            if (\strpbrk($name, " \t") !== false) {
+            if (self::shouldSkipHeader($name, $nameLower, $stringValue, $rawRequest->method())) {
                 continue;
             }
 
@@ -186,6 +207,17 @@ final class RequestConverter
         }
 
         return $server;
+    }
+
+    private static function shouldSkipHeader(string $name, string $nameLower, string $stringValue, string $method): bool
+    {
+        if (\strpbrk($name, " \t") !== false) {
+            return true;
+        }
+
+        return $nameLower === 'x-http-method-override'
+            && \strcasecmp($method, 'POST') === 0
+            && \strcasecmp(\trim($stringValue), 'HEAD') === 0;
     }
 
     private static function logDroppedUnderscoreHeader(string $name): void
@@ -379,6 +411,7 @@ final class RequestConverter
     private static function processFileEntry(string $fieldName, array $file): UploadedFile
     {
         FileUploadValidator::assertRequiredFields($fieldName, $file);
+        FileUploadValidator::assertFieldTypes($fieldName, $file);
 
         $type = $file['type'] ?? 'application/octet-stream';
         $error = $file['error'] ?? \UPLOAD_ERR_OK;
