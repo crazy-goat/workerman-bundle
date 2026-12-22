@@ -171,6 +171,8 @@ Builds on top of PHAR mode by concatenating:
 
 The `phpmicro.sfx` is a static PHP interpreter. It's downloaded automatically from `https://download.workerman.net/php/php{VERSION}.micro.sfx`, or you can provide a local file via `--sfx-file` option.
 
+If the extraction of a downloaded archive fails, the bundle removes only the files that the extraction created. Files that existed before stay, but they can have the new content.
+
 ### Writable Paths
 
 In PHAR/BIN mode, all writable paths (cache, logs, PID files) are redirected outside the archive to the runtime directory:

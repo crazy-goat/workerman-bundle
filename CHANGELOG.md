@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A failed SFX extraction now removes only the files and directories that it created. Files that existed before stay, but they can have the new content. Thanks @rootsiemen (#1180)
 - The server now rejects a `local_cert` / `local_pk` pair that does not parse or does not match, with an error that names the files. Thanks @rootsiemen (#1183)
 - A non-2xx `BinaryFileResponse` (404, a 416 from a bad `Range`) now has an empty body and `Content-Length: 0` instead of the whole file. Thanks @rootsiemen (#1032)
 - `SfxDownloader::fetch()` now converts a `ZipArchive::extractTo()` warning into a `RuntimeException` that names the entry, and the extraction rollback and archive cleanup also run when a throwing error handler is installed, so a failed extraction can no longer leave extracted entries and the bad archive on disk (#1181)
