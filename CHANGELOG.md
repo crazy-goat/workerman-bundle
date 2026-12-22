@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MasterFingerprint::writeTo()` now names the temporary file in the exception and error log if it cannot rename or remove the file. (#1176)
 - For media types other than `multipart/form-data`, the converter now passes parsed POST fields to Symfony when Workerman detects a multipart boundary. `getContent()` returns an empty string, as it does for `multipart/form-data`. The converter does not change the `Content-Type` header or upload validation (#1113)
 
+### Security
+
+- `RequestConverter` now rejects a header name that contains a control character with `MalformedRequestException` (HTTP 400), and the method check now rejects a trailing newline. Thanks @rootsiemen (#1117)
+
 ## [0.33.0] - 2026-12-03
 
 ### Added

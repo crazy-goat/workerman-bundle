@@ -13,7 +13,7 @@ use Workerman\Worker;
 
 final class RequestConverter
 {
-    private const METHOD_REGEX = '/^[A-Z]+$/';
+    private const METHOD_REGEX = '/^[A-Z]+\z/';
     private const MAX_METHOD_LENGTH = 32;
 
     private const HEADER_VALUE_CONTROL_CHARS = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0A\x0B\x0C\x0D\x0E\x0F"
@@ -170,6 +170,12 @@ final class RequestConverter
             if (\strcspn($stringValue, self::HEADER_VALUE_CONTROL_CHARS) < \strlen($stringValue)) {
                 throw new MalformedRequestException(
                     \sprintf('Header "%s" contains control characters: "%s"', $nameLower, \addcslashes($stringValue, "\x00..\x1F\x7F")),
+                );
+            }
+
+            if (\strcspn($name, self::HEADER_VALUE_CONTROL_CHARS) < \strlen($name)) {
+                throw new MalformedRequestException(
+                    \sprintf('Header name contains control characters: "%s"', \addcslashes($name, "\x00..\x1F\x7F")),
                 );
             }
 
