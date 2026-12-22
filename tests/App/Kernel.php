@@ -18,6 +18,16 @@ final class Kernel extends BaseKernel
 {
     use MicroKernelTrait;
 
+    public function getCacheDir(): string
+    {
+        $cacheDir = $_SERVER['APP_CACHE_DIR'] ?? null;
+        if (\is_string($cacheDir) && $cacheDir !== '') {
+            return $cacheDir . '/' . $this->environment;
+        }
+
+        return parent::getCacheDir();
+    }
+
     public function registerBundles(): iterable
     {
         return [
@@ -35,20 +45,24 @@ final class Kernel extends BaseKernel
                     'resource' => 'kernel::loadRoutes',
                     'type' => 'service',
                 ],
+                'session' => [
+                    'enabled' => true,
+                    'storage_factory_id' => 'session.storage.factory.mock_file',
+                ],
             ]);
 
             $container->loadFromExtension('workerman', [
                 'servers' => [
                     [
                         'name' => 'Test server with files',
-                        'listen' => 'http://' . (getenv('WMB_LISTEN_ADDR') ?: '127.0.0.1') . ':8888',
+                        'listen' => TestPorts::listen(TestPorts::http()),
                         'processes' => 1,
                         'serve_files' => true,
                         'root_dir' => '%kernel.project_dir%/tests/data/',
                     ],
                     [
                         'name' => 'Test server no files',
-                        'listen' => 'http://' . (getenv('WMB_LISTEN_ADDR') ?: '127.0.0.1') . ':9999',
+                        'listen' => TestPorts::listen(TestPorts::second()),
                         'processes' => 1,
                         'serve_files' => false,
                         'middlewares' => [
@@ -57,7 +71,7 @@ final class Kernel extends BaseKernel
                     ],
                     [
                         'name' => 'Test server middleware dispatch contract',
-                        'listen' => 'http://' . (getenv('WMB_LISTEN_ADDR') ?: '127.0.0.1') . ':9991',
+                        'listen' => TestPorts::listen(TestPorts::third()),
                         'processes' => 1,
                         'serve_files' => false,
                         'middlewares' => [
@@ -67,9 +81,6 @@ final class Kernel extends BaseKernel
                 ],
             ]);
 
-            // Prevent log messages from leaking into HTTP responses.
-            // The default Logger uses error_log() which writes to STDOUT,
-            // which Workerman routes to the client socket.
             $container->register('logger', NullLogger::class)
                 ->setPublic(false);
 
@@ -79,8 +90,10 @@ final class Kernel extends BaseKernel
             ;
 
             $container->autowire(ResponseTestController::class)->setAutoconfigured(true);
+            $container->autowire(SessionTestController::class)->setAutoconfigured(true);
             $container->autowire(RequestTestController::class)->setAutoconfigured(true);
             $container->autowire(TestTask::class)->setAutoconfigured(true);
+            $container->autowire(SlowTestTask::class)->setAutoconfigured(true);
             $container->autowire(TestProcess::class)->setAutoconfigured(true);
             $container->autowire(TestErrorProcess::class)->setAutoconfigured(true);
             $container->autowire(ProcessEventRecorder::class)->setAutoconfigured(true)->setPublic(true);

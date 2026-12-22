@@ -116,12 +116,15 @@ build performs defense-in-depth:
 2. **PCRE compile check.** Each compiled regex is dry-run against a
    short probe string to confirm PCRE accepts it. Patterns that PCRE
    itself rejects are surfaced with a clear error message.
-3. **Per-call backtrack limit.** Every `preg_match` call wraps the
-   pattern in a temporary `pcre.backtrack_limit` of 1,000,000 (raised
-   from PHP's default) and a `pcre.recursion_limit` of 100,000. Both
-   ini values are restored after the call. If the limit still trips
-   (catastrophic backtracking on a pattern the structural lint allowed
-   through), `matches()` returns `false` instead of hanging the build.
+3. **Bounded PCRE limits for the whole filtering pass.** While the
+   PHAR is built, `PcreLimitGuard` sets `pcre.backtrack_limit` to
+   1,000,000 (raised from PHP's default) and `pcre.recursion_limit` to
+   100,000 once for the entire pass and restores the previous values
+   afterwards, even when the build fails. Setting them once instead of
+   around every `preg_match` call keeps the filter cheap on large trees
+   (#568). If a limit still trips (catastrophic backtracking on a
+   pattern the structural lint allowed through), `matches()` returns
+   `false` (the file is not excluded) instead of hanging the build.
 
 Recommended safe idioms:
 
@@ -154,7 +157,7 @@ workerman:
 The build command creates a PHAR archive containing your entire Symfony application (source, vendor, config). The embedded stub:
 
 1. Detects the runtime directory (outside the PHAR)
-2. Sets `APP_CACHE_DIR` and `APP_LOG_DIR` to writable paths
+2. Publishes `APP_CACHE_DIR` and `APP_LOG_DIR` to `$_SERVER`, `$_ENV` and `getenv()` (a value you already set wins), pointing at writable paths
 3. Creates `var/cache`, `var/log`, `var/run` directories with restrictive permissions (0700)
 4. Loads `.env` from outside the PHAR (if present)
 5. Boots Symfony Console for full CLI access
@@ -177,6 +180,7 @@ In PHAR/BIN mode, all writable paths (cache, logs, PID files) are redirected out
 | Cache | `{project}/var/cache/` | `{runtimeDir}/var/cache/` |
 | Logs | `{project}/var/log/` | `{runtimeDir}/var/log/` |
 | PID file | `{project}/var/run/` | `{runtimeDir}/var/run/` |
+| Restart backoff state | `{project}/var/run/restart/` | `{runtimeDir}/var/run/restart/` |
 
 The runtime directory defaults to the directory containing the PHAR/BIN file, and can be overridden with `WORKERMAN_RUNTIME_DIR` env var.
 

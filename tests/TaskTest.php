@@ -9,13 +9,6 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
 final class TaskTest extends KernelTestCase
 {
-    /**
-     * Timeout for waiting on a fresh scheduler timestamp, in seconds.
-     *
-     * The test task runs every second, so a few seconds is normally enough;
-     * the extra headroom keeps the test green on slow or loaded CI runners
-     * where a single read against a fixed window flakes (#1081).
-     */
     private const FRESH_TIMESTAMP_TIMEOUT_SECONDS = 10;
 
     public function testTaskIsRunning(): void
@@ -31,49 +24,30 @@ final class TaskTest extends KernelTestCase
         $this->assertTrue($found, 'No fresh task status timestamp appeared within 10 seconds');
     }
 
-    /**
-     * Test that flock-based locking prevents concurrent file access.
-     * This verifies the core mechanism used by SchedulerWorker to prevent
-     * double task execution.
-     */
-    public function testFileLockPreventsConcurrentAccess(): void
+    public function testSlowTaskRunsDoNotOverlap(): void
     {
-        $pidFile = sys_get_temp_dir() . '/workerman_test_' . uniqid() . '.pid';
+        $path = dirname(__DIR__) . '/var/slow_task.log';
+        @unlink($path);
 
-        try {
-            $fp1 = fopen($pidFile, 'c');
-            $this->assertNotFalse($fp1, 'Failed to open PID file for first handle');
+        $enough = Wait::until(
+            static fn(): bool => is_file($path)
+                && count(file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []) >= 2,
+            20,
+        );
+        $this->assertTrue($enough, 'The slow task must finish at least two runs');
 
-            // First lock should succeed (non-blocking)
-            $this->assertTrue(
-                flock($fp1, LOCK_EX | LOCK_NB),
-                'First process should acquire lock successfully',
+        $runs = [];
+        foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+            [$start, $end] = array_map(floatval(...), explode(' ', $line));
+            $runs[] = [$start, $end];
+        }
+
+        for ($i = 1, $count = count($runs); $i < $count; ++$i) {
+            $this->assertGreaterThanOrEqual(
+                $runs[$i - 1][1],
+                $runs[$i][0],
+                'Two slow task runs overlapped despite the task lock',
             );
-
-            $fp2 = fopen($pidFile, 'c');
-            $this->assertNotFalse($fp2, 'Failed to open PID file for second handle');
-
-            // Second lock should fail - another process holds the lock
-            $this->assertFalse(
-                flock($fp2, LOCK_EX | LOCK_NB),
-                'Second process should fail to acquire lock while first holds it',
-            );
-
-            // After first releases lock, second should succeed
-            flock($fp1, LOCK_UN);
-            fclose($fp1);
-
-            $this->assertTrue(
-                flock($fp2, LOCK_EX | LOCK_NB),
-                'Second process should acquire lock after first releases it',
-            );
-
-            flock($fp2, LOCK_UN);
-            fclose($fp2);
-        } finally {
-            if (is_file($pidFile)) {
-                unlink($pidFile);
-            }
         }
     }
 }

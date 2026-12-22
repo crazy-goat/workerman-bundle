@@ -140,7 +140,7 @@ If `grpc` is loaded (Homebrew PHP), `grpc_shutdown()` **can hang indefinitely in
   ```bash
   pkill -9 -f 'tests/App/index.php'; rm -f var/run/workerman.pid*
   ```
-- A self-called `exit()` in a process service hangs the worker (no restarts). The bundle SIGKILLs worker/task children when grpc is loaded (`Util\ProcessTerminator`, #650); do not `exit()` — return. Same for **forked test children**: kill with `posix_kill(getmypid(), SIGKILL)`, never `exit()`.
+- A self-called `exit()` in a process service hangs the worker (no restarts). The bundle SIGKILLs worker children when grpc is loaded (`Util\ProcessTerminator`, #650); task children use a `php -n -r 'exit(<code>);'` hand-off instead. Do not `exit()` — return. Same for **forked test children**: kill with `posix_kill(getmypid(), SIGKILL)`, never `exit()`.
 - Expect **exactly one** start-up warning in `var/log/workerman.log`: `GRPC_ENABLE_FORK_SUPPORT` unset means "set it"; set means SIGKILL termination — mutually exclusive.
 
 CI (Linux, no grpc) exercises none of this. `pcntl_waitpid` answers only for **direct children**; on non-Linux the state comes from `ps`, and any inspection failure (exec disabled, `ps` 126/127) fails closed as alive with a warning.
@@ -161,9 +161,9 @@ inside `runAll()` (feof() on null).
 `Symfony\Runtime\GenericRuntime::__construct()` calls `umask(0o000)` in debug, and `Workerman\Worker::daemonize()` calls `umask(0)` before forking workers, so setting `umask(0077)` at the top of `tests/App/index.php` (or before starting the daemon) is overwritten before the kernel writes `var/cache`/`var/log`. `tests/App/bootstrap.php` pins the umask for the PHPUnit process and calls `harden_test_var_tree()` **after** `workerman_start()` to chmod the daemon's tree (drop group/other bits on dirs, group/other write on files). See #778.
 
 ### "Address already in use" when running `composer test`
-<!-- kb: id=FAQ-009 date=2026-08-08 tags=tests,ports,daemon trigger="composer test fails with connection errors on 8888/9999/9991" hits=0 status=promoted gate="AGENTS.md + docs/troubleshooting.md § Ports used by the test suite document 8888/9999/9991 and php tests/App/index.php stop" -->
+<!-- kb: id=FAQ-009 date=2026-11-07 tags=tests,ports,daemon trigger="composer test fails with connection errors or 'Address already in use' on the test ports" hits=0 status=promoted gate="AGENTS.md + docs/troubleshooting.md § Ports used by the test suite document WMB_PORT_HTTP/SECOND/THIRD and php tests/App/index.php stop; tests/TestPortsTest.php covers the resolution" -->
 
-Promoted — ports 8888/9999/9991 and `php tests/App/index.php stop` are documented in `AGENTS.md` and `docs/troubleshooting.md` § "Ports used by the test suite".
+Promoted — ports default to 8888/9999/9991 and are overridden with `WMB_PORT_HTTP`/`WMB_PORT_SECOND`/`WMB_PORT_THIRD` (resolved by `tests/App/TestPorts.php`); `php tests/App/index.php stop` clears a stale daemon.
 
 ### How the test suite works
 <!-- kb: id=FAQ-010 date=2026-08-08 tags=tests,coverage trigger="running or debugging the test suite" hits=0 status=promoted gate="composer.json test scripts + AGENTS.md" -->
@@ -240,7 +240,7 @@ Workerman keeps the kernel and DI container alive across requests, so stateful s
 ### README used to list `tcp://` as a supported scheme, but `ListenScheme` rejects it
 <!-- kb: id=FAQ-019 date=2026-08-09 tags=docs,listen-scheme trigger="documenting or changing the supported listen schemes" hits=0 status=active -->
 
-Older README and the `listen` node's `info()` text listed `tcp://`, but `ListenScheme::fromListen()` throws `UnsupportedListenSchemeException` for it — `tests/Worker/ListenSchemeTest.php` asserts `tcp://0.0.0.0:9090` is *invalid*. Only `http://`, `https://`, `ws://`, `wss://` work; README and `info()` now match the enum (#590). Keep them in sync unless real `tcp://` support is added.
+Older README and the `listen` node's `info()` text listed `tcp://`, but `ListenScheme::fromListen()` throws `UnsupportedListenSchemeException` for it — `tests/Worker/ListenSchemeTest.php` asserts `tcp://0.0.0.0:9090` is *invalid*. Only `http://` and `https://` work; `ws://`/`wss://` are rejected with a dedicated message until WebSocket support lands (#908, #909). README and `info()` now match the enum (#590). Keep them in sync unless real `tcp://` or WebSocket support is added.
 
 ## Scheduler / date-time
 
@@ -285,7 +285,7 @@ Two closures capturing each other **by reference** cannot be freed by refcountin
 ### Changing a `->min()`/`->max()` bound needs an accept AND a reject test — and one field per `process()` call
 <!-- kb: id=FAQ-035 date=2026-08-20 tags=config,tests,symfony-config trigger="loosening or tightening a Symfony Config ->min()/->max() bound on a node, or writing a config validation test" hits=0 status=active -->
 
-When a bound changes (e.g. #625 loosened `connection_timeout`/`keepalive_timeout` from `min(1)` to `min(0)`), pin BOTH sides: one test asserting the new boundary value is accepted (and passed through unchanged), one asserting the just-out-of-range value still raises `InvalidConfigurationException`. Without the reject test, a later edit that drops `->min(0)` lets negative values pass silently into a runtime that treats them as "disabled" — the config-level guard erodes with no test failure. Second gotcha: Symfony's `Processor` throws on the FIRST invalid child node, so a single `process()` call feeding two out-of-range fields only exercises the first-declared node's bound. Feed one field per call — a `@dataProvider` yielding one override at a time, the other fields taking their tree defaults — so every constrained node is pinned independently (review rounds 2–3 of #625). The config tree being stricter than the runtime (negatives rejected while the runtime tolerates them) is fine and intentional; the tests just pin it.
+When a bound changes (e.g. #625 loosened `connection_timeout`/`keepalive_timeout` from `min(1)` to `min(0)`), pin BOTH sides: one test asserting the new boundary value is accepted (and passed through unchanged), one asserting the just-out-of-range value still raises `InvalidConfigurationException`. Without the reject test, a later edit that drops `->min(0)` lets negative values pass silently into a runtime that treats them as "disabled" — the config-level guard erodes with no test failure. Second gotcha: Symfony's `Processor` throws on the FIRST invalid child node, so a single `process()` call feeding two out-of-range fields only exercises the first-declared node's bound. Feed one field per call — a `#[DataProvider]` yielding one override at a time, the other fields taking their tree defaults — so every constrained node is pinned independently (review rounds 2–3 of #625). The config tree being stricter than the runtime (negatives rejected while the runtime tolerates them) is fine and intentional; the tests just pin it.
 
 ### `setDeprecated()` fires only when the key is actually present in config
 <!-- kb: id=FAQ-024 date=2026-08-10 tags=config,deprecation trigger="deprecating a node in the Symfony config tree" hits=0 status=active -->
@@ -306,10 +306,10 @@ Promoted — list every mask byte explicitly (`RequestConverter::HEADER_VALUE_CO
 
 Promoted — the four corrections are pinned by `testRawHeadMayHaveDuplicates*` in `tests/RequestConverterTest.php`: `rawHead()` drops the trailing CRLF (no `- 1`), `parseHeaders()` does not trim names, duplicates join with a bare `,`, and middleware-added headers need `Http\Request::addedHeaderCount()` (issue #557).
 
-### phpbench 1.x: only the `aggregate` report exists — and `@ParamProviders` sets arrive as one `array` argument
-<!-- kb: id=FAQ-028 date=2026-08-16 tags=benchmarks,tests,phpbench trigger="running a phpbench benchmark in this repo, or adding a parameterized benchmark method (@ParamProviders)" hits=0 status=active -->
+### phpbench 1.x: only the `aggregate` report exists — and `#[ParamProviders]` sets arrive as one `array` argument
+<!-- kb: id=FAQ-028 date=2026-08-16 tags=benchmarks,tests,phpbench trigger="running a phpbench benchmark in this repo, or adding a parameterized benchmark method (#[ParamProviders])" hits=0 status=active -->
 
-This repo defines only the `aggregate` report (`--report=average` errors with "Not found in known reports"; omit `--report` and `phpbench.json` picks the default). In phpbench 1.x a `@ParamProviders` set is injected as a single `array` argument: the bench method must declare `array $params` and read `$params['key']`. Typed named parameters (e.g. `string $value`) fail with a fatal "must not be accessed before initialization" or a TypeError, and the error messages give no hint about the correct shape. The expression generator only populates `variant_name` when the report sets an `aggregate` (partition) including `variant_index`; without it `params`/`variant` render null. `phpbench.json`'s `aggregate` now partitions by `variant_index` and shows a `set` column, so parameterised rows are self-identifying (#736) — `tests/RequestConverterTest` pins it. Discovered in #630 (PR #735).
+This repo defines only the `aggregate` report (`--report=average` errors with "Not found in known reports"; omit `--report` and `phpbench.json` picks the default). In phpbench 1.x a `#[ParamProviders]` set is injected as a single `array` argument: the bench method must declare `array $params` and read `$params['key']`. Typed named parameters (e.g. `string $value`) fail with a fatal "must not be accessed before initialization" or a TypeError, and the error messages give no hint about the correct shape. The expression generator only populates `variant_name` when the report sets an `aggregate` (partition) including `variant_index`; without it `params`/`variant` render null. `phpbench.json`'s `aggregate` now partitions by `variant_index` and shows a `set` column, so parameterised rows are self-identifying (#736) — `tests/RequestConverterTest` pins it. Discovered in #630 (PR #735).
 
 ## PHP / PHPStan pitfalls
 
