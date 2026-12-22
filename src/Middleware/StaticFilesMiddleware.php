@@ -47,6 +47,14 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         'package.json',
     ];
 
+    /**
+     * @var array<string, string>
+     */
+    private const PRECOMPRESSED_SUFFIXES = [
+        'br' => '.br',
+        'gzip' => '.gz',
+    ];
+
     private const CACHE_MAX_SIZE = 1024;
     private const CACHE_TTL = 60;
     private const CACHE_NEGATIVE_TTL = 5;
@@ -55,12 +63,15 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
     private string $rootRealPath;
     /** @var string[] */
     private array $allowedExtensions;
+    /** @var string[] */
+    private array $precompressed;
 
 
     /**
      * @param string[] $allowedExtensions
+     * @param string[] $precompressed
      */
-    public function __construct(string $rootDirectory, array $allowedExtensions = [], private bool $followSymlinks = false)
+    public function __construct(string $rootDirectory, array $allowedExtensions = [], private bool $followSymlinks = false, array $precompressed = [])
     {
         if ($this->isPharPath($rootDirectory)) {
             $this->rootRealPath = rtrim($rootDirectory, '\\/');
@@ -74,6 +85,10 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             $this->rootRealPath = $resolved;
         }
         $this->allowedExtensions = array_map(strtolower(...), $allowedExtensions);
+        $this->precompressed = array_values(array_intersect(
+            array_unique(array_map(strtolower(...), $precompressed)),
+            array_keys(self::PRECOMPRESSED_SUFFIXES),
+        ));
     }
 
     public function __invoke(Request $request, callable $next): Response
@@ -114,25 +129,112 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             return (new Response())->withFile($filePath);
         }
 
-        $etag = $this->generateEtag($filePath, $fileMtime);
+        [$servePath, $serveMtime, $contentEncoding] = $this->resolveRepresentation($request, $filePath, $fileMtime);
+        $etag = $this->generateEtag($servePath, $serveMtime, $contentEncoding);
+        $vary = $this->precompressed === [] ? [] : ['Vary' => 'Accept-Encoding'];
 
-        if ($this->isNotModified($request, $etag, $fileMtime)) {
-            return new Response(304);
+        if ($this->isNotModified($request, $etag, $serveMtime)) {
+            return new Response(304, $vary);
+        }
+
+        $headers = [
+            'Last-Modified' => $this->formatHttpDate($serveMtime),
+            'ETag' => $etag,
+            'Cache-Control' => 'public, max-age=3600, must-revalidate',
+        ] + $vary;
+
+        if ($contentEncoding !== null) {
+            $headers['Content-Encoding'] = $contentEncoding;
+            $headers['Content-Type'] = (new Response())->getMimeType(strtolower(pathinfo($filePath, PATHINFO_EXTENSION)));
         }
 
         if ($isHead) {
-            return $this->headResponse($filePath, [
-                'Last-Modified' => $this->formatHttpDate($fileMtime),
-                'ETag' => $etag,
-                'Cache-Control' => 'public, max-age=3600, must-revalidate',
-            ]);
+            return $this->headResponse($servePath, $headers);
         }
 
-        return (new Response())
-            ->withFile($filePath)
-            ->header('Last-Modified', $this->formatHttpDate($fileMtime))
-            ->header('ETag', $etag)
-            ->header('Cache-Control', 'public, max-age=3600, must-revalidate');
+        $response = (new Response())->withFile($servePath);
+        foreach ($headers as $name => $value) {
+            $response->header($name, $value);
+        }
+
+        return $response;
+    }
+
+    /**
+     * @return array{string, int, string|null}
+     */
+    private function resolveRepresentation(Request $request, string $filePath, int $fileMtime): array
+    {
+        $variant = $this->precompressed === [] ? null : $this->selectPrecompressedVariant($request, $filePath);
+        $variantMtime = $variant === null ? false : filemtime($variant['path']);
+
+        if ($variant === null || $variantMtime === false) {
+            return [$filePath, $fileMtime, null];
+        }
+
+        return [$variant['path'], $variantMtime, $variant['encoding']];
+    }
+
+    /**
+     * @return array{path: string, encoding: string}|null
+     */
+    private function selectPrecompressedVariant(Request $request, string $filePath): ?array
+    {
+        $acceptEncoding = $request->header('accept-encoding');
+        if (!is_string($acceptEncoding) || $acceptEncoding === '') {
+            return null;
+        }
+
+        $offered = [];
+        foreach (explode(',', $acceptEncoding) as $part) {
+            $segments = explode(';', $part);
+            $token = strtolower(trim($segments[0]));
+            if ($token === '') {
+                continue;
+            }
+            $quality = 1.0;
+            foreach (array_slice($segments, 1) as $parameter) {
+                $parameter = trim($parameter);
+                if (str_starts_with($parameter, 'q=')) {
+                    $quality = (float) substr($parameter, 2);
+                }
+            }
+            if ($quality > 0.0) {
+                $offered[$token] = true;
+            }
+        }
+
+        foreach ($this->precompressed as $encoding) {
+            if (!isset($offered[$encoding])) {
+                continue;
+            }
+            $variantPath = $filePath . self::PRECOMPRESSED_SUFFIXES[$encoding];
+            if (!is_file($variantPath) || !$this->isVariantInsideRoot($variantPath)) {
+                continue;
+            }
+            if ($this->isFilePathBlocked($variantPath)) {
+                continue;
+            }
+
+            return ['path' => $variantPath, 'encoding' => $encoding];
+        }
+
+        return null;
+    }
+
+    private function isVariantInsideRoot(string $variantPath): bool
+    {
+        if ($this->isPharPath($this->rootRealPath)) {
+            return true;
+        }
+
+        if (!$this->followSymlinks && is_link($variantPath)) {
+            return false;
+        }
+
+        $resolved = realpath($variantPath);
+
+        return $resolved !== false && str_starts_with($resolved, $this->rootRealPath . DIRECTORY_SEPARATOR);
     }
 
     /**
@@ -145,7 +247,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             return new Response(404);
         }
 
-        $mime = (new Response())->getMimeType(pathinfo($filePath, PATHINFO_EXTENSION));
+        $mime = $headers['Content-Type'] ?? (new Response())->getMimeType(pathinfo($filePath, PATHINFO_EXTENSION));
         $headers['Content-Type'] = $mime;
         $headers['Accept-Ranges'] = 'bytes';
         if ($mime === 'application/octet-stream') {
@@ -185,8 +287,12 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         return false;
     }
 
-    private function generateEtag(string $filePath, int $fileMtime): string
+    private function generateEtag(string $filePath, int $fileMtime, ?string $contentEncoding = null): string
     {
+        if ($contentEncoding !== null) {
+            return sprintf('"%x-%x-%s"', $fileMtime, crc32($filePath), $contentEncoding);
+        }
+
         return sprintf('"%x-%x"', $fileMtime, crc32($filePath));
     }
 

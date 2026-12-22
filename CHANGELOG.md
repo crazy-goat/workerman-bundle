@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `RequestConverter` now rejects a header name that contains a control character with `MalformedRequestException` (HTTP 400), and the method check now rejects a trailing newline. Thanks @rootsiemen (#1117)
 
+### Added
+
+- `StaticFilesMiddleware` can serve pre-compressed `.br` and `.gz` files with the `$precompressed` argument. Thanks @rootsiemen (#1007)
+
 ## [0.33.0] - 2026-12-03
 
 ### Added
