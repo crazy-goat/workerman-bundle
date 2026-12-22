@@ -36,6 +36,10 @@ final readonly class BinaryFileResponseStrategy implements RequestMethodAwareRes
             return $this->convertHead($response, $headers);
         }
 
+        if (!$response->isSuccessful()) {
+            return $this->convertBodyless($response, $headers, 0);
+        }
+
         if ($this->reflector->getMaxlen($response) === 0) {
             return $this->convertBodyless($response, $headers);
         }
@@ -170,9 +174,9 @@ final readonly class BinaryFileResponseStrategy implements RequestMethodAwareRes
     /**
      * @param array<string, string|list<string|null>> $headers
      */
-    private function convertBodyless(BinaryFileResponse $response, array $headers): HeadResponse
+    private function convertBodyless(BinaryFileResponse $response, array $headers, ?int $contentLength = null): HeadResponse
     {
-        $contentLength = $this->resolvePreparedContentLength($response);
+        $contentLength ??= $this->resolvePreparedContentLength($response);
         unset($headers['Content-Length']);
 
         $statusCode = $response->getStatusCode();

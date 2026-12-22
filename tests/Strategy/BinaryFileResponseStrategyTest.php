@@ -89,10 +89,49 @@ final class BinaryFileResponseStrategyTest extends TestCase
     {
         $strategy = new BinaryFileResponseStrategy();
         $binaryResponse = new BinaryFileResponse($this->testFile, Response::HTTP_NOT_FOUND);
+        $binaryResponse->prepare(Request::create('/', Request::METHOD_GET));
 
         $workermanResponse = $strategy->convert($binaryResponse, [], $this->connection, '1.1');
 
         $this->assertSame(404, $workermanResponse->getStatusCode());
+        $this->assertNull($workermanResponse->file, 'a 404 must not attach a file (no withFile())');
+
+        $wire = (string) $workermanResponse;
+        $this->assertStringContainsString('HTTP/1.1 404 Not Found', $wire);
+        $this->assertSame(1, substr_count($wire, 'Content-Length:'), 'the bodyless response must emit exactly one Content-Length');
+        $this->assertStringContainsString('Content-Length: 0', $wire, 'an error status must not advertise the file size');
+        $this->assertSame('', explode("\r\n\r\n", $wire, 2)[1] ?? '', 'a 404 must not emit a body');
+    }
+
+    public function testConvertHandlesUnsatisfiableRangeAsBodyless416(): void
+    {
+        $strategy = new BinaryFileResponseStrategy();
+
+        $binaryResponse = new BinaryFileResponse($this->testFile, Response::HTTP_OK, ['Content-Type' => 'text/plain']);
+        $binaryResponse->prepare(Request::create('/', Request::METHOD_GET, [], [], [], ['HTTP_RANGE' => 'bytes=999999-1999999']));
+
+        $this->assertSame(Response::HTTP_REQUESTED_RANGE_NOT_SATISFIABLE, $binaryResponse->getStatusCode(), 'prepare() must answer 416 for the unsatisfiable range');
+
+        $contentRange = $binaryResponse->headers->get('Content-Range');
+        $this->assertNotNull($contentRange, 'prepare() must set Content-Range on the 416');
+
+        $workermanResponse = $strategy->convert($binaryResponse, [
+            'Content-Range' => [$contentRange],
+        ], $this->connection, '1.1');
+
+        $this->assertSame(416, $workermanResponse->getStatusCode());
+        $this->assertNull($workermanResponse->file, 'a 416 must not attach a file (no withFile())');
+
+        $wire = (string) $workermanResponse;
+        $this->assertStringContainsString('HTTP/1.1 416 Range Not Satisfiable', $wire);
+        $this->assertStringContainsString(
+            'Content-Range: ' . $contentRange,
+            $wire,
+            'the 416 keeps its prepared Content-Range',
+        );
+        $this->assertSame(1, substr_count($wire, 'Content-Length:'), 'the bodyless response must emit exactly one Content-Length');
+        $this->assertStringContainsString('Content-Length: 0', $wire, 'an error status must not advertise the file size');
+        $this->assertSame('', explode("\r\n\r\n", $wire, 2)[1] ?? '', 'a 416 must not emit a body');
     }
 
     public function testConvertHandlesTempFileObject(): void
