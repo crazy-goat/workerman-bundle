@@ -575,6 +575,20 @@ final class PollingMonitorWatcherTest extends TestCase
         );
     }
 
+    public function testMidSweepReloadSignalDoesNotReachTestRunner(): void
+    {
+        $autoloadPath = \realpath(__DIR__ . '/../vendor/autoload.php');
+        if ($autoloadPath === false) {
+            self::markTestSkipped('vendor/autoload.php not found.');
+        }
+
+        $scriptFile = __DIR__ . '/Fixtures/polling_watcher_mid_sweep_runner.php';
+
+        $exitCode = $this->runPhpScript($scriptFile, [$this->tempDir, $autoloadPath]);
+
+        self::assertSame(0, $exitCode, 'Mid-sweep reload must not terminate the parent process.');
+    }
+
     public function testFileAtEndOfNextSweepIsDetectedOnSecondTick(): void
     {
         $autoloadPath = \realpath(__DIR__ . '/../vendor/autoload.php');

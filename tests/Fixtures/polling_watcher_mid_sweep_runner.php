@@ -11,8 +11,41 @@ if ($tempDir === '' || $autoloadPath === '' || !is_dir($tempDir)) {
     exit(1);
 }
 
-if (function_exists('pcntl_async_signals') && defined('SIGUSR1')) {
+if (function_exists('pcntl_fork') && defined('SIGUSR1')) {
+    $reloadSignals = 0;
     pcntl_async_signals(true);
+    pcntl_signal(SIGUSR1, static function () use (&$reloadSignals): void {
+        $reloadSignals++;
+    });
+
+    $childPid = pcntl_fork();
+    if ($childPid === -1) {
+        fprintf(STDERR, "FAIL: Could not fork the sweep process\n");
+        exit(3);
+    }
+
+    if ($childPid !== 0) {
+        $status = 0;
+        while (pcntl_waitpid($childPid, $status, WNOHANG) === 0) {
+            pcntl_signal_dispatch();
+            usleep(5000);
+        }
+        pcntl_signal_dispatch();
+
+        if (!pcntl_wifexited($status)) {
+            fprintf(STDERR, "FAIL: Sweep process did not exit normally\n");
+            exit(3);
+        }
+        if (pcntl_wexitstatus($status) !== 0) {
+            exit(pcntl_wexitstatus($status));
+        }
+        if ($reloadSignals !== 1) {
+            fprintf(STDERR, "FAIL: Expected one reload signal, got %d\n", $reloadSignals);
+            exit(3);
+        }
+        exit(0);
+    }
+
     pcntl_signal(SIGUSR1, SIG_IGN);
 }
 
