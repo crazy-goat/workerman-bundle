@@ -26,6 +26,12 @@ forward-looking view; past migrations live in the sections below.
 
 ## Unreleased
 
+### `max_requests` values are validated
+
+`reload_strategy.max_requests.requests` must be at least 1. `dispersion` must be from 0 to 100 ([#1123](https://github.com/crazy-goat/workerman-bundle/issues/1123)). Other values now fail with a configuration error at boot. `MaxJobsRebootStrategy` throws `\InvalidArgumentException` for the same values.
+
+**Migration:** change `requests` and `dispersion` to values in these ranges.
+
 ### `Runner` throws `CacheWarmupException` if the cache re-warm fails
 
 `Runner::run()` now throws `CacheWarmupException` if the cache re-warm fails after an environment change ([#1040](https://github.com/crazy-goat/workerman-bundle/issues/1040)). It keeps the original failure as the previous exception. Catch `WorkermanExceptionInterface` to handle this failure with other bundle exceptions. An existing `\RuntimeException` catch still works.
