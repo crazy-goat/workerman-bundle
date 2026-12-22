@@ -85,13 +85,10 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             $this->rootRealPath = $resolved;
         }
         $this->allowedExtensions = array_map(strtolower(...), $allowedExtensions);
-        $this->precompressed = [];
-        foreach ($precompressed as $encoding) {
-            $encoding = strtolower((string) $encoding);
-            if (isset(self::PRECOMPRESSED_SUFFIXES[$encoding]) && !in_array($encoding, $this->precompressed, true)) {
-                $this->precompressed[] = $encoding;
-            }
-        }
+        $this->precompressed = array_values(array_intersect(
+            array_unique(array_map(strtolower(...), $precompressed)),
+            array_keys(self::PRECOMPRESSED_SUFFIXES),
+        ));
     }
 
     public function __invoke(Request $request, callable $next): Response

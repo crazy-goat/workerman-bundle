@@ -183,6 +183,8 @@ A 200 answer has these headers:
 | `Last-Modified` | The time of the last change of the file, in GMT. |
 | `ETag` | A quoted value made from the change time and a hash of the file path. |
 | `Cache-Control` | `public, max-age=3600, must-revalidate` |
+| `Vary` | `Accept-Encoding`, only when `$precompressed` is not empty. A 304 answer has it too. |
+| `Content-Encoding` | `br` or `gzip`, only for a pre-compressed file. |
 
 The client can keep the file for one hour.
 After that, the client asks again with `If-None-Match` or `If-Modified-Since`.
