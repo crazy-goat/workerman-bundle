@@ -20,6 +20,6 @@ final class MaxJobsRebootStrategy implements RebootStrategyInterface
 
     public function shouldReboot(): bool
     {
-        return ++$this->jobsCount > $this->maxJobs;
+        return ++$this->jobsCount >= $this->maxJobs;
     }
 }

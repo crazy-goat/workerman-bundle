@@ -5,18 +5,16 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\Docs;
 
 use CrazyGoat\WorkermanBundle\Attribute\AsTask;
+use CrazyGoat\WorkermanBundle\DependencyInjection\WorkermanCompilerPass;
 use CrazyGoat\WorkermanBundle\Event\TaskErrorEvent;
 use CrazyGoat\WorkermanBundle\Event\TaskStartEvent;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerFactory;
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
-/**
- * docs/scheduler.md must name the attribute parameters, the tag, the events and only show schedules that work (issue #878, section 5).
- *
- * @coversNothing
- */
+#[CoversNothing]
 final class SchedulerDocTest extends TestCase
 {
     private const PAGE = 'docs/scheduler.md';
@@ -71,6 +69,17 @@ final class SchedulerDocTest extends TestCase
         self::assertSame((string) TriggerFactory::create(60), (string) TriggerFactory::create('60'));
     }
 
+    public function testIntegerScheduleLimitsAreDocumented(): void
+    {
+        $max = (new \ReflectionClassConstant(WorkermanCompilerPass::class, 'MAX_INTERVAL_SECONDS'))->getValue();
+        self::assertIsInt($max);
+
+        $page = DocsHelper::read(self::PAGE);
+        self::assertStringContainsString((string) $max, $page);
+        self::assertStringContainsString('from `1` to `' . $max . '`', $page);
+        self::assertStringContainsString('below `1` or above `' . $max . '`', $page);
+    }
+
     public function testTaskAttributesInPhpExamplesAreValid(): void
     {
         $page = DocsHelper::read(self::PAGE);
@@ -91,7 +100,6 @@ final class SchedulerDocTest extends TestCase
             self::assertIsArray($parsed);
             foreach ($parsed['services'] as $definition) {
                 foreach ($definition['tags'] as $tag) {
-                    // The second form is `{ workerman.task: { attributes } }`; in the first form `name` is the tag name.
                     $attributes = $tag['workerman.task'] ?? $tag;
                     self::assertTrue(isset($tag['workerman.task']) || ($tag['name'] ?? null) === 'workerman.task');
                     unset($attributes['name']);

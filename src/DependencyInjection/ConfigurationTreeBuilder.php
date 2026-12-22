@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
+use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use Symfony\Component\Config\Definition\Builder\NodeBuilder;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
 
@@ -18,6 +19,7 @@ final readonly class ConfigurationTreeBuilder
         $children = $root->children();
 
         $this->configureTopLevelPrimitiveNodes($children);
+        $this->configureRestartNode($children);
         $this->configureServersNode($children);
         $this->configureReloadStrategyNode($children);
         $this->configureBuildNode($children);
@@ -45,6 +47,15 @@ final readonly class ConfigurationTreeBuilder
                 ->info('Max seconds of child process work before force kill')
                 ->defaultValue(2)
                 ->end()
+            ->booleanNode('graceful_sigterm')
+                ->info('Treat SIGTERM like SIGQUIT: a running request may finish before the worker stops. Docker and Kubernetes send SIGTERM; keep the default false to preserve the fast stop.')
+                ->defaultFalse()
+                ->end()
+            ->integerNode('graceful_stop_timeout')
+                ->info('Max seconds a graceful stop (SIGTERM or SIGQUIT) may take before the workers are killed with SIGKILL.')
+                ->min(1)
+                ->defaultValue(30)
+                ->end()
             ->integerNode('cache_warmup_timeout')
                 ->info('Max seconds to wait for cache warmup in forked process. Can be overridden with WORKERMAN_CACHE_WARMUP_TIMEOUT env var.')
                 ->min(1)
@@ -60,9 +71,13 @@ final readonly class ConfigurationTreeBuilder
                 ->defaultValue('%kernel.project_dir%/var/run/workerman.pid')
                 ->end()
             ->scalarNode('log_file')
-                ->info('Log file')
+                ->info('Log file. Must be a regular file path: Workerman appends to it with file_put_contents() and calls filesize(), so stream paths such as /dev/stderr and php://stderr produce a warning on every line. Run the server in the foreground to send logs to stdout.')
                 ->cannotBeEmpty()
                 ->defaultValue('%kernel.project_dir%/var/log/workerman.log')
+                ->validate()
+                    ->ifTrue(static fn(mixed $value): bool => is_string($value) && LogFilePath::isStreamPath($value))
+                    ->thenInvalid('The "log_file" option cannot be a stream path. Run the server in the foreground to send logs to stdout, or use a regular file. See https://github.com/crazy-goat/workerman-bundle/issues/985.')
+                ->end()
                 ->end()
             ->scalarNode('stdout_file')
                 ->info('File to write all output (echo var_dump, etc.) to when server is running as daemon')
@@ -84,14 +99,46 @@ final readonly class ConfigurationTreeBuilder
                 ->defaultValue(30)
                 ->end()
             ->integerNode('response_chunk_size')
-                ->info('Streamed response chunk size')
-                ->defaultValue(2048)
+                ->info('Streamed response chunk size in bytes. Values below 8192 are raised to 8192; 0 and negative values are rejected.')
+                ->min(1)
+                ->defaultValue(8192)
                 ->end()
             ->arrayNode('trusted_hosts')
                 ->info('A list of regular expression patterns that match trusted hostnames. When configured, requests with a Host header that does not match any pattern are rejected with SuspiciousOperationException. Each pattern is a regex without delimiters (e.g., "^example\\.com$"). Leave empty to accept all hosts (default).')
                 ->prototype('scalar')->end()
                 ->defaultValue([])
                 ->end();
+    }
+
+    private function configureRestartNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('restart')
+                ->info('Restart backoff for supervised processes and for HTTP workers that exit fast (for example when the kernel boot fails). Set delay to 0 to turn it off.')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->integerNode('delay')
+                        ->info('Seconds to wait before starting a process again after a fast failure. The wait doubles after each failure. 0 turns the backoff off.')
+                        ->min(0)
+                        ->defaultValue(0)
+                        ->end()
+                    ->integerNode('max_delay')
+                        ->info('The longest wait between restarts, in seconds. Values below delay are raised to delay.')
+                        ->min(0)
+                        ->defaultValue(60)
+                        ->end()
+                    ->integerNode('max_failures')
+                        ->info('After this many fast failures, write one "unhealthy" log line per worker slot. 0 turns the log line off.')
+                        ->min(0)
+                        ->defaultValue(10)
+                        ->end()
+                    ->integerNode('healthy_after')
+                        ->info('A run at least this many seconds long resets the failure counter. 0 treats every start as healthy and disables the backoff.')
+                        ->min(0)
+                        ->defaultValue(30)
+                        ->end()
+                ->end()
+            ->end();
     }
 
     private function configureServersNode(NodeBuilder $node): void
@@ -107,7 +154,7 @@ final readonly class ConfigurationTreeBuilder
                             ->cannotBeEmpty()
                             ->end()
                         ->scalarNode('listen')
-                            ->info('Listen address. Supported protocols: http://, https://, ws://, wss://')
+                            ->info('Listen address. Supported protocols: http://, https://')
                             ->defaultNull()
                             ->example('http://0.0.0.0:80')
                             ->end()
@@ -121,6 +168,7 @@ final readonly class ConfigurationTreeBuilder
                             ->end()
                         ->integerNode('processes')
                             ->info('Number of webserver worker processes. Default: number of CPUs * 2. The container CPU limit is respected.')
+                            ->min(1)
                             ->defaultNull()
                             ->end()
                         ->booleanNode('reuse_port')

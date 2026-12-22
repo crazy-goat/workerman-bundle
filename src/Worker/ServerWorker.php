@@ -39,8 +39,11 @@ final readonly class ServerWorker
 {
     private const PROCESS_TITLE = '[Server]';
 
+    private RestartBackoff $restartBackoff;
+
     /**
      * @param ServerConfig $serverConfig
+     * @param mixed[]      $restartConfig
      */
     public function __construct(
         KernelFactory $kernelFactory,
@@ -49,7 +52,11 @@ final readonly class ServerWorker
         array         $serverConfig,
         int           $connectionTimeout = 120,
         int           $keepaliveTimeout = 30,
+        array         $restartConfig = [],
+        string        $runtimeDir = '',
     ) {
+        $this->restartBackoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig);
+
         $listen = $serverConfig['listen'] ?? '';
         assert(is_string($listen));
 
@@ -66,13 +73,17 @@ final readonly class ServerWorker
         $worker->transport = $transport;
         $worker->reusePort = (bool) ($serverConfig['reuse_port'] ?? false);
 
-        $bodySizeCap = $serverConfig['body_size_cap'] ?? null;
-
         $worker->onClose = function (TcpConnection $connection): void {
             $connection->context = null;
         };
+        $worker->onConnect = $this->connectHandler($serverConfig['body_size_cap'] ?? null);
+        $worker->onWorkerReload = $this->workerReloadHandler($serverConfig);
+        $worker->onWorkerStart = $this->workerStartHandler($kernelFactory, $serverConfig, $connectionTimeout, $keepaliveTimeout);
+    }
 
-        $worker->onConnect = function (TcpConnection $connection) use ($bodySizeCap): void {
+    private function connectHandler(?int $bodySizeCap): \Closure
+    {
+        return function (TcpConnection $connection) use ($bodySizeCap): void {
             if ($bodySizeCap !== null) {
                 $connection->maxPackageSize = $bodySizeCap;
             }
@@ -81,80 +92,53 @@ final readonly class ServerWorker
             $connection->context->lastActivity = time();
             $connection->context->requestCompleted = false;
 
-            // Defence-in-depth backstop: if a throwable escapes
-            // HttpRequestHandler's own try/catch (e.g. from a future
-            // throw site added after this fix, or from a Workerman
-            // callback that never passes through the handler), close
-            // the connection cleanly instead of letting Workerman call
-            // Worker::stopAll(250) which terminates the whole worker
-            // process. See issue #577.
-            $connection->errorHandler = function (\Throwable $e) use ($connection): void {
-                // Log unconditionally — an escaped throwable should never
-                // happen and operators need visibility. Use error_log()
-                // because the PSR-3 logger is not easily reachable here.
-                error_log(sprintf(
-                    'Unhandled throwable escaped HttpRequestHandler; closing connection: %s in %s:%d',
-                    $e->getMessage(),
-                    $e->getFile(),
-                    $e->getLine(),
-                ));
-
-                $connection->close();
-            };
+            $connection->errorHandler = $this->connectionErrorHandler($connection);
         };
+    }
 
-        $worker->onWorkerStart = function (Worker $worker) use ($connectionTimeout, $kernelFactory, $keepaliveTimeout, $serverConfig): void {
+    private function connectionErrorHandler(TcpConnection $connection): \Closure
+    {
+        return function (\Throwable $e) use ($connection): void {
+            error_log(sprintf(
+                'Unhandled throwable escaped HttpRequestHandler; closing connection: %s in %s:%d',
+                $e->getMessage(),
+                $e->getFile(),
+                $e->getLine(),
+            ));
+
+            $connection->close();
+        };
+    }
+
+    /**
+     * @param ServerConfig $serverConfig
+     */
+    private function workerReloadHandler(array $serverConfig): \Closure
+    {
+        return function (Worker $worker) use ($serverConfig): void {
+            $this->restartBackoff->forget($this->restartBackoffKey($serverConfig, $worker));
+        };
+    }
+
+    /**
+     * @param ServerConfig $serverConfig
+     */
+    private function workerStartHandler(KernelFactory $kernelFactory, array $serverConfig, int $connectionTimeout, int $keepaliveTimeout): \Closure
+    {
+        return function (Worker $worker) use ($connectionTimeout, $kernelFactory, $keepaliveTimeout, $serverConfig): void {
             Http::requestClass(Request::class);
 
-            $timeouts = array_filter(
-                [$connectionTimeout, $keepaliveTimeout],
-                static fn(int $timeout): bool => $timeout > 0,
-            );
-            if ($timeouts !== []) {
-                $sweepInterval = max(1, intdiv(min($timeouts), 4));
-                Timer::add($sweepInterval, static function () use ($connectionTimeout, $keepaliveTimeout, $worker): void {
-                    $now = time();
-                    foreach ($worker->connections as $connection) {
-                        if (!$connection->context instanceof \stdClass) {
-                            continue;
-                        }
-
-                        // A connection that is still sending data (a big file download) is
-                        // active as long as bytes keep moving. A stalled client has no
-                        // progress and is closed by the timeout as before (issue #899).
-                        $isSending = ($connection->context->streamSending ?? false) === true
-                            || $connection->getSendBufferQueueSize() > 0;
-                        if ($isSending && $connection->bytesWritten !== ($connection->context->lastBytesWritten ?? null)) {
-                            $connection->context->lastBytesWritten = $connection->bytesWritten;
-                            $connection->context->lastActivity = $now;
-
-                            continue;
-                        }
-
-                        // Bytes of the next request wait in the receive buffer: a new request has
-                        // started on this keep-alive connection. It gets connection_timeout from now
-                        // on, like the first request, and not keepalive_timeout (issue #907).
-                        if (($connection->context->requestCompleted ?? false) === true && $connection->getRecvBufferQueueSize() > 0) {
-                            $connection->context->requestCompleted = false;
-                            $connection->context->lastActivity = $now;
-                        }
-
-                        $lastActivity = $connection->context->lastActivity ?? null;
-                        $requestCompleted = $connection->context->requestCompleted ?? false;
-                        if (!is_int($lastActivity)) {
-                            continue;
-                        }
-
-                        $timeout = $requestCompleted ? $keepaliveTimeout : $connectionTimeout;
-                        if ($timeout > 0 && $now - $lastActivity >= $timeout) {
-                            $connection->close();
-                        }
-                    }
-                }, [], true);
-            }
+            $this->armIdleConnectionSweeper($worker, $connectionTimeout, $keepaliveTimeout);
 
             $serveFiles = $serverConfig['serve_files'] ?? false;
             $rootDir = $serveFiles ? $serverConfig['root_dir'] ?? null : null;
+
+            $this->restartBackoff->beforeStart(
+                $this->restartBackoffKey($serverConfig, $worker),
+                'HTTP server',
+                $serverConfig['name'],
+                static fn(string $message) => $worker->log($message),
+            );
 
             $worker->log(sprintf('%s "%s" started', $worker->name, $serverConfig['name']));
             $kernel = $kernelFactory->createKernel();
@@ -162,27 +146,92 @@ final readonly class ServerWorker
 
             $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
 
-            $worker->onMessage = function (TcpConnection $connection, Request $request) use ($handler): void {
-                try {
-                    $handler($connection, $request);
-                } finally {
-                    $request->resetHeaders();
-                }
-
-                if ($connection->context instanceof \stdClass) {
-                    $connection->context->lastActivity = time();
-                    $connection->context->requestCompleted = true;
-                }
-            };
+            $worker->onMessage = $this->messageHandler($handler);
         };
     }
 
     /**
-     * Boot kernel, resolve the request handler and middlewares, and configure the handler.
-     *
      * @param ServerConfig $serverConfig
-     *
-     * @return callable The fully configured request handler
+     */
+    private function restartBackoffKey(array $serverConfig, Worker $worker): string
+    {
+        return sprintf(
+            'server:%s:%s:%d',
+            $serverConfig['name'],
+            (string) ($serverConfig['listen'] ?? ''),
+            $worker->id,
+        );
+    }
+
+    private function messageHandler(callable $handler): \Closure
+    {
+        return function (TcpConnection $connection, Request $request) use ($handler): void {
+            try {
+                $handler($connection, $request);
+            } finally {
+                $request->resetHeaders();
+            }
+
+            if ($connection->context instanceof \stdClass) {
+                $connection->context->lastActivity = time();
+                $connection->context->requestCompleted = true;
+            }
+        };
+    }
+
+    private function armIdleConnectionSweeper(Worker $worker, int $connectionTimeout, int $keepaliveTimeout): void
+    {
+        $timeouts = array_filter(
+            [$connectionTimeout, $keepaliveTimeout],
+            static fn(int $timeout): bool => $timeout > 0,
+        );
+        if ($timeouts === []) {
+            return;
+        }
+
+        $sweepInterval = max(1, intdiv(min($timeouts), 4));
+        Timer::add($sweepInterval, static function () use ($connectionTimeout, $keepaliveTimeout, $worker): void {
+            $now = time();
+            foreach ($worker->connections as $connection) {
+                self::sweepConnection($connection, $now, $connectionTimeout, $keepaliveTimeout);
+            }
+        }, [], true);
+    }
+
+    private static function sweepConnection(TcpConnection $connection, int $now, int $connectionTimeout, int $keepaliveTimeout): void
+    {
+        if (!$connection->context instanceof \stdClass) {
+            return;
+        }
+
+        $isSending = ($connection->context->streamSending ?? false) === true
+            || $connection->getSendBufferQueueSize() > 0;
+        if ($isSending && $connection->bytesWritten !== ($connection->context->lastBytesWritten ?? null)) {
+            $connection->context->lastBytesWritten = $connection->bytesWritten;
+            $connection->context->lastActivity = $now;
+
+            return;
+        }
+
+        if (($connection->context->requestCompleted ?? false) === true && $connection->getRecvBufferQueueSize() > 0) {
+            $connection->context->requestCompleted = false;
+            $connection->context->lastActivity = $now;
+        }
+
+        $lastActivity = $connection->context->lastActivity ?? null;
+        $requestCompleted = $connection->context->requestCompleted ?? false;
+        if (!is_int($lastActivity)) {
+            return;
+        }
+
+        $timeout = $requestCompleted ? $keepaliveTimeout : $connectionTimeout;
+        if ($timeout > 0 && $now - $lastActivity >= $timeout) {
+            $connection->close();
+        }
+    }
+
+    /**
+     * @param ServerConfig $serverConfig
      */
     private function configureHandler(
         KernelInterface $kernel,
@@ -215,7 +264,6 @@ final readonly class ServerWorker
 
     /**
      * @param ServerConfig $serverConfig
-     *
      * @return array{ssl: array{local_cert: string, local_pk: string}}
      */
     private function createSslContext(array $serverConfig): array
@@ -225,13 +273,13 @@ final readonly class ServerWorker
 
         if (!is_string($cert) || $cert === '') {
             throw new \InvalidArgumentException(
-                'SSL configuration requires "local_cert" option for HTTPS/WSS server.',
+                'SSL configuration requires "local_cert" option for HTTPS server.',
             );
         }
 
         if (!is_string($key) || $key === '') {
             throw new \InvalidArgumentException(
-                'SSL configuration requires "local_pk" option for HTTPS/WSS server.',
+                'SSL configuration requires "local_pk" option for HTTPS server.',
             );
         }
 

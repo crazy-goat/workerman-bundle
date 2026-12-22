@@ -7,15 +7,12 @@ namespace CrazyGoat\WorkermanBundle\Test\Docs;
 use CrazyGoat\WorkermanBundle\Attribute\AsProcess;
 use CrazyGoat\WorkermanBundle\Event\ProcessErrorEvent;
 use CrazyGoat\WorkermanBundle\Event\ProcessStartEvent;
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
-/**
- * docs/supervisor.md must name the attribute parameters, the tag and the events, and its YAML examples must be valid (issue #878, section 5).
- *
- * @coversNothing
- */
+#[CoversNothing]
 final class SupervisorDocTest extends TestCase
 {
     private const PAGE = 'docs/supervisor.md';
@@ -53,16 +50,19 @@ final class SupervisorDocTest extends TestCase
         foreach ($blocks[1] as $block) {
             $parsed = Yaml::parse($block);
             self::assertIsArray($parsed);
+            if (!isset($parsed['services'])) {
+                self::assertSame([], array_diff(array_keys($parsed), ['workerman']));
+                continue;
+            }
             foreach ($parsed['services'] as $definition) {
                 foreach ($definition['tags'] as $tag) {
-                    // The second form is `{ workerman.process: { attributes } }`; in the first form `name` is the tag name.
                     self::assertTrue(isset($tag['workerman.process']) || ($tag['name'] ?? null) === 'workerman.process');
                     $attributes = $tag['workerman.process'] ?? $tag;
                     if (!isset($tag['workerman.process'])) {
                         unset($attributes['name']);
                     }
 
-                    self::assertSame([], array_diff(array_keys($attributes), ['name', 'processes', 'method']));
+                    self::assertSame([], array_diff(array_keys($attributes), ['name', 'processes', 'method', 'restart_delay', 'max_restart_delay']));
                     self::assertIsInt($attributes['processes'] ?? 1);
                 }
             }
