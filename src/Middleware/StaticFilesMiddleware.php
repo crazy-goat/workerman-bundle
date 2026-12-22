@@ -85,11 +85,18 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             return $next($request);
         }
 
-        if ($this->isAllowlistExtensionMismatch($request->path())) {
-            return new Response(404);
+        $path = rawurldecode($request->path());
+
+        if ($this->isAllowlistExtensionMismatch($path)) {
+            $filePath = $this->getPublicPathFile($path);
+            if ($filePath !== false && is_file($filePath)) {
+                return new Response(404);
+            }
+
+            return $next($request);
         }
 
-        $filePath = $this->getPublicPathFile($request);
+        $filePath = $this->getPublicPathFile($path);
         if ($filePath === false || !is_file($filePath)) {
             return $next($request);
         }
@@ -240,10 +247,8 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         return $isFile && $this->allowedExtensions !== [] && !in_array($ext, $this->allowedExtensions, true);
     }
 
-    private function getPublicPathFile(Request $request): string|false
+    private function getPublicPathFile(string $path): string|false
     {
-        $path = $request->path();
-
         if (str_contains($path, "\0") || str_contains($path, '%00') || str_contains($path, '\\')) {
             return false;
         }

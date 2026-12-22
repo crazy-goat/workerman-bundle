@@ -89,10 +89,49 @@ final class BinaryFileResponseStrategyTest extends TestCase
     {
         $strategy = new BinaryFileResponseStrategy();
         $binaryResponse = new BinaryFileResponse($this->testFile, Response::HTTP_NOT_FOUND);
+        $binaryResponse->prepare(Request::create('/', Request::METHOD_GET));
 
         $workermanResponse = $strategy->convert($binaryResponse, [], $this->connection, '1.1');
 
         $this->assertSame(404, $workermanResponse->getStatusCode());
+        $this->assertNull($workermanResponse->file, 'a 404 must not attach a file (no withFile())');
+
+        $wire = (string) $workermanResponse;
+        $this->assertStringContainsString('HTTP/1.1 404 Not Found', $wire);
+        $this->assertSame(1, substr_count($wire, 'Content-Length:'), 'the bodyless response must emit exactly one Content-Length');
+        $this->assertStringContainsString('Content-Length: 0', $wire, 'an error status must not advertise the file size');
+        $this->assertSame('', explode("\r\n\r\n", $wire, 2)[1] ?? '', 'a 404 must not emit a body');
+    }
+
+    public function testConvertHandlesUnsatisfiableRangeAsBodyless416(): void
+    {
+        $strategy = new BinaryFileResponseStrategy();
+
+        $binaryResponse = new BinaryFileResponse($this->testFile, Response::HTTP_OK, ['Content-Type' => 'text/plain']);
+        $binaryResponse->prepare(Request::create('/', Request::METHOD_GET, [], [], [], ['HTTP_RANGE' => 'bytes=999999-1999999']));
+
+        $this->assertSame(Response::HTTP_REQUESTED_RANGE_NOT_SATISFIABLE, $binaryResponse->getStatusCode(), 'prepare() must answer 416 for the unsatisfiable range');
+
+        $contentRange = $binaryResponse->headers->get('Content-Range');
+        $this->assertNotNull($contentRange, 'prepare() must set Content-Range on the 416');
+
+        $workermanResponse = $strategy->convert($binaryResponse, [
+            'Content-Range' => [$contentRange],
+        ], $this->connection, '1.1');
+
+        $this->assertSame(416, $workermanResponse->getStatusCode());
+        $this->assertNull($workermanResponse->file, 'a 416 must not attach a file (no withFile())');
+
+        $wire = (string) $workermanResponse;
+        $this->assertStringContainsString('HTTP/1.1 416 Range Not Satisfiable', $wire);
+        $this->assertStringContainsString(
+            'Content-Range: ' . $contentRange,
+            $wire,
+            'the 416 keeps its prepared Content-Range',
+        );
+        $this->assertSame(1, substr_count($wire, 'Content-Length:'), 'the bodyless response must emit exactly one Content-Length');
+        $this->assertStringContainsString('Content-Length: 0', $wire, 'an error status must not advertise the file size');
+        $this->assertSame('', explode("\r\n\r\n", $wire, 2)[1] ?? '', 'a 416 must not emit a body');
     }
 
     public function testConvertHandlesTempFileObject(): void
@@ -116,6 +155,62 @@ final class BinaryFileResponseStrategyTest extends TestCase
 
         $this->assertSame(200, $workermanResponse->getStatusCode());
         $this->assertSame('Temp file content', $workermanResponse->rawBody());
+    }
+
+    public function testConvertHonoursRangeOnTempFileObject(): void
+    {
+        if (!property_exists(BinaryFileResponse::class, 'tempFileObject')) {
+            $this->markTestSkipped('BinaryFileResponse::$tempFileObject is not available in the installed symfony/http-foundation version.');
+        }
+
+        $strategy = new BinaryFileResponseStrategy();
+
+        $tempFile = new \SplTempFileObject();
+        $tempFile->fwrite('0123456789ABCDEFGHIJ');
+
+        $binaryResponse = new BinaryFileResponse($this->testFile, Response::HTTP_PARTIAL_CONTENT, [
+            'Content-Range' => 'bytes 5-9/20',
+        ]);
+
+        $reflection = new \ReflectionClass($binaryResponse);
+        $reflection->getProperty('tempFileObject')->setValue($binaryResponse, $tempFile);
+        $reflection->getProperty('offset')->setValue($binaryResponse, 5);
+        $reflection->getProperty('maxlen')->setValue($binaryResponse, 5);
+
+        $workermanResponse = $strategy->convert($binaryResponse, [
+            'Content-Range' => ['bytes 5-9/20'],
+        ], $this->connection, '1.1');
+
+        $this->assertSame(206, $workermanResponse->getStatusCode());
+        $this->assertSame('56789', $workermanResponse->rawBody());
+    }
+
+    public function testConvertHonoursOpenRangeOnTempFileObject(): void
+    {
+        if (!property_exists(BinaryFileResponse::class, 'tempFileObject')) {
+            $this->markTestSkipped('BinaryFileResponse::$tempFileObject is not available in the installed symfony/http-foundation version.');
+        }
+
+        $strategy = new BinaryFileResponseStrategy();
+
+        $tempFile = new \SplTempFileObject();
+        $tempFile->fwrite('0123456789ABCDEFGHIJ');
+
+        $binaryResponse = new BinaryFileResponse($this->testFile, Response::HTTP_PARTIAL_CONTENT, [
+            'Content-Range' => 'bytes 15-/20',
+        ]);
+
+        $reflection = new \ReflectionClass($binaryResponse);
+        $reflection->getProperty('tempFileObject')->setValue($binaryResponse, $tempFile);
+        $reflection->getProperty('offset')->setValue($binaryResponse, 15);
+        $reflection->getProperty('maxlen')->setValue($binaryResponse, -1);
+
+        $workermanResponse = $strategy->convert($binaryResponse, [
+            'Content-Range' => ['bytes 15-/20'],
+        ], $this->connection, '1.1');
+
+        $this->assertSame(206, $workermanResponse->getStatusCode());
+        $this->assertSame('FGHIJ', $workermanResponse->rawBody());
     }
 
     public function testConvertHandlesRangeRequest(): void
@@ -1083,6 +1178,7 @@ final class BinaryFileResponseStrategyTest extends TestCase
      */
     public static function emptyStatusProvider(): iterable
     {
+        yield 'early hints' => [Response::HTTP_EARLY_HINTS];
         yield 'not modified' => [Response::HTTP_NOT_MODIFIED];
         yield 'no content' => [Response::HTTP_NO_CONTENT];
     }
@@ -1174,6 +1270,92 @@ final class BinaryFileResponseStrategyTest extends TestCase
         } finally {
             $flag->setValue(null, $previous);
         }
+    }
+
+    public function testXAccelRedirectResponseHandsTheFileOverWithoutSendingIt(): void
+    {
+        $flag = new \ReflectionProperty(BinaryFileResponse::class, 'trustXSendfileTypeHeader');
+        $previous = $flag->getValue();
+
+        $strategy = new BinaryFileResponseStrategy();
+        $fileSize = (int) filesize($this->testFile);
+        $realPath = (string) realpath($this->testFile);
+        $expectedUri = rawurlencode('/protected/' . basename($realPath));
+
+        try {
+            BinaryFileResponse::trustXSendfileTypeHeader();
+
+            $binaryResponse = new BinaryFileResponse($this->testFile, Response::HTTP_OK, [
+                'Content-Type' => 'text/plain',
+            ]);
+
+            $request = Request::create('/', Request::METHOD_GET);
+            $request->headers->set('X-Sendfile-Type', 'x-accel-redirect');
+            $request->headers->set('X-Accel-Mapping', \dirname($realPath) . '/=/protected/');
+            $binaryResponse->prepare($request);
+
+            $accelPath = strval($binaryResponse->headers->get('X-Accel-Redirect'));
+            $this->assertSame($expectedUri, $accelPath, 'prepare() must map the file path to the protected URI');
+
+            $workermanResponse = $strategy->convert($binaryResponse, [
+                'Content-Type' => ['text/plain'],
+                'X-Accel-Redirect' => $accelPath,
+            ], $this->connection, '1.1', 'GET');
+
+            $this->assertNull($workermanResponse->file, 'X-Accel-Redirect must not attach a file (no withFile())');
+            $this->assertSame(200, $workermanResponse->getStatusCode());
+
+            $wire = (string) $workermanResponse;
+            $this->assertStringContainsString('X-Accel-Redirect: ' . $accelPath, $wire, 'the hand-off header must reach the front-end server');
+            $this->assertSame(1, substr_count($wire, 'Content-Length:'), 'the prepared length must appear exactly once');
+            $this->assertStringContainsString('Content-Length: ' . $fileSize, $wire, 'prepare() keeps the file size for the hand-off');
+            $this->assertStringContainsString('Accept-Ranges: bytes', $wire, 'the hand-off reply must keep Accept-Ranges like the file path does');
+            $this->assertSame('', explode("\r\n\r\n", $wire, 2)[1] ?? '', 'X-Accel-Redirect must not emit a body');
+        } finally {
+            $flag->setValue(null, $previous);
+        }
+    }
+
+    public function testXAccelRedirectWithoutMappingThrowsLogicException(): void
+    {
+        $flag = new \ReflectionProperty(BinaryFileResponse::class, 'trustXSendfileTypeHeader');
+        $previous = $flag->getValue();
+
+        try {
+            BinaryFileResponse::trustXSendfileTypeHeader();
+
+            $binaryResponse = new BinaryFileResponse($this->testFile);
+
+            $request = Request::create('/', Request::METHOD_GET);
+            $request->headers->set('X-Sendfile-Type', 'x-accel-redirect');
+
+            $this->expectException(\LogicException::class);
+            $binaryResponse->prepare($request);
+        } finally {
+            $flag->setValue(null, $previous);
+        }
+    }
+
+    public function testEarlyHintsResponseSendsNoFileAndNoBody(): void
+    {
+        $strategy = new BinaryFileResponseStrategy();
+
+        $binaryResponse = new BinaryFileResponse($this->testFile, Response::HTTP_EARLY_HINTS);
+        $binaryResponse->prepare(Request::create('/', Request::METHOD_GET));
+
+        $workermanResponse = $strategy->convert($binaryResponse, [
+            'Cache-Control' => ['public'],
+        ], $this->connection, '1.1', 'GET');
+
+        $this->assertNull($workermanResponse->file, 'a 103 must not attach a file (no withFile())');
+        $this->assertSame(103, $workermanResponse->getStatusCode());
+
+        $wire = (string) $workermanResponse;
+        $this->assertStringContainsString('HTTP/1.1 103 Early Hints', $wire);
+        $this->assertSame(1, substr_count($wire, 'Content-Length:'));
+        $this->assertStringContainsString('Content-Length: 0', $wire);
+        $this->assertStringNotContainsString('Accept-Ranges', $wire, 'a bodyless 103 carries no Accept-Ranges');
+        $this->assertSame('', explode("\r\n\r\n", $wire, 2)[1] ?? '', 'a 103 must not emit a body');
     }
 
     public function testBodylessResponseWithDeleteFileAfterSendDeletesImmediately(): void

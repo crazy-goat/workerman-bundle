@@ -44,6 +44,16 @@ is below a threshold. Usage: `php bin/check-coverage.php <clover.xml> <threshold
 The threshold is required (a number from 0 to 100); without it the script exits 2 and
 never passes. Used by `composer coverage:check`.
 
+### `merge-coverage.php`
+
+Merges PHPUnit's serialized coverage with the coverage written by fixture
+runners and the test daemon, then writes the Clover report that
+`check-coverage.php` reads. Usage:
+`php bin/merge-coverage.php <main.cov> <subprocess-dir> <clover.xml>`.
+`composer test:coverage` wires the three paths; the subprocess files are
+written only when `WMB_SUBPROCESS_COVERAGE_DIR` is set and a coverage driver
+is active.
+
 ### `check-changelog.php`
 
 Structurally validates `CHANGELOG.md`: exactly one `[Unreleased]` heading and
@@ -132,10 +142,14 @@ and every explicit `(extends X)` annotation must match the declaration.
 Since #1045 it also verifies every exception type named in `UPGRADE.md`
 outside the tree — the `| Before | After |` table, per-version prose and the
 `use` / `catch` / `new` references in the PHP examples — against
-`src/Exception/`, so the table cannot drift the way the tree did. A leading
-backslash marks an external type (PHP built-ins like `\InvalidArgumentException`)
-and is skipped; inline code spans are matched fence-aware so a fenced block's
-closing fence cannot shift the span pairing.
+`src/Exception/`, so the table cannot drift the way the tree did. A name
+whose namespace is not `CrazyGoat\WorkermanBundle\...` marks an external
+type (PHP built-ins like `\InvalidArgumentException`, third-party types
+like `Symfony\...\NotFoundHttpException`) and is skipped; inline code
+spans are matched only when their backticks are not adjacent to another
+backtick, so a fenced block's closing fence cannot pair with an inline
+span. `use X as Y;` aliases and every type of a multi-catch clause are
+checked (issue #1105).
 Wired into `composer lint`, so the pre-push hook and the CI Lint job run it
 too; `tests/UpgradeExceptionsLintTest.php` drives the same script as a
 subprocess against synthetic fixtures.

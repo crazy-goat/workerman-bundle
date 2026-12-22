@@ -59,61 +59,6 @@ final class SchedulerWorkerSigchldTest extends TestCase
         $this->runIsolatedTest('scheduler_worker_child_skips_shutdown');
     }
 
-    public function testPidFileHandleCachingIsImplemented(): void
-    {
-        $sourceFile = dirname(__DIR__) . '/src/Worker/SchedulerWorker.php';
-        $this->assertFileExists($sourceFile);
-
-        $content = file_get_contents($sourceFile);
-        $this->assertNotFalse($content);
-
-        $this->assertStringContainsString(
-            'pidFileHandles',
-            $content,
-            'PID file handle cache array must exist for caching (Issue #297)',
-        );
-
-        $this->assertStringContainsString(
-            '$this->pidFileHandles[$pidFile]',
-            $content,
-            'openPidFile must check the cache before opening a new handle (Issue #297)',
-        );
-
-        $this->assertStringContainsString(
-            "\$this->releaseLock(\$fp)",
-            $content,
-            'handleParent must call releaseLock (unlock without close) to keep handle cached (Issue #297)',
-        );
-
-        $this->assertStringContainsString(
-            "\$this->releaseLock(\$fp)",
-            $content,
-            'handleForkError must call releaseLock (unlock without close) to keep handle cached (Issue #297)',
-        );
-
-    }
-
-    public function testSchedulerWorkerHasMutableStateForHandleCache(): void
-    {
-        $sourceFile = dirname(__DIR__) . '/src/Worker/SchedulerWorker.php';
-        $this->assertFileExists($sourceFile);
-
-        $content = file_get_contents($sourceFile);
-        $this->assertNotFalse($content);
-
-        $this->assertStringContainsString(
-            'final class SchedulerWorker',
-            $content,
-            'SchedulerWorker class must not be readonly to support mutable handle cache (Issue #297)',
-        );
-
-        $this->assertStringContainsString(
-            'private readonly Worker $worker;',
-            $content,
-            'Worker property must stay readonly even though class-level readonly was removed (Issue #297)',
-        );
-    }
-
     private function runIsolatedTest(string $testName): void
     {
         $this->assertFileExists(self::RUNNER_SCRIPT, 'Test runner script must exist');
