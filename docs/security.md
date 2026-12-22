@@ -141,6 +141,8 @@ Configure `trusted_hosts` when your application generates absolute URLs based on
 
 `StaticFilesMiddleware` serves files from a configured root directory. Register it as a service and add it to the server's `middlewares` list. This middleware applies security hardening to prevent accidental exposure of sensitive files:
 
+The middleware serves files only for `GET` and `HEAD` requests, and the rules below apply to these two methods. For any other method (`POST`, `PUT`, `DELETE`, ...) the middleware does not read the file and passes the request to the application. So `POST /.env` gets the answer of your application (usually 404 from the router), never the file.
+
 ### Built-in Denylist
 
 The following are **always blocked** (requests return 404):
@@ -191,7 +193,7 @@ workerman:
               - workerman.middleware.static_files
 ```
 
-When `$allowedExtensions` is set, only files with one of the listed extensions are served — all others return 404. Files without an extension, including names ending in a dot, are not served. The denylist (dotfiles, `.php`, etc.) takes precedence and is always enforced regardless of the allowlist setting.
+When `$allowedExtensions` is set, only files with one of the listed extensions are served — all others return 404 for `GET` and `HEAD`. Files without an extension, including names ending in a dot, are not served. The denylist (dotfiles, `.php`, etc.) takes precedence and is always enforced regardless of the allowlist setting.
 
 > **Note:** The `servers[].static_files.allowed_extensions` YAML key exists only for the deprecated `serve_files`/`root_dir` path and has **no effect** on a `StaticFilesMiddleware` registered as a service, which is the setup shown above — a service-registered middleware reads its allowlist exclusively from the `$allowedExtensions` constructor argument. Setting the YAML key while using a service-registered middleware does nothing except surface the deprecation notice for the `static_files` node (announced in `config:dump-reference` and emitted when the config is processed).
 
@@ -228,7 +230,7 @@ When `$followSymlinks` is `false` (default), any path component inside the root 
 - **Keep `$rootDirectory` isolated**: Point `$rootDirectory` to a dedicated public directory (e.g., `%kernel.project_dir%/public`). Never set it to the project root or a directory containing `.env`, source code, or VCS metadata.
 - **Prefer the allowlist over the denylist**: without `$allowedExtensions`, the default posture is "serve everything except the denylist above" — safe for a directory that contains only public assets, but the denylist is a last line of defence, not a guarantee. Configure `$allowedExtensions` to only permit the file types your application actually serves as static assets.
 - **Disable symlinks**: Keep `$followSymlinks: false` (default) to prevent symlink-based file disclosure unless your application explicitly requires symlinks inside the public directory.
-- **404 for blocked files**: Denied files always return a 404 response (identical to non-existent files). This prevents attackers from probing whether a blocked file exists.
+- **404 for blocked files**: For `GET` and `HEAD`, denied files always return a 404 response (identical to non-existent files). This prevents attackers from probing whether a blocked file exists.
 
 ## Connection Timeouts (Slowloris Protection)
 
@@ -288,7 +290,7 @@ workerman:
 
 ## SSL Certificate and Key Validation
 
-When configuring HTTPS or WSS servers, the `local_cert` and `local_pk` options specify the paths to the SSL certificate and private key files:
+When configuring HTTPS servers, the `local_cert` and `local_pk` options specify the paths to the SSL certificate and private key files:
 
 ```yaml
 # config/packages/workerman.yaml
@@ -300,7 +302,7 @@ workerman:
           local_pk: '%kernel.project_dir%/config/tls/server.key'
 ```
 
-The same `local_cert`/`local_pk` pair is used for `wss://` (WebSocket over SSL) listeners — no additional keys are needed. Both files must be PEM-encoded, existing, and readable by the server process.
+WebSocket listeners (`ws://`, `wss://`) are not supported yet, so there is no WebSocket-over-SSL configuration. The [design note](websocket.md) records the decision. Both files must be PEM-encoded, existing, and readable by the server process.
 
 > **Note:** **Symlinked certificate and key paths are rejected.** If your deployment points `local_cert` or `local_pk` at a symlink, the server fails to start with `SSL certificate path must not be a symlink: <path>` or `SSL private key path must not be a symlink: <path>` — deploy the actual files instead.
 
@@ -329,6 +331,22 @@ Symlinked certificate and key paths are **rejected by default**. This prevents:
 - `SSL private key path must be a regular file: <path>`
 
 These checks are applied in addition to the existing `is_readable()` validation, which catches non-existent files and permission issues.
+
+## PHAR Exclude Patterns (ReDoS Protection)
+
+`build.exclude_patterns` are user-supplied PCRE regexes applied to every file path during
+`workerman:build:phar`. A pathological pattern such as `(a+)+` could otherwise backtrack
+catastrophically and hang the build. Two layers prevent that:
+
+- **Rejected at compile time**: patterns with nested unbounded quantifiers, and patterns PCRE
+  refuses to compile, fail with `InvalidArgumentException` before the source tree is traversed.
+- **Bounded at match time**: for the whole filtering pass the PCRE backtrack and recursion limits
+  are lowered to fixed ceilings and restored afterwards. A pattern that hits a limit is treated
+  as "no match" instead of hanging the build.
+
+The threat is an accidental denial of service by the person configuring the build, not a remote
+attacker: patterns come from your own configuration. Details and safe idioms:
+[build-packaging.md](build-packaging.md).
 
 ## SFX Download Protection (Zip-Slip)
 
@@ -540,6 +558,7 @@ COPY . /app
 WORKDIR /app
 RUN bin/console cache:warmup
 USER www-data
+STOPSIGNAL SIGQUIT
 CMD ["bin/console", "workerman:server", "start"]
 ```
 

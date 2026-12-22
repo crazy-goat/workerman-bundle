@@ -23,7 +23,7 @@ final class SchedulerWorker
     /** @var array<string, resource> */
     private array $pidFileHandles = [];
 
-    /** @var array<string, \DateTimeImmutable> Scheduled target times per task (fixed-rate rebasing). */
+    /** @var array<string, \DateTimeImmutable> */
     private array $nextRunDates = [];
 
     /**
@@ -52,9 +52,6 @@ final class SchedulerWorker
     }
 
     /**
-     * Schedule every task. A task that cannot be set up is skipped with a log
-     * line, so one bad task never stops the other tasks (issue #970).
-     *
      * @param mixed[] $schedulerConfig
      */
     private function scheduleTasks(array $schedulerConfig, TaskHandler $handler): void
@@ -93,23 +90,15 @@ final class SchedulerWorker
         $this->worker->log(sprintf('%s Task "%s" scheduled. Trigger: "%s"', $this->worker->name, $taskName, $trigger));
         $method = empty($serviceConfig['method']) ? '__invoke' : $serviceConfig['method'];
         $service = new ServiceMethod($serviceId, $method);
-        $this->deleteTaskPid($service);
+        $this->deleteTaskPidSymlink($service);
         $this->scheduleCallback($trigger, $service, $taskName, $handler);
     }
 
-    /**
-     * Register the handler through the event loop. Async signals are off
-     * (see MasterWorker::runAll), and only Select calls pcntl_signal_dispatch(),
-     * so a plain pcntl_signal() would never run on the Event loop (issue #987).
-     */
     private function installSigchldHandler(): void
     {
         $this->worker::$globalEvent?->onSignal(SIGCHLD, $this->handleSigchld(...));
     }
 
-    /**
-     * Reap terminated child processes and log non-zero exits or signal kills.
-     */
     private function handleSigchld(): void
     {
         while (($pid = pcntl_waitpid(-1, $status, WNOHANG)) > 0) {
@@ -123,11 +112,6 @@ final class SchedulerWorker
             } elseif (pcntl_wifsignaled($status)) {
                 $signal = pcntl_wtermsig($status);
                 if ($signal === \SIGKILL && self::sigkillIsNormalCompletion()) {
-                    // On grpc hosts ProcessTerminator ends every task child
-                    // with SIGKILL (see ProcessTerminator), so signal 9 is
-                    // the NORMAL completion path, not a crash. A failed task
-                    // is already logged by the child with its stack trace
-                    // (SIGKILL carries no exit code).
                     continue;
                 }
                 $this->worker->log(
@@ -137,40 +121,21 @@ final class SchedulerWorker
         }
     }
 
-    /**
-     * True when SIGKILL is the normal task-completion path: the grpc
-     * extension is loaded and ProcessTerminator kills children instead of
-     * calling exit() to bypass grpc's hanging shutdown handler.
-     */
     protected static function sigkillIsNormalCompletion(): bool
     {
-        return self::$sigkillNormalCompletion ?? \extension_loaded('grpc');
+        return self::$sigkillNormalCompletion ?? (\extension_loaded('grpc') || !\function_exists('pcntl_exec'));
     }
 
     private static bool|null $sigkillNormalCompletion = null;
 
     /**
-     * Test hook: force the SIGKILL-completion decision. Pass null to
-     * restore auto-detection via extension_loaded().
-     *
-     * @internal test-only
+     * @internal
      */
     public static function setSigkillNormalCompletion(?bool $value): void
     {
         self::$sigkillNormalCompletion = $value;
     }
 
-    /**
-     * Schedule the next run of a task.
-     *
-     * PeriodicalTrigger tasks (also when wrapped in a JitterTrigger) are
-     * rebased on their scheduled target time (fixed-rate contract, see
-     * PeriodicalTrigger), so per-run overhead does not accumulate; the
-     * elapsed delay is computed in fractional seconds.
-     *
-     * @param \DateTimeImmutable|null $now Test-only hook: the reference clock
-     *                                     (defaults to the current time).
-     */
     private function scheduleCallback(TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler, ?\DateTimeImmutable $now = null): void
     {
         static $tickCallbacks = [];
@@ -178,8 +143,6 @@ final class SchedulerWorker
         $currentDate = $now ?? new \DateTimeImmutable();
         $key = $service->toString();
 
-        // Jitter only decorates the schedule: unwrap it so the underlying
-        // periodical grid is detected and rebased on its planned times.
         $jitterTriggers = [];
         $scheduleTrigger = $trigger;
         while ($scheduleTrigger instanceof JitterTrigger) {
@@ -188,7 +151,6 @@ final class SchedulerWorker
         }
 
         if ($scheduleTrigger instanceof PeriodicalTrigger) {
-            // The stored grid time has no jitter, so the jitter never adds up.
             $nextRunDate = $scheduleTrigger->getNextRunDate($this->nextRunDates[$key] ?? $currentDate);
             while ($nextRunDate instanceof \DateTimeImmutable && $nextRunDate <= $currentDate) {
                 $nextRunDate = $scheduleTrigger->getNextRunDate($nextRunDate);
@@ -347,7 +309,7 @@ final class SchedulerWorker
     {
         $fp = $this->openChildPidFile($pidFile);
         if ($fp === null) {
-            ProcessTerminator::terminate(0);
+            $this->terminateTaskChild(0);
         }
 
         $this->worker::$globalEvent?->deleteAllTimer();
@@ -360,6 +322,24 @@ final class SchedulerWorker
         fflush($fp);
 
         $childExitCode = 0;
+        register_shutdown_function(function () use (&$childExitCode, $taskName, $service): void {
+            $error = error_get_last();
+            if ($error !== null && \in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true)) {
+                $childExitCode = 1;
+                $this->worker->log(sprintf(
+                    '%s Task "%s" failed with a fatal error: %s in %s:%d',
+                    $this->worker->name,
+                    $taskName,
+                    $error['message'],
+                    $error['file'],
+                    $error['line'],
+                ));
+            }
+
+            $this->deleteTaskPid($service);
+            $this->terminateTaskChild($childExitCode);
+        });
+
         try {
             $handler($service, $taskName);
         } catch (\Throwable $e) {
@@ -375,12 +355,42 @@ final class SchedulerWorker
             ));
             $childExitCode = 1;
         } finally {
-            $this->releaseLockAndClose($fp);
             $this->deleteTaskPid($service);
-            // SIGKILL instead of exit() when grpc is loaded: its shutdown
-            // handler deadlocks in forked children (see ProcessTerminator).
-            ProcessTerminator::terminate($childExitCode);
+            $this->releaseLockAndClose($fp);
+            $this->terminateTaskChild($childExitCode);
         }
+    }
+
+    private function terminateTaskChild(int $childExitCode): never
+    {
+        $level = ob_get_level();
+        while ($level-- > 0) {
+            if (!@ob_end_flush()) {
+                break;
+            }
+        }
+
+        if (function_exists('pcntl_exec') && DIRECTORY_SEPARATOR === '/') {
+            if (is_resource(Worker::$outputStream)) {
+                @fflush(Worker::$outputStream);
+            }
+            if (defined('STDOUT') && is_resource(STDOUT)) {
+                @fflush(STDOUT);
+            }
+            if (defined('STDERR') && is_resource(STDERR)) {
+                @fflush(STDERR);
+            }
+
+            @pcntl_exec(PHP_BINARY, ['-n', '-r', sprintf('exit(%d);', $childExitCode)]);
+            $error = error_get_last();
+            $this->worker->log(sprintf(
+                '%s [warning] Could not exec the task-child hand-off (%s); using SIGKILL',
+                $this->worker->name,
+                $error['message'] ?? 'unknown error',
+            ));
+        }
+
+        ProcessTerminator::terminate($childExitCode, hardExit: true);
     }
 
     /**
@@ -418,5 +428,14 @@ final class SchedulerWorker
     private function deleteTaskPid(ServiceMethod $service): void
     {
         @unlink($this->getTaskPidPath($service));
+    }
+
+    private function deleteTaskPidSymlink(ServiceMethod $service): void
+    {
+        $pidFile = $this->getTaskPidPath($service);
+        clearstatcache(true, $pidFile);
+        if (is_link($pidFile)) {
+            @unlink($pidFile);
+        }
     }
 }

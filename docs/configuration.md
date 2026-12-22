@@ -21,16 +21,18 @@ bin/console config:dump-reference workerman
 | `runtime_dir` | string | `%kernel.project_dir%` | A writable directory for cache, logs and PID files. In PHAR or BIN mode, the default is the directory of the PHAR or BIN file. The bundle creates sub-directories with mode 0700. The `WORKERMAN_RUNTIME_DIR` variable overrides it. See [build-packaging.md](build-packaging.md#writable-paths). |
 | `user` | string or null | `null` | The Unix user of the processes. `null` means the current user. |
 | `group` | string or null | `null` | The Unix group of the processes. `null` means the current group. |
-| `stop_timeout` | int, seconds | `2` | The maximum time a child process may work before the master kills it. |
+| `stop_timeout` | int, seconds | `2` | The time a worker gets to end after a stop or reload. Then the master kills it (not with a graceful stop, `-g`). |
+| `graceful_sigterm` | bool | `false` | Treats `SIGTERM` like `SIGQUIT`: a running request may finish before the worker stops. Docker and Kubernetes send `SIGTERM`. The default keeps Workerman's fast stop. |
+| `graceful_stop_timeout` | int, seconds, minimum 1 | `30` | The time a graceful stop (`SIGTERM` or `SIGQUIT`) may take before the master kills the workers with `SIGKILL`. |
 | `cache_warmup_timeout` | int, seconds, minimum 1 | `30` | The maximum time to wait for the cache warmup in the forked process. The `WORKERMAN_CACHE_WARMUP_TIMEOUT` variable overrides it. |
 | `status_timeout` | int, seconds | `5` | The maximum time to wait for the status file after the `status` command sends a signal. |
 | `pid_file` | string, not empty | `%kernel.project_dir%/var/run/workerman.pid` | The file that holds the PID of the master process. |
-| `log_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.log` | The Workerman log file. |
+| `log_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.log` | The Workerman log file. It must be a file path that Workerman can append to and stat: `/dev/stdout`, `/dev/stderr`, `/dev/fd/1`, `/dev/fd/2`, `/dev/tty`, `/proc/self/fd/N` and `php://...` are rejected. Run the server in the foreground to send logs to stdout. |
 | `stdout_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.stdout.log` | The file that gets all output (`echo`, `var_dump`) when the server runs as a daemon. |
 | `max_package_size` | int, bytes | `10485760` (10 MB) | The maximum size of one request. A server can replace it with its own `body_size_cap`, which can be lower or higher. See [security.md](security.md#body_size_cap-per-server). |
 | `connection_timeout` | int, seconds, minimum 0 | `120` | The maximum time to wait for a complete request. It protects against slowloris attacks. `0` turns it off. |
 | `keepalive_timeout` | int, seconds, minimum 0 | `30` | The maximum time an idle keep-alive connection stays open. `0` turns it off. |
-| `response_chunk_size` | int, bytes | `2048` | The chunk size of streamed responses. Values below 8192 are raised to 8192. See [http-server.md](http-server.md#files-and-streamed-responses). |
+| `response_chunk_size` | int, bytes, minimum 1 | `8192` | The chunk size of streamed responses. Values below 8192 are raised to 8192; 0 and negative values are rejected. See [http-server.md](http-server.md#files-and-streamed-responses). |
 | `trusted_hosts` | list of strings | `[]` | Regular expressions for allowed `Host` headers. Write them without delimiters, for example `^example\.com$`. A request with another `Host` gets a 400 error. An empty list accepts all hosts. |
 
 ## servers
@@ -61,6 +63,18 @@ workerman:
 | `servers[].reuse_port` | bool | `false` | Turns on `SO_REUSEPORT`. Many processes can then use the same port. |
 | `servers[].body_size_cap` | int or null, bytes, minimum 1 | `null` | The maximum request size of this server. `null` means the global `max_package_size`. |
 | `servers[].middlewares` | list of service IDs | `[]` | The middlewares of this server. The first one is the outermost. See [middlewares.md](middlewares.md). |
+
+## restart
+
+The restart backoff slows down a process or an HTTP worker that fails at once.
+See [supervisor.md](supervisor.md#restart-delay) for how it works and for the per-process override.
+
+| Key | Type | Default | What it does |
+|-----|------|---------|--------------|
+| `restart.delay` | int, seconds, minimum 0 | `0` | The first wait before a restart. The wait doubles after each fast failure. `0` turns the backoff off. |
+| `restart.max_delay` | int, seconds, minimum 0 | `60` | The longest wait between restarts. A value below `delay` is raised to `delay`. |
+| `restart.max_failures` | int, minimum 0 | `10` | After this many fast failures, write one "unhealthy" log line per worker slot. `0` turns the line off. |
+| `restart.healthy_after` | int, seconds, minimum 0 | `30` | A run at least this long resets the failure counter. `0` treats every start as healthy and disables the backoff. |
 
 ## reload_strategy
 
