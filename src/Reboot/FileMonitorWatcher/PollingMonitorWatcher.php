@@ -11,16 +11,11 @@ class PollingMonitorWatcher extends FileMonitorWatcher
     private int $lastMTime;
 
     /**
-     * Persisted iterators, one per source-dir index.
-     *
-     * An entry is created lazily on the first tick that visits the dir and
-     * survives across ticks so the tree is walked exactly once per sweep
-     * (O(N) total advances) instead of being re-traversed from the root
-     * every tick (O(N²/budget)).
-     *
      * @var array<int, \RecursiveIteratorIterator<\RecursiveDirectoryIterator>>
      */
     private array $iterators = [];
+
+    private int $sweepStart = 0;
 
     /**
      * @param string[] $sourceDir
@@ -54,8 +49,12 @@ class PollingMonitorWatcher extends FileMonitorWatcher
     private function checkFileSystemChanges(): void
     {
         $filesProcessed = 0;
+        $dirKeys = \array_keys($this->sourceDir);
+        $dirCount = \count($dirKeys);
 
-        foreach ($this->sourceDir as $dirIdx => $dir) {
+        for ($offset = 0; $offset < $dirCount; $offset++) {
+            $dirIdx = $dirKeys[($this->sweepStart + $offset) % $dirCount];
+            $dir = $this->sourceDir[$dirIdx];
             $iterator = $this->iterators[$dirIdx] ?? null;
             if ($iterator === null) {
                 $iterator = $this->createRecursiveIterator(
@@ -69,10 +68,10 @@ class PollingMonitorWatcher extends FileMonitorWatcher
 
             try {
                 while ($iterator->valid()) {
-                    // Every entry counts against the budget — including the
-                    // first one after a resume — so the tick bound is real.
                     $filesProcessed++;
                     if ($filesProcessed > $this->maxFilesPerTick) {
+                        $this->sweepStart = ($this->sweepStart + $offset) % $dirCount;
+
                         return;
                     }
 
@@ -80,13 +79,6 @@ class PollingMonitorWatcher extends FileMonitorWatcher
                     $file = $iterator->current();
 
                     if ($this->checkPattern($file->getFilename())) {
-                        // The iterator is held across ticks (polling interval
-                        // seconds), so the file at current() may have been
-                        // deleted between ticks.  A deleted file is not a
-                        // modification — skip it.  SplFileInfo::getMTime()
-                        // on a missing path throws \RuntimeException
-                        // ("stat failed"), which the outer catch below does
-                        // not cover (it only handles directory removal).
                         try {
                             $mtime = $file->getMTime();
                         } catch (\RuntimeException) {
@@ -107,27 +99,20 @@ class PollingMonitorWatcher extends FileMonitorWatcher
                     $iterator->next();
                 }
             } catch (\UnexpectedValueException) {
-                // A directory was removed mid-sweep (e.g. between ticks the
-                // operator deleted a subdir the iterator had not yet
-                // descended into, or a subtree the iterator was about to
-                // open).  Discard this dir's iterator and start fresh on
-                // the next tick instead of crashing the worker.
                 unset($this->iterators[$dirIdx]);
 
                 continue;
             }
 
-            // Iterator exhausted — this dir's sweep is complete.
             unset($this->iterators[$dirIdx]);
         }
+
+        $this->sweepStart = 0;
     }
 
-    /**
-     * Discard all persisted iterators so the next tick starts a fresh
-     * sweep from the root of every source dir.
-     */
     private function resetSweep(): void
     {
         $this->iterators = [];
+        $this->sweepStart = 0;
     }
 }
