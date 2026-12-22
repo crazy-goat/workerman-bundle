@@ -18,10 +18,6 @@ use Symfony\Component\Config\FileLocator;
 final class MaxRequestsConfigurationTest extends TestCase
 {
     /**
-     * One field at a time: Symfony's Processor throws on the first invalid
-     * child, so a combined payload would only exercise the first-declared
-     * node's bound.
-     *
      * @return iterable<string, array{array<string, int>}>
      */
     public static function provideInvalidMaxRequestsOverrides(): iterable
@@ -67,8 +63,6 @@ final class MaxRequestsConfigurationTest extends TestCase
         $processor = new Processor();
         $node = $root->getNode(true);
 
-        // requests 1 is the smallest supported value; dispersion 100 is the
-        // largest and derives a minimum of zero (1 - 100% of 1 = 0).
         $config = $processor->process($node, [[
             'reload_strategy' => [
                 'max_requests' => [
@@ -107,11 +101,6 @@ final class MaxRequestsConfigurationTest extends TestCase
         self::assertSame(0, $config['reload_strategy']['max_requests']['dispersion']);
     }
 
-    /**
-     * The config trees built here create cyclic node references. Left in the
-     * GC root buffer they perturb order-dependent GC assumptions elsewhere in
-     * the suite (RebootStrategyTest's gc_collect_cycles count), so drain them.
-     */
     protected function tearDown(): void
     {
         gc_collect_cycles();

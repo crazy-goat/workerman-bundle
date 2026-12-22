@@ -19,8 +19,6 @@ final class MaxJobsRebootStrategyValidationTest extends TestCase
     {
         yield 'zero requests' => [0, 0];
         yield 'negative requests' => [-5, 0];
-        // Issue #1123 repro: negative dispersion used to reach
-        // Randomizer::getInt(120, 100) and fail with a bare ValueError.
         yield 'negative dispersion' => [100, -20];
         yield 'dispersion above 100' => [100, 101];
     }
@@ -51,9 +49,6 @@ final class MaxJobsRebootStrategyValidationTest extends TestCase
 
     public function testConstructorAcceptsFullDispersionBoundary(): void
     {
-        // Dispersion 100 derives a minimum of zero (100 - 100% of 100),
-        // which is a valid Randomizer range, so construction must succeed
-        // and the worker must reboot within the requested job count.
         $strategy = new MaxJobsRebootStrategy(100, 100);
 
         $rebooted = false;
