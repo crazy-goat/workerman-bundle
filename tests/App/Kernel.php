@@ -64,6 +64,7 @@ final class Kernel extends BaseKernel
                         'name' => 'Test server no files',
                         'listen' => TestPorts::listen(TestPorts::second()),
                         'processes' => 1,
+                        'early_hints' => true,
                         'serve_files' => false,
                         'middlewares' => [
                             'first_middleware', 'second_middleware', 'third_middleware',

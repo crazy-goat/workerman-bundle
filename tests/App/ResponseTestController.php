@@ -10,6 +10,7 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
+use Symfony\Component\WebLink\Link;
 
 final class ResponseTestController extends AbstractController
 {
@@ -20,6 +21,15 @@ final class ResponseTestController extends AbstractController
             content: 'hello from test controller',
             headers: ['Content-Type' => 'text/plain'],
         );
+    }
+
+    #[Route('/response_test_early_hints', name: 'app_response_test_early_hints')]
+    public function earlyHintsResponse(): Response
+    {
+        $response = $this->sendEarlyHints([new Link('preload', '/style.css')]);
+        $response->setContent('after early hints');
+
+        return $response;
     }
 
     #[Route('/response_test_json', name: 'app_response_test_json')]

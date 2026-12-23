@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Middleware;
 
 use CrazyGoat\WorkermanBundle\DTO\RequestConverter;
 use CrazyGoat\WorkermanBundle\Http\ConnectionIntent;
+use CrazyGoat\WorkermanBundle\Http\EarlyHints;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\ResponseConverter;
 use Psr\Log\LoggerInterface;
@@ -74,7 +75,7 @@ final class SymfonyController
 
         try {
             $this->kernel->boot();
-            $this->symfonyResponse = $this->kernel->handle($this->symfonyRequest);
+            $this->symfonyResponse = $this->handleWithEarlyHints($request, $connection, $this->symfonyRequest);
             $this->symfonyResponse->prepare($this->symfonyRequest);
 
             $shouldClose = ConnectionIntent::shouldClose($request);
@@ -85,6 +86,16 @@ final class SymfonyController
             $this->symfonyRequest = null;
             $this->symfonyResponse = null;
             throw $e;
+        }
+    }
+
+    private function handleWithEarlyHints(Request $request, TcpConnection $connection, SymfonyRequest $symfonyRequest): SymfonyResponse
+    {
+        EarlyHints::arm($connection, $request->protocolVersion());
+        try {
+            return $this->kernel->handle($symfonyRequest);
+        } finally {
+            EarlyHints::disarm();
         }
     }
 

@@ -131,3 +131,58 @@ An error before the first byte still gives a normal 500 answer.
 A middleware cannot change a streamed response.
 The server has already sent it when `$next()` returns.
 A header that you add then is not sent.
+
+## Early hints (103)
+
+A `103 Early Hints` response tells the client which files to load before the final response is ready.
+The option is off by default.
+Turn it on for each server:
+
+```yaml
+workerman:
+  servers:
+    - name: 'Symfony webserver'
+      listen: http://127.0.0.1:8080
+      early_hints: true
+```
+
+Install `symfony/web-link`.
+Then call `sendEarlyHints()` in a controller that extends `AbstractController`:
+
+```php
+public function index(): Response
+{
+    $response = $this->sendEarlyHints([new Link('preload', '/style.css')]);
+
+    // slow work
+
+    return $this->render('index.html.twig', response: $response);
+}
+```
+
+The bundle writes this response to the connection at once:
+
+```
+HTTP/1.1 103 Early Hints
+Link: </style.css>; rel="preload"
+
+```
+
+The final response follows later.
+
+### Rules
+
+- The bundle sends a hint only during `Kernel::handle()`. A call from a streamed response callback, or after the request ends, sends nothing.
+- A call from another `Fiber` sends nothing.
+- Only HTTP/1.1 requests get a `103`.
+- The `103` contains only `Link` headers. It contains no cookies.
+- The bundle removes a `Link` value that has a control character, for example CR or LF.
+- The bundle defines the PHP function `headers_send()` when the worker starts, if the function does not exist.
+
+### Before you turn it on
+
+- Browsers mostly use `103` only over HTTP/2 or HTTP/3. Thus you usually need a proxy in front of the bundle.
+- Some nginx versions use the `103` as the final response. Then they can hang on upstream keep-alive connections. In our tests, nginx 1.28.3 hung. nginx 1.30.9 dropped the `103`.
+- nginx sends a `103` to the client only with the `early_hints` directive.
+- Do a test with your proxy before you use this option in production.
+- Do not write output outside an output buffer. That output makes `headers_sent()` return `true`, and Symfony then sends no hints.
