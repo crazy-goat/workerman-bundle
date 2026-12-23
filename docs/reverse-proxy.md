@@ -100,6 +100,8 @@ This nginx config is tested.
 In our test, the server was a Docker container, and `server` in `upstream` was `app:8080` instead of `127.0.0.1:8080`.
 It serves HTTPS with HTTP/2, files from `public/` and the rest from the server:
 
+Before you set `early_hints: true`, read [this](http-server.md#before-you-turn-it-on). Some nginx versions hang with a `103` and upstream keep-alive.
+
 ```nginx
 upstream app {
     server 127.0.0.1:8080;
