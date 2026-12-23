@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `StaticFilesMiddleware` can serve pre-compressed `.br` and `.gz` files with the `$precompressed` argument. Thanks @rootsiemen (#1007)
-- `AbstractController::sendEarlyHints()` now writes a `103 Early Hints` interim response to the connection ahead of the final response, so browsers can preload assets while the controller still works. HTTP/1.0 clients get no interim response; keep-alive is unaffected (#1018)
+- New server option `early_hints` (default `false`). When it is on, `AbstractController::sendEarlyHints()` sends a `103 Early Hints` response with the `Link` headers to HTTP/1.1 clients before the final response. Check your proxy first. See [http-server.md](docs/http-server.md#early-hints-103) (#1018)
 
 ## [0.33.0] - 2026-12-03
 

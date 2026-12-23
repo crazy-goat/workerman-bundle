@@ -73,16 +73,9 @@ final class SymfonyController
             }
         }
 
-        // Arm the 103 Early Hints hook for this request: Symfony's
-        // AbstractController::sendEarlyHints() ends in headers_send(103),
-        // which the bundle polyfills (see src/polyfill_headers_send.php) so
-        // the interim response reaches the wire ahead of the final response.
-        // Disarmed in the finally block so no state leaks into the next
-        // request on this worker (issue #1018).
-        EarlyHints::arm($connection, $request->protocolVersion());
         try {
             $this->kernel->boot();
-            $this->symfonyResponse = $this->kernel->handle($this->symfonyRequest);
+            $this->symfonyResponse = $this->handleWithEarlyHints($request, $connection, $this->symfonyRequest);
             $this->symfonyResponse->prepare($this->symfonyRequest);
 
             $shouldClose = ConnectionIntent::shouldClose($request);
@@ -93,6 +86,14 @@ final class SymfonyController
             $this->symfonyRequest = null;
             $this->symfonyResponse = null;
             throw $e;
+        }
+    }
+
+    private function handleWithEarlyHints(Request $request, TcpConnection $connection, SymfonyRequest $symfonyRequest): SymfonyResponse
+    {
+        EarlyHints::arm($connection, $request->protocolVersion());
+        try {
+            return $this->kernel->handle($symfonyRequest);
         } finally {
             EarlyHints::disarm();
         }

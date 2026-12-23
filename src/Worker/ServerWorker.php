@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
+use CrazyGoat\WorkermanBundle\Http\EarlyHints;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
@@ -26,6 +27,7 @@ use Workerman\Worker;
  *     processes?: int|null,
  *     reuse_port?: bool,
  *     body_size_cap?: int|null,
+ *     early_hints?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
  *     serve_files?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
@@ -127,6 +129,7 @@ final readonly class ServerWorker
     {
         return function (Worker $worker) use ($connectionTimeout, $kernelFactory, $keepaliveTimeout, $serverConfig): void {
             Http::requestClass(Request::class);
+            EarlyHints::configure($serverConfig['early_hints'] ?? false);
 
             $this->armIdleConnectionSweeper($worker, $connectionTimeout, $keepaliveTimeout);
 

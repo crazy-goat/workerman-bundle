@@ -9,244 +9,224 @@ use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\ResponseConverter;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\DefaultResponseStrategy;
+use CrazyGoat\WorkermanBundle\Http\Response\Strategy\StreamedResponseStrategy;
 use CrazyGoat\WorkermanBundle\Middleware\SymfonyController;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\RebootStrategyInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Container;
-use Symfony\Component\HttpFoundation\Request as SymfonyRequest;
+use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\KernelInterface;
+use Symfony\Component\WebLink\HttpHeaderSerializer;
+use Symfony\Component\WebLink\Link;
 use Workerman\Connection\TcpConnection;
 
-/**
- * Tests for issue #1018: AbstractController::sendEarlyHints() writes a
- * 103 Early Hints interim response to the connection ahead of the final
- * response.
- *
- * The controller below calls the real sendEarlyHints(); the bundle's
- * headers_send() polyfill routes the 103 through EarlyHints, which writes
- * the raw bytes to the captured connection.
- */
 final class EarlyHintsTest extends TestCase
 {
+    private const HINT = "HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=\"preload\"\r\n\r\n";
+
+    private EarlyHintsCaptureConnection $connection;
+
+    protected function setUp(): void
+    {
+        EarlyHints::configure(true);
+        $this->connection = new EarlyHintsCaptureConnection();
+        $this->connection->context = new \stdClass();
+    }
+
     protected function tearDown(): void
     {
-        EarlyHints::disarm();
+        EarlyHints::configure(false);
     }
 
-    public function testSendEarlyHintsWrites103BeforeFinalResponse(): void
+    public function testHintIsSentBeforeTheFinalResponse(): void
     {
-        $connection = $this->createConnection();
-        $handler = $this->createHandler();
+        $this->handle(fn(): SymfonyResponse => $this->hint('/style.css')->setContent('final body'));
 
-        $handler($connection, new Request("GET / HTTP/1.1\r\nHost: test\r\n\r\n"));
-
-        $this->assertCount(2, $connection->sentData);
-        $this->assertStringStartsWith("HTTP/1.1 103 Early Hints\r\n", $connection->sentData[0]);
-        $this->assertStringContainsString('Link: </style.css>; rel=preload', $connection->sentData[0]);
-        $this->assertStringStartsWith('HTTP/1.1 200 OK', $connection->sentData[1]);
-        $this->assertStringContainsString('final body', $connection->sentData[1]);
-        $this->assertFalse($connection->closed, 'Keep-alive connection must stay open');
+        self::assertCount(2, $this->connection->sentData);
+        self::assertSame(self::HINT, $this->connection->sentData[0]);
+        self::assertStringStartsWith('HTTP/1.1 200 OK', $this->connection->sentData[1]);
+        self::assertStringEndsWith('final body', $this->connection->sentData[1]);
+        self::assertFalse($this->connection->closed);
     }
 
-    public function testKeepAliveStillWorksAfterEarlyHints(): void
+    public function testSecondRequestOnKeepAliveConnectionHasNoOldLinks(): void
     {
-        $connection = $this->createConnection();
-        $handler = $this->createHandler();
+        $this->handle(fn(): SymfonyResponse => $this->hint('/first.css'));
+        $this->handle(fn(): SymfonyResponse => $this->hint('/style.css'));
 
-        $handler($connection, new Request("GET / HTTP/1.1\r\nHost: test\r\n\r\n"));
-        $handler($connection, new Request("GET / HTTP/1.1\r\nHost: test\r\n\r\n"));
-
-        $this->assertCount(4, $connection->sentData);
-        $this->assertStringStartsWith("HTTP/1.1 103 Early Hints\r\n", $connection->sentData[2]);
-        $this->assertStringStartsWith('HTTP/1.1 200 OK', $connection->sentData[3]);
-        $this->assertStringContainsString('final body', $connection->sentData[3]);
-        $this->assertFalse($connection->closed, 'Keep-alive connection must stay open');
+        self::assertCount(4, $this->connection->sentData);
+        self::assertSame(self::HINT, $this->connection->sentData[2]);
+        self::assertStringStartsWith('HTTP/1.1 200 OK', $this->connection->sentData[3]);
+        self::assertFalse($this->connection->closed);
     }
 
-    public function testHttp10RequestGetsNo103(): void
+    public function testTwoHintsInOneRequest(): void
     {
-        $connection = $this->createConnection();
-        $handler = $this->createHandler();
+        $this->handle(function (): SymfonyResponse {
+            $response = $this->hint('/style.css');
 
-        $handler($connection, new Request("GET / HTTP/1.0\r\nHost: test\r\n\r\n"));
-
-        $this->assertCount(1, $connection->sentData);
-        $this->assertStringStartsWith('HTTP/1.0 200 OK', $connection->sentData[0]);
-        $this->assertStringContainsString('final body', $connection->sentData[0]);
-    }
-
-    public function testNo103WhenControllerDoesNotSendEarlyHints(): void
-    {
-        $connection = $this->createConnection();
-        $kernel = new EarlyHintsTestKernel(static fn(): SymfonyResponse => new SymfonyResponse('plain'));
-        $handler = $this->createHandlerWithKernel($kernel);
-
-        $handler($connection, new Request("GET / HTTP/1.1\r\nHost: test\r\n\r\n"));
-
-        $this->assertCount(1, $connection->sentData);
-        $this->assertStringStartsWith('HTTP/1.1 200 OK', $connection->sentData[0]);
-    }
-
-    public function testSendWithoutArmedConnectionIsNoop(): void
-    {
-        EarlyHints::send(103);
-
-        $this->assertSame([], headers_list(), 'Staged headers must not leak without an armed connection');
-    }
-
-    private function createContainer(): Container
-    {
-        $container = new Container();
-        $container->set('web_link.http_header_serializer', new class {
-            /** @param list<mixed> $links */
-            public function serialize(array $links): string
-            {
-                return '</style.css>; rel=preload';
-            }
+            return $this->hint('/app.js', $response);
         });
 
-        return $container;
+        self::assertCount(3, $this->connection->sentData);
+        self::assertSame(self::HINT, $this->connection->sentData[0]);
+        self::assertSame(
+            "HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=\"preload\"\r\nLink: </app.js>; rel=\"preload\"\r\n\r\n",
+            $this->connection->sentData[1],
+        );
     }
 
-    private function createConnection(): EarlyHintsCaptureConnection
+    public function testHttp10RequestGetsNoHint(): void
     {
-        $connection = new EarlyHintsCaptureConnection();
-        $connection->context = new \stdClass();
+        $this->handle(fn(): SymfonyResponse => $this->hint('/style.css'), '1.0');
 
-        return $connection;
+        self::assertCount(1, $this->connection->sentData);
+        self::assertStringStartsWith('HTTP/1.0 200 OK', $this->connection->sentData[0]);
     }
 
-    private function createHandler(): HttpRequestHandler
+    public function testDisabledOptionGivesNoHint(): void
     {
-        $controller = new EarlyHintsController();
-        $controller->setContainer($this->createContainer());
+        EarlyHints::configure(false);
 
-        return $this->createHandlerWithKernel(new EarlyHintsTestKernel(
-            static fn(): SymfonyResponse => $controller->earlyHintsAction(),
-        ));
+        $this->handle(fn(): SymfonyResponse => $this->hint('/style.css'));
+
+        self::assertCount(1, $this->connection->sentData);
+        self::assertStringStartsWith('HTTP/1.1 200 OK', $this->connection->sentData[0]);
     }
 
-    private function createHandlerWithKernel(KernelInterface $kernel): HttpRequestHandler
+    public function testComposerAutoloadDoesNotLoadThePolyfill(): void
     {
-        $controller = new SymfonyController($kernel, new ResponseConverter([new DefaultResponseStrategy()]));
+        $composer = (string) file_get_contents(\dirname(__DIR__) . '/composer.json');
 
-        return new HttpRequestHandler($controller, new EarlyHintsTestRebootStrategy(), new NullLogger());
+        self::assertStringNotContainsString('polyfill_headers_send', $composer);
+    }
+
+    public function testCookiesAndOtherHeadersAreNotInTheHint(): void
+    {
+        $this->handle(function (): SymfonyResponse {
+            $response = new SymfonyResponse('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Secret' => 'secret']);
+            $response->headers->setCookie(Cookie::create('session', 'secret'));
+
+            return $this->hint('/style.css', $response);
+        });
+
+        self::assertSame(self::HINT, $this->connection->sentData[0]);
+    }
+
+    #[DataProvider('unsafeValueProvider')]
+    public function testLinkWithControlCharacterIsRejected(string $unsafe): void
+    {
+        $this->handle(static function () use ($unsafe): SymfonyResponse {
+            $response = new SymfonyResponse();
+            $response->headers->set('Link', [$unsafe, '</style.css>; rel="preload"']);
+
+            set_error_handler(static fn(): bool => true);
+            try {
+                $response->sendHeaders(103);
+            } finally {
+                restore_error_handler();
+            }
+
+            return new SymfonyResponse();
+        });
+
+        self::assertSame(self::HINT, $this->connection->sentData[0]);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function unsafeValueProvider(): iterable
+    {
+        yield 'CRLF' => ["</a>\r\nSet-Cookie: a=b"];
+        yield 'LF' => ["</a>\nSet-Cookie: a=b"];
+        yield 'CR' => ["</a>\rSet-Cookie: a=b"];
+        yield 'NUL' => ["</a>\0"];
+        yield 'DEL' => ["</a>\x7F"];
+    }
+
+    public function testOtherStatusAndDirectCallSendNothing(): void
+    {
+        $this->handle(function (): SymfonyResponse {
+            (new SymfonyResponse('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['Link' => '</a>']))->sendHeaders(102);
+            headers_send(103);
+
+            return new SymfonyResponse();
+        });
+
+        self::assertCount(1, $this->connection->sentData);
+    }
+
+    public function testHintFromStreamCallbackSendsNothing(): void
+    {
+        $this->handle(fn(): SymfonyResponse => new StreamedResponse(function (): void {
+            $this->hint('/style.css');
+            echo 'chunk';
+        }));
+
+        self::assertStringNotContainsString('103 Early Hints', implode('', $this->connection->sentData));
+        self::assertStringContainsString('chunk', implode('', $this->connection->sentData));
+    }
+
+    public function testHintAfterAnExceptionSendsNothing(): void
+    {
+        $this->handle(static fn(): SymfonyResponse => throw new \RuntimeException('boom'));
+        $this->hint('/style.css');
+
+        self::assertCount(1, $this->connection->sentData);
+        self::assertStringStartsWith('HTTP/1.1 500', $this->connection->sentData[0]);
+    }
+
+    public function testHintFromAnotherFiberSendsNothing(): void
+    {
+        $this->handle(function (): SymfonyResponse {
+            (new \Fiber(fn(): SymfonyResponse => $this->hint('/style.css')))->start();
+
+            return new SymfonyResponse();
+        });
+
+        self::assertCount(1, $this->connection->sentData);
+    }
+
+    private function hint(string $href, ?SymfonyResponse $response = null): SymfonyResponse
+    {
+        $controller = new class extends AbstractController {
+            public function hint(string $href, ?SymfonyResponse $response): SymfonyResponse
+            {
+                return $this->sendEarlyHints([new Link('preload', $href)], $response);
+            }
+        };
+        $container = new Container();
+        $container->set('web_link.http_header_serializer', new HttpHeaderSerializer());
+        $controller->setContainer($container);
+
+        return $controller->hint($href, $response);
+    }
+
+    /**
+     * @param \Closure(): SymfonyResponse $action
+     */
+    private function handle(\Closure $action, string $protocolVersion = '1.1'): void
+    {
+        $kernel = $this->createStub(KernelInterface::class);
+        $kernel->method('handle')->willReturnCallback($action);
+        $controller = new SymfonyController(
+            $kernel,
+            new ResponseConverter([new StreamedResponseStrategy(), new DefaultResponseStrategy()]),
+        );
+        $reboot = $this->createStub(RebootStrategyInterface::class);
+        $handler = new HttpRequestHandler($controller, $reboot, new NullLogger());
+
+        $handler($this->connection, new Request("GET / HTTP/{$protocolVersion}\r\nHost: test\r\n\r\n"));
     }
 }
 
-/**
- * Test controller that calls the real AbstractController::sendEarlyHints().
- */
-final class EarlyHintsController extends AbstractController
-{
-    public function earlyHintsAction(): SymfonyResponse
-    {
-        // The stub serializer ignores the link objects; what matters is that
-        // sendEarlyHints() -> sendHeaders(103) -> headers_send() fires.
-        $response = $this->sendEarlyHints([new \stdClass()]);
-        $response->setContent('final body');
-
-        return $response;
-    }
-}
-
-/**
- * Minimal kernel stub whose handle() delegates to a controller callable.
- */
-final class EarlyHintsTestKernel implements KernelInterface
-{
-    /** @var callable(): SymfonyResponse */
-    private $action;
-
-    /** @param callable(): SymfonyResponse $action */
-    public function __construct(callable $action)
-    {
-        $this->action = $action;
-    }
-
-    public function handle(SymfonyRequest $request, int $type = 1, bool $catch = true): SymfonyResponse
-    {
-        return ($this->action)();
-    }
-
-    public function boot(): void
-    {
-    }
-
-    public function shutdown(): void
-    {
-    }
-
-    public function registerBundles(): iterable
-    {
-        return [];
-    }
-
-    public function registerContainerConfiguration(\Symfony\Component\Config\Loader\LoaderInterface $loader): void
-    {
-    }
-
-    public function getBundles(): array
-    {
-        return [];
-    }
-
-    public function getBundle(string $name): \Symfony\Component\HttpKernel\Bundle\BundleInterface
-    {
-        throw new \RuntimeException('Not implemented');
-    }
-
-    public function locateResource(string $name): string
-    {
-        return '';
-    }
-
-    public function getEnvironment(): string
-    {
-        return 'test';
-    }
-
-    public function isDebug(): bool
-    {
-        return true;
-    }
-
-    public function getContainer(): \Symfony\Component\DependencyInjection\ContainerInterface
-    {
-        throw new \RuntimeException('Not implemented');
-    }
-
-    public function getStartTime(): float
-    {
-        return 0.0;
-    }
-
-    public function getCacheDir(): string
-    {
-        return sys_get_temp_dir();
-    }
-
-    public function getLogDir(): string
-    {
-        return sys_get_temp_dir();
-    }
-}
-
-final class EarlyHintsTestRebootStrategy implements RebootStrategyInterface
-{
-    public function shouldReboot(): bool
-    {
-        return false;
-    }
-}
-
-/**
- * TcpConnection double that captures raw sends without a socket.
- */
-class EarlyHintsCaptureConnection extends TcpConnection
+final class EarlyHintsCaptureConnection extends TcpConnection
 {
     /** @var list<string> */
     public array $sentData = [];
@@ -254,12 +234,11 @@ class EarlyHintsCaptureConnection extends TcpConnection
 
     public function __construct()
     {
-        // Bypass parent constructor — no socket needed.
     }
 
     public function send(mixed $sendBuffer, bool $raw = false): bool
     {
-        $this->sentData[] = is_string($sendBuffer) ? $sendBuffer : (string) $sendBuffer;
+        $this->sentData[] = (string) $sendBuffer;
 
         return true;
     }
