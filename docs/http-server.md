@@ -100,6 +100,10 @@ A connection that is still sending a big response is not idle.
 It stays open as long as the client takes bytes.
 If the client takes nothing, the timeout closes the connection.
 
+A closed connection first sends the rest of its data.
+If the client takes nothing for one more timeout window, the server destroys the connection.
+This frees the socket, the data and the open file.
+
 ## Files and streamed responses
 
 The server sends a Symfony response in the way that fits its type.

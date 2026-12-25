@@ -207,6 +207,12 @@ final readonly class ServerWorker
             return;
         }
 
+        if ($connection->getStatus() === TcpConnection::STATUS_CLOSING) {
+            self::sweepClosingConnection($connection, $connection->context, $now, $connectionTimeout, $keepaliveTimeout);
+
+            return;
+        }
+
         $isSending = ($connection->context->streamSending ?? false) === true
             || $connection->getSendBufferQueueSize() > 0;
         if ($isSending && $connection->bytesWritten !== ($connection->context->lastBytesWritten ?? null)) {
@@ -230,6 +236,21 @@ final readonly class ServerWorker
         $timeout = $requestCompleted ? $keepaliveTimeout : $connectionTimeout;
         if ($timeout > 0 && $now - $lastActivity >= $timeout) {
             $connection->close();
+        }
+    }
+
+    private static function sweepClosingConnection(TcpConnection $connection, \stdClass $context, int $now, int $connectionTimeout, int $keepaliveTimeout): void
+    {
+        if ($connection->bytesWritten !== ($context->closingBytesWritten ?? null)) {
+            $context->closingBytesWritten = $connection->bytesWritten;
+            $context->closingProgressAt = $now;
+
+            return;
+        }
+
+        $timeout = ($context->requestCompleted ?? false) === true ? $keepaliveTimeout : $connectionTimeout;
+        if ($now - $context->closingProgressAt >= ($timeout ?: max($connectionTimeout, $keepaliveTimeout))) {
+            $connection->destroy();
         }
     }
 

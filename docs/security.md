@@ -249,6 +249,8 @@ The maximum idle time (in seconds) to keep a keep-alive connection open after th
 
 While a response is still being sent (for example a big file to a slow client), the timeout counts the time with no sent bytes, not the total time. A client that reads a few bytes between two sweeps keeps the connection open.
 
+A connection that the server closed can still have data to send. If the client takes no bytes for one more timeout window, the server destroys the connection. This frees the socket, the send buffer and the open file. If the applicable timeout is `0`, the other timeout sets the window.
+
 Default: `30` seconds. As with `connection_timeout`, enforcement uses the shared sweeper's interval rather than a dedicated timer for each connection. Set to `0` to disable the timeout: idle keep-alive connections are then never closed by the bundle.
 
 ### body_size_cap (per-server)
