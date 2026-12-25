@@ -118,3 +118,23 @@ Classes above 100:
 
 - **`anyPatternMatches()` builds `'/' . $pattern . '/'`, the same delimiter the old inline loops used.** The two old loops differed only in which side was the loop. Their result was "any pair matches", so they are equivalent to one double loop. The mutation run covers both directions.
 - **`dominantConstraint()` returns `(string) array_key_first($counts)`.** `array_count_values` turns numeric-string constraints such as `"1"` into int keys. The old code then compared `$constraint === $frameworkConstraint` with an int, so such a constraint would have fallen on the off-scheme side. The cast changes that only for a purely numeric Symfony constraint, which composer.json does not and realistically cannot hold (Symfony constraints are `^x.y` ranges). I note it rather than claim byte-identity for that input.
+
+## After the merge with master
+
+The branch was merged with a `master` that had moved 40 commits. The sections above describe the branch before that merge. These items changed:
+
+- `UPGRADE_EXCEPTIONS_NAMED_TYPE_PATTERNS` no longer exists. #1106 changed the `use` and `catch` matching on `master`, so one loop over three patterns is no longer enough. `checkUpgradeExceptionsReferencedNames()` now holds the regexes from `master` without a change and returns the names in the same order.
+- v0.33.0 released the first CHANGELOG entry of #1198, so stage 3 has its own entry under `[Unreleased]`.
+- The matrix-rewrite test now makes 43 assertions.
+- The stage 4 list changed:
+
+| Item | Before the merge | After the merge |
+|---|---|---|
+| `BinaryFileResponseStrategy::convert()` | not listed | 24 |
+| `StaticFilesMiddleware` (class) | not listed | 120 |
+| `SfxDownloader::removeExtractedEntries()` | 27 | 22 |
+| `Runner::warmUpCache()` | 22 | not above 20 |
+| `SfxDownloader` (class) | 150 | 147 |
+| `ProcessInspectorTest` (class) | 122 | 128 |
+
+The review compared the `master` and branch versions of both scripts on random input (700 roots and 40,000 changelogs) and found no difference.
