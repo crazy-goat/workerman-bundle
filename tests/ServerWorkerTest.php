@@ -1420,7 +1420,7 @@ final class ServerWorkerTest extends TestCase
         }
     }
 
-    public function testKeepaliveTimeoutClosesConnectionWhoseSendIsStalled(): void
+    public function testKeepaliveTimeoutDestroysConnectionWhoseSendIsStalled(): void
     {
         $eventLoop = new Select();
         $worker = $this->createStartedWorkerForTimerTests('ows-keepalive-stalled', 5, 1, $eventLoop);
@@ -1429,23 +1429,107 @@ final class ServerWorkerTest extends TestCase
         $this->bindConnectionToWorker($connection, $worker);
 
         try {
-            $onConnect = $worker->onConnect;
-            $onMessage = $worker->onMessage;
-            $this->assertNotNull($onConnect);
-            $this->assertNotNull($onMessage);
+            $fileHandleId = $this->startStalledDownload($worker, $connection);
 
-            $onConnect($connection);
-            $onMessage($connection, new Request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"));
-            $this->startBigFileDownload($connection);
-            $this->assertGreaterThan(0, $connection->getSendBufferQueueSize());
+            $this->runEventLoopFor($eventLoop, 5.5);
 
-            $this->runEventLoopFor($eventLoop, 3.5);
-
-            $this->assertContains($connection->getStatus(), [TcpConnection::STATUS_CLOSING, TcpConnection::STATUS_CLOSED]);
+            $this->assertConnectionWasDestroyed($worker, $connection, $fileHandleId);
         } finally {
             Timer::delAll();
             @fclose($peer);
         }
+    }
+
+    /**
+     * @return iterable<string, array{int, int}>
+     */
+    public static function provideTimeoutsForClosedConnection(): iterable
+    {
+        yield 'keepalive_timeout' => [5, 1];
+        yield 'keepalive_timeout turned off' => [1, 0];
+    }
+
+    #[DataProvider('provideTimeoutsForClosedConnection')]
+    public function testStalledConnectionClosedByTheApplicationIsDestroyed(int $connectionTimeout, int $keepaliveTimeout): void
+    {
+        $eventLoop = new Select();
+        $worker = $this->createStartedWorkerForTimerTests(
+            sprintf('ows-closing-stalled-%d-%d', $connectionTimeout, $keepaliveTimeout),
+            $connectionTimeout,
+            $keepaliveTimeout,
+            $eventLoop,
+        );
+
+        [$connection, $peer] = $this->createRealConnection($eventLoop);
+        $this->bindConnectionToWorker($connection, $worker);
+
+        try {
+            $fileHandleId = $this->startStalledDownload($worker, $connection);
+            $connection->close();
+
+            $this->runEventLoopFor($eventLoop, 3.5);
+
+            $this->assertConnectionWasDestroyed($worker, $connection, $fileHandleId);
+        } finally {
+            Timer::delAll();
+            @fclose($peer);
+        }
+    }
+
+    public function testClosedConnectionThatKeepsSendingIsNotDestroyed(): void
+    {
+        $eventLoop = new Select();
+        $worker = $this->createStartedWorkerForTimerTests('ows-closing-sending', 5, 1, $eventLoop);
+
+        [$connection, $peer] = $this->createRealConnection($eventLoop);
+        $this->bindConnectionToWorker($connection, $worker);
+        stream_set_blocking($peer, false);
+
+        try {
+            $this->startStalledDownload($worker, $connection);
+            $connection->close();
+
+            $eventLoop->repeat(0.2, static function () use ($peer): void {
+                for ($i = 0; $i < 8; ++$i) {
+                    fread($peer, 8192);
+                }
+            });
+
+            $this->runEventLoopFor($eventLoop, 3.5);
+
+            $this->assertSame(TcpConnection::STATUS_CLOSING, $connection->getStatus());
+        } finally {
+            $connection->destroy();
+            Timer::delAll();
+            @fclose($peer);
+        }
+    }
+
+    private function startStalledDownload(Worker $worker, TcpConnection $connection): int
+    {
+        $onConnect = $worker->onConnect;
+        $onMessage = $worker->onMessage;
+        $this->assertNotNull($onConnect);
+        $this->assertNotNull($onMessage);
+
+        $onConnect($connection);
+        $onMessage($connection, new Request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"));
+        $streamsBefore = get_resources('stream');
+        $this->startBigFileDownload($connection);
+        $this->assertGreaterThan(0, $connection->getSendBufferQueueSize());
+
+        $openedIds = array_keys(array_diff_key(get_resources('stream'), $streamsBefore));
+        $this->assertCount(1, $openedIds);
+
+        return $openedIds[0];
+    }
+
+    private function assertConnectionWasDestroyed(Worker $worker, TcpConnection $connection, int $fileHandleId): void
+    {
+        $this->assertSame(TcpConnection::STATUS_CLOSED, $connection->getStatus());
+        $this->assertNull($connection->context);
+        $this->assertArrayNotHasKey($connection->id, $worker->connections);
+        $this->assertArrayNotHasKey($fileHandleId, get_resources('stream'), 'the file handle of the download must be released');
     }
 
     public function testSlowSecondRequestGetsConnectionTimeoutNotKeepaliveTimeout(): void

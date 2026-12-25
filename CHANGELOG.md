@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The server now destroys a closed connection that still has data to send, after one more timeout window in which it could send no bytes. Before, a client that stopped reading a big download kept the socket, the send buffer and the file handle open until the worker stopped. A very slow client can now lose the end of a large response; a higher `keepalive_timeout` prevents this (#952)
 - A failed SFX extraction now removes only the files and directories that it created. Files that existed before stay, but they can have the new content. Thanks @rootsiemen (#1180)
 - The server now rejects a `local_cert` / `local_pk` pair that does not parse or does not match, with an error that names the files. Thanks @rootsiemen (#1183)
 - A non-2xx `BinaryFileResponse` (404, a 416 from a bad `Range`) now has an empty body and `Content-Length: 0` instead of the whole file. Thanks @rootsiemen (#1032)

@@ -247,7 +247,9 @@ Default: `120` seconds. Timeout checks run from a shared worker-level sweeper, s
 
 The maximum idle time (in seconds) to keep a keep-alive connection open after the previous request has been fully processed. If no new request arrives within this window, the connection is closed. This prevents idle connections from consuming worker capacity indefinitely.
 
-While a response is still being sent (for example a big file to a slow client), the timeout counts the time with no sent bytes, not the total time. A client that reads a few bytes between two sweeps keeps the connection open.
+While a response is still being sent (for example a big file to a slow client), the timeout counts the time in which the server could send no bytes, not the total time. The server can send more bytes only when the operating system has free space in the socket buffer. A client that reads slowly can thus leave a long gap between two writes, although it reads without a pause.
+
+A connection that the server closed can still have data to send. If the server can send no bytes for one more timeout window, it destroys the connection. This frees the socket, the send buffer and the open file. If the applicable timeout is `0`, the other timeout sets the window. A very slow client can lose the end of a large response. A higher `keepalive_timeout` prevents this.
 
 Default: `30` seconds. As with `connection_timeout`, enforcement uses the shared sweeper's interval rather than a dedicated timer for each connection. Set to `0` to disable the timeout: idle keep-alive connections are then never closed by the bundle.
 
