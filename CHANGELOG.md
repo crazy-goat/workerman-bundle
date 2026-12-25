@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A cut `StreamedResponse` no longer runs its callback to the end. The first refused chunk now stops the callback with an internal error, so a long generator no longer blocks the worker. See [http-server.md](docs/http-server.md#files-and-streamed-responses) (#955)
 - A failed SFX extraction now removes only the files and directories that it created. Files that existed before stay, but they can have the new content. Thanks @rootsiemen (#1180)
 - The server now rejects a `local_cert` / `local_pk` pair that does not parse or does not match, with an error that names the files. Thanks @rootsiemen (#1183)
 - A non-2xx `BinaryFileResponse` (404, a 416 from a bad `Range`) now has an empty body and `Content-Length: 0` instead of the whole file. Thanks @rootsiemen (#1032)

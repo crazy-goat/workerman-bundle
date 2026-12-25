@@ -694,8 +694,10 @@ final class StreamedResponseStrategyTest extends TestCase
         $logger->expects($this->once())->method('warning');
 
         try {
-            $streamedResponse = new StreamedResponse(static function (): void {
+            $loops = 0;
+            $streamedResponse = new StreamedResponse(static function () use (&$loops): void {
                 for ($i = 0; $i < 1024; ++$i) {
+                    ++$loops;
                     echo str_repeat('x', 8192);
                     flush();
                 }
@@ -704,6 +706,7 @@ final class StreamedResponseStrategyTest extends TestCase
             (new StreamedResponseStrategy(8192, $logger))->convert($streamedResponse, [], $connection, '1.1');
 
             $this->assertSame(TcpConnection::STATUS_CLOSED, $connection->getStatus());
+            $this->assertLessThan(1024, $loops, 'The callback stops after the refused chunk');
         } finally {
             @fclose($peer);
         }

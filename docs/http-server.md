@@ -120,6 +120,15 @@ A slow client cannot take data in between.
 If the send buffer of the connection is full (about 1 MB), the server stops the response and closes the connection.
 The client then sees a broken chunked body.
 The server writes a warning to the log.
+
+The server also stops your callback at the refused chunk.
+To do this, it throws an error from the output buffer, at your `echo` or `ob_flush()` call.
+Your `finally` blocks run.
+Do not catch this error.
+A `catch (\Throwable)` block that continues lets the callback run to the end, and the server drops the output.
+A single chunk of 4 MB or more (or of two times `response_chunk_size`, if that is more) does not stop the callback.
+A later, smaller chunk stops it.
+
 So do not stream a very big body to a client that can be slow, or send it with a file response.
 
 If your code throws an error in the middle of a streamed response, the headers are already sent.

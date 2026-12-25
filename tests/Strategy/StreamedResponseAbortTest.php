@@ -1,0 +1,267 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CrazyGoat\WorkermanBundle\Test\Strategy;
+
+use CrazyGoat\WorkermanBundle\Http\Response\Strategy\StreamedResponseStrategy;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
+use Symfony\Component\HttpFoundation\EventStreamResponse;
+use Symfony\Component\HttpFoundation\ServerEvent;
+use Symfony\Component\HttpFoundation\StreamedJsonResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Workerman\Connection\TcpConnection;
+
+final class StreamedResponseAbortTest extends TestCase
+{
+    private const ITEMS = 1000;
+
+    private int $produced = 0;
+
+    /** @var list<array{string, string}> */
+    private array $logs = [];
+
+    private int $level = 0;
+
+    protected function setUp(): void
+    {
+        $this->produced = 0;
+        $this->logs = [];
+        $this->level = ob_get_level();
+    }
+
+    /**
+     * @return iterable<string, array{\Closure(self): StreamedResponse, string}>
+     */
+    public static function longResponses(): iterable
+    {
+        yield 'echo and flush' => [static fn(self $test): StreamedResponse => new StreamedResponse(static function () use ($test): void {
+            foreach ($test->items() as $item) {
+                echo $item;
+                flush();
+            }
+        }), '1.1'];
+
+        yield 'ob_flush for each small item' => [static fn(self $test): StreamedResponse => new StreamedResponse(static function () use ($test): void {
+            foreach ($test->items(10) as $item) {
+                echo $item;
+                ob_flush();
+            }
+        }), '1.1'];
+
+        yield 'iterable of chunks on HTTP/1.0' => [static fn(self $test): StreamedResponse => new StreamedResponse($test->items()), '1.0'];
+
+        yield 'nested buffer of the application' => [static fn(self $test): StreamedResponse => new StreamedResponse(static function () use ($test): void {
+            foreach ($test->items() as $item) {
+                ob_start();
+                echo $item;
+                ob_end_flush();
+            }
+        }), '1.1'];
+
+        yield 'nested buffer that stays open' => [static fn(self $test): StreamedResponse => new StreamedResponse(static function () use ($test): void {
+            ob_start(null, 16384);
+            foreach ($test->items() as $item) {
+                echo $item;
+            }
+        }), '1.1'];
+
+        if (class_exists(StreamedJsonResponse::class)) {
+            yield 'StreamedJsonResponse' => [static fn(self $test): StreamedResponse => new StreamedJsonResponse(['rows' => $test->items()]), '1.1'];
+        }
+
+        if (class_exists(EventStreamResponse::class)) {
+            yield 'server-sent events' => [static fn(self $test): StreamedResponse => new EventStreamResponse(static function () use ($test): iterable {
+                foreach ($test->items() as $item) {
+                    yield new ServerEvent($item);
+                }
+            }), '1.1'];
+        }
+    }
+
+    /**
+     * @param \Closure(self): StreamedResponse $factory
+     */
+    #[DataProvider('longResponses')]
+    public function testRefusedChunkStopsTheCallback(\Closure $factory, string $protocolVersion): void
+    {
+        $this->assertSame('', $this->convert($factory($this), $protocolVersion));
+
+        $this->assertLessThan(10, $this->produced);
+        $this->assertCutAndQuiet();
+    }
+
+    public function testFinallyBlocksRunAndTheirOutputIsDropped(): void
+    {
+        $finished = false;
+        $output = $this->convert(new StreamedResponse(function () use (&$finished): void {
+            try {
+                foreach ($this->items() as $item) {
+                    echo $item;
+                }
+            } finally {
+                echo 'tail';
+                $finished = true;
+            }
+        }));
+
+        $this->assertTrue($finished);
+        $this->assertSame('', $output);
+        $this->assertCutAndQuiet();
+    }
+
+    public function testCallbackThatCatchesTheAbortDoesNotLeakOrGrowMemory(): void
+    {
+        $growth = 0;
+        $output = $this->convert(new StreamedResponse(function () use (&$growth): void {
+            $start = null;
+            foreach ($this->items() as $item) {
+                try {
+                    echo str_repeat($item, 8);
+                } catch (\Throwable) {
+                    $start = memory_get_usage();
+                }
+                if ($start !== null) {
+                    $growth = max($growth, memory_get_usage() - $start);
+                }
+            }
+        }));
+
+        $this->assertSame('', $output);
+        $this->assertSame(self::ITEMS, $this->produced);
+        $this->assertLessThan(16 * 1024 * 1024, $growth, '64 MB were written after the abort');
+        $this->assertCutAndQuiet();
+    }
+
+    public function testHugeChunkDelaysTheAbortAndDoesNotLeak(): void
+    {
+        $output = $this->convert(new StreamedResponse(function (): void {
+            echo str_repeat('x', 8 * 1024 * 1024);
+            echo str_repeat('x', 8 * 1024 * 1024);
+            foreach ($this->items() as $item) {
+                echo $item;
+            }
+        }));
+
+        $this->assertSame('', $output);
+        $this->assertLessThan(10, $this->produced);
+        $this->assertCutAndQuiet();
+    }
+
+    public function testExceptionThatWrapsTheAbortIsLoggedAsWarningAndNotThrown(): void
+    {
+        $this->convert(new StreamedResponse(function (): void {
+            try {
+                foreach ($this->items() as $item) {
+                    echo $item;
+                }
+            } catch (\Throwable $e) {
+                throw new \RuntimeException('wrapped', 0, $e);
+            }
+        }));
+
+        $this->assertSame(['warning', 'warning'], array_column($this->logs, 0));
+        $this->assertSame($this->level, ob_get_level());
+    }
+
+    public function testUnrelatedExceptionAfterACaughtAbortStillReachesTheCaller(): void
+    {
+        $response = new StreamedResponse(function (): void {
+            try {
+                foreach ($this->items() as $item) {
+                    echo $item;
+                }
+            } catch (\Throwable) {
+            }
+
+            throw new \RuntimeException('application bug');
+        });
+
+        try {
+            $this->convert($response);
+            $this->fail('The exception must reach the caller');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('application bug', $e->getMessage());
+        }
+
+        $this->assertSame($this->level, ob_get_level());
+    }
+
+    public function testNextResponseIsSentAfterAnAbort(): void
+    {
+        $this->convert(new StreamedResponse($this->items()));
+
+        $sent = '';
+        $connection = $this->createMock(TcpConnection::class);
+        $connection->method('send')->willReturnCallback(static function (string $data) use (&$sent): bool {
+            $sent .= $data;
+
+            return true;
+        });
+        $connection->expects($this->never())->method('destroy');
+
+        (new StreamedResponseStrategy())->convert(new StreamedResponse(static function (): void {
+            echo 'next';
+        }), [], $connection, '1.1');
+
+        $this->assertStringEndsWith("\r\n\r\n4\r\nnext\r\n0\r\n\r\n", $sent);
+        $this->assertSame($this->level, ob_get_level());
+    }
+
+    /**
+     * @return \Generator<int, string>
+     */
+    public function items(int $size = 8192): \Generator
+    {
+        for ($i = 0; $i < self::ITEMS; ++$i) {
+            ++$this->produced;
+
+            yield str_repeat('x', $size);
+        }
+    }
+
+    private function convert(StreamedResponse $response, string $protocolVersion = '1.1'): string
+    {
+        $sends = 0;
+        $connection = $this->createMock(TcpConnection::class);
+        $connection->method('send')->willReturnCallback(static function () use (&$sends): bool {
+            return ++$sends <= 2;
+        });
+        $connection->method('destroy')->willReturnCallback(function (): void {
+            $this->logs[] = ['destroy', ''];
+        });
+
+        $logger = new class (function (string $level, string $message): void {
+            $this->logs[] = [$level, $message];
+        }) extends AbstractLogger {
+            public function __construct(private readonly \Closure $record)
+            {
+            }
+
+            public function log(mixed $level, string|\Stringable $message, array $context = []): void
+            {
+                ($this->record)((string) $level, (string) $message);
+            }
+        };
+
+        ob_start();
+        try {
+            (new StreamedResponseStrategy(8192, $logger))->convert($response, [], $connection, $protocolVersion);
+        } finally {
+            $output = (string) ob_get_clean();
+        }
+
+        $this->logs = array_values(array_filter($this->logs, static fn(array $log): bool => $log[0] !== 'destroy'));
+
+        return $output;
+    }
+
+    private function assertCutAndQuiet(): void
+    {
+        $this->assertSame(['warning'], array_column($this->logs, 0));
+        $this->assertStringContainsString('Streamed response was cut', $this->logs[0][1]);
+        $this->assertSame($this->level, ob_get_level());
+    }
+}

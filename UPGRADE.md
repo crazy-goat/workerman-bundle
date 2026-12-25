@@ -630,7 +630,8 @@ WorkermanExceptionInterface
 ├── MiddlewareException (extends \InvalidArgumentException)
 │   ├── InvalidMiddlewareException
 │   └── StaticFileMiddlewareException
-└── NoResponseStrategyException (extends \LogicException)
+├── NoResponseStrategyException (extends \LogicException)
+└── StreamAbortedException (extends \Error)  # internal, do not catch it
 ```
 
 **Migration:** If you were catching `\LogicException` from cron expression instantiation, update to catch `InvalidCronExpressionException`:
