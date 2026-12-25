@@ -97,12 +97,16 @@ It closes a connection that is idle for too long:
 - A connection that has finished a request is closed after `keepalive_timeout`.
 
 A connection that is still sending a big response is not idle.
-It stays open as long as the client takes bytes.
-If the client takes nothing, the timeout closes the connection.
+It stays open as long as the server can send bytes.
+If the server can send no bytes for the timeout, it closes the connection.
 
 A closed connection first sends the rest of its data.
-If the client takes nothing for one more timeout window, the server destroys the connection.
+If the server can send no bytes for one more timeout window, it destroys the connection.
 This frees the socket, the data and the open file.
+
+The server can send more bytes only when the operating system has free space in the socket buffer.
+A very slow client can thus lose the end of a large response.
+A higher `keepalive_timeout` prevents this.
 
 ## Files and streamed responses
 

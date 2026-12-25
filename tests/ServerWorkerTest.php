@@ -1490,7 +1490,9 @@ final class ServerWorkerTest extends TestCase
             $connection->close();
 
             $eventLoop->repeat(0.2, static function () use ($peer): void {
-                fread($peer, 8192);
+                for ($i = 0; $i < 8; ++$i) {
+                    fread($peer, 8192);
+                }
             });
 
             $this->runEventLoopFor($eventLoop, 3.5);
