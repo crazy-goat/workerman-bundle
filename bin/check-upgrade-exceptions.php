@@ -5,12 +5,6 @@ declare(strict_types=1);
 const UPGRADE_EXCEPTIONS_DIR_REL = 'src/Exception';
 const UPGRADE_EXCEPTIONS_FILE = 'UPGRADE.md';
 
-const UPGRADE_EXCEPTIONS_NAMED_TYPE_PATTERNS = [
-    '/^\h*use\s+(?!function\s|const\s)((?:[A-Za-z_][A-Za-z0-9_]*\\\\)*[A-Za-z_][A-Za-z0-9_]*Exception)\s*;/m',
-    '/\bcatch\s*\(\s*(\\\\?[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*Exception)\b/',
-    '/\bnew\s+(\\\\?[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*Exception)\s*\(/',
-];
-
 /**
  * @param list<string> $argv
  * @return array{root: string}
@@ -197,15 +191,30 @@ function checkUpgradeExceptionsParseNamedTypes(string $path): array
         }
     }
 
-    foreach (UPGRADE_EXCEPTIONS_NAMED_TYPE_PATTERNS as $pattern) {
-        if (preg_match_all($pattern, $scope, $found)) {
-            foreach ($found[1] as $name) {
-                checkUpgradeExceptionsAddNamedType($names, $name);
-            }
-        }
+    foreach (checkUpgradeExceptionsReferencedNames($scope) as $name) {
+        checkUpgradeExceptionsAddNamedType($names, $name);
     }
 
     return $names;
+}
+
+/**
+ * @return list<string>
+ */
+function checkUpgradeExceptionsReferencedNames(string $scope): array
+{
+    preg_match_all('/^\h*use\s+(?!function\s|const\s)((?:[A-Za-z_][A-Za-z0-9_]*\\\\)*[A-Za-z_][A-Za-z0-9_]*Exception)(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?\s*;/m', $scope, $uses);
+    preg_match_all('/\bcatch\s*\(([^)]*)\)/', $scope, $catchGroups);
+    preg_match_all('/\bnew\s+(\\\\?[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*Exception)\s*\(/', $scope, $news);
+
+    $caught = [];
+
+    foreach ($catchGroups[1] as $group) {
+        preg_match_all('/(\\\\?[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*Exception)\b/', $group, $catches);
+        $caught = [...$caught, ...$catches[1]];
+    }
+
+    return [...$uses[1], ...$caught, ...$news[1]];
 }
 
 function checkUpgradeExceptionsNamedTypeScope(string $source): string
@@ -238,7 +247,16 @@ function checkUpgradeExceptionsNamedTypeScope(string $source): string
  */
 function checkUpgradeExceptionsAddNamedType(array &$names, string $name): void
 {
-    if (str_starts_with(ltrim($name), '\\')) {
+    $qualified = ltrim(trim($name), '\\');
+    $separator = strrpos($qualified, '\\');
+
+    if ($separator !== false) {
+        $namespace = substr($qualified, 0, $separator);
+
+        if ($namespace !== 'CrazyGoat\\WorkermanBundle' && !str_starts_with($namespace, 'CrazyGoat\\WorkermanBundle\\')) {
+            return;
+        }
+    } elseif (str_starts_with(ltrim($name), '\\')) {
         return;
     }
 

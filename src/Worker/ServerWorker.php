@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
+use CrazyGoat\WorkermanBundle\Http\EarlyHints;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
@@ -26,6 +27,7 @@ use Workerman\Worker;
  *     processes?: int|null,
  *     reuse_port?: bool,
  *     body_size_cap?: int|null,
+ *     early_hints?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
  *     serve_files?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
@@ -127,6 +129,7 @@ final readonly class ServerWorker
     {
         return function (Worker $worker) use ($connectionTimeout, $kernelFactory, $keepaliveTimeout, $serverConfig): void {
             Http::requestClass(Request::class);
+            EarlyHints::configure($serverConfig['early_hints'] ?? false);
 
             $this->armIdleConnectionSweeper($worker, $connectionTimeout, $keepaliveTimeout);
 
@@ -316,6 +319,40 @@ final readonly class ServerWorker
         if (!is_readable($key)) {
             throw new \InvalidArgumentException(
                 sprintf('SSL private key file is not readable: %s', $key),
+            );
+        }
+
+        $certContents = file_get_contents($cert);
+        if ($certContents === false) {
+            throw new \InvalidArgumentException(
+                sprintf('SSL certificate file could not be read: %s', $cert),
+            );
+        }
+
+        $x509 = @\openssl_x509_read($certContents);
+        if ($x509 === false) {
+            throw new \InvalidArgumentException(
+                sprintf('SSL certificate is not a valid X.509 certificate: %s', $cert),
+            );
+        }
+
+        $keyContents = file_get_contents($key);
+        if ($keyContents === false) {
+            throw new \InvalidArgumentException(
+                sprintf('SSL private key file could not be read: %s', $key),
+            );
+        }
+
+        $privateKey = \openssl_pkey_get_private($keyContents);
+        if ($privateKey === false) {
+            throw new \InvalidArgumentException(
+                sprintf('SSL private key is not a valid private key: %s', $key),
+            );
+        }
+
+        if (!\openssl_x509_check_private_key($x509, $privateKey)) {
+            throw new \InvalidArgumentException(
+                sprintf('SSL certificate and private key do not match: %s and %s', $cert, $key),
             );
         }
 

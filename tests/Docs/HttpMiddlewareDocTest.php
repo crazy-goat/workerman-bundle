@@ -54,7 +54,7 @@ final class HttpMiddlewareDocTest extends TestCase
         $page = DocsHelper::read(self::MIDDLEWARES);
         $source = DocsHelper::read('src/Middleware/StaticFilesMiddleware.php');
 
-        preg_match_all("/->header\\('([A-Za-z-]+)', (?:'([^']+)'|\\$)/", $source, $matches, PREG_SET_ORDER);
+        preg_match_all("/'([A-Z][A-Za-z-]+)' => (?:'([^']+)'|\\$)/", $source, $matches, PREG_SET_ORDER);
         self::assertNotEmpty($matches, 'The middleware sets no header any more: update this test and the page.');
 
         foreach ($matches as $match) {

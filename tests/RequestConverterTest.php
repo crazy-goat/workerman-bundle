@@ -14,6 +14,7 @@ use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\HttpFoundation\Response;
 use Workerman\Worker;
 
 #[CoversClass(\CrazyGoat\WorkermanBundle\DTO\RequestConverter::class)]
@@ -291,9 +292,71 @@ final class RequestConverterTest extends TestCase
         }
     }
 
+    public function testNestedFileFieldLeavesThrowFileUploadValidationException(): void
+    {
+        $tmpFile = $this->createTempFile('test content');
+
+        $buffer = "POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=x\r\n\r\n";
+        $rawRequest = $this->createRequestWithFiles($buffer, [
+            'f' => [
+                'name' => ['x' => 'a.txt'],
+                'tmp_name' => ['x' => $tmpFile],
+                'type' => ['x' => 'text/plain'],
+                'size' => ['x' => 5],
+                'error' => ['x' => 0],
+            ],
+        ]);
+
+        try {
+            RequestConverter::toSymfonyRequest($rawRequest);
+            $this->fail('Expected FileUploadValidationException');
+        } catch (FileUploadValidationException $e) {
+            $this->assertInstanceOf(ClientInputExceptionInterface::class, $e);
+            $this->assertStringContainsString('must be a string', $e->getMessage());
+        }
+    }
+
+    public function testNonIntegerFileErrorFieldThrowsFileUploadValidationException(): void
+    {
+        $tmpFile = $this->createTempFile('test content');
+
+        $buffer = "POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=x\r\n\r\n";
+        $rawRequest = $this->createRequestWithFiles($buffer, [
+            'f' => [
+                'name' => 'a.txt',
+                'tmp_name' => $tmpFile,
+                'type' => 'text/plain',
+                'size' => 5,
+                'error' => ['x' => 0],
+            ],
+        ]);
+
+        try {
+            RequestConverter::toSymfonyRequest($rawRequest);
+            $this->fail('Expected FileUploadValidationException');
+        } catch (FileUploadValidationException $e) {
+            $this->assertInstanceOf(ClientInputExceptionInterface::class, $e);
+            $this->assertStringContainsString('must be an integer', $e->getMessage());
+        }
+    }
+
     public function testControlByteInHeaderThrowsMalformedRequestException(): void
     {
         $buffer = "GET /boom HTTP/1.1\r\nHost: x\r\nX-A: \x01\r\n\r\n";
+        $rawRequest = new Request($buffer);
+
+        try {
+            RequestConverter::toSymfonyRequest($rawRequest);
+            $this->fail('Expected MalformedRequestException');
+        } catch (MalformedRequestException $e) {
+            $this->assertInstanceOf(ClientInputExceptionInterface::class, $e);
+            $this->assertStringContainsString('control characters', $e->getMessage());
+        }
+    }
+
+    public function testControlByteInHeaderNameThrowsMalformedRequestException(): void
+    {
+        $buffer = "GET /boom HTTP/1.1\r\nHost: x\r\nX-Foo\x01: injected\r\n\r\n";
         $rawRequest = new Request($buffer);
 
         try {
@@ -666,6 +729,70 @@ final class RequestConverterTest extends TestCase
         $this->assertNull($symfonyRequest->server->get('HTTP_CONTENT_TYPE'));
         $this->assertNull($symfonyRequest->server->get('HTTP_CONTENT_LENGTH'));
         $this->assertNull($symfonyRequest->server->get('HTTP_CONTENT_MD5'));
+    }
+
+    public function testPostWithHeadMethodOverrideKeepsRealPostMethod(): void
+    {
+        $buffer = "POST /test HTTP/1.1\r\n";
+        $buffer .= "Host: localhost\r\n";
+        $buffer .= "X-HTTP-Method-Override: HEAD\r\n";
+        $buffer .= "Content-Length: 0\r\n";
+        $buffer .= "\r\n";
+
+        $rawRequest = new Request($buffer);
+        $symfonyRequest = RequestConverter::toSymfonyRequest($rawRequest);
+
+        $this->assertSame('POST', $symfonyRequest->getMethod());
+        $this->assertSame('POST', $symfonyRequest->getRealMethod());
+        $this->assertNull($symfonyRequest->headers->get('X-HTTP-Method-Override'));
+
+        $response = new Response('HELLO WORLD', Response::HTTP_OK, ['Content-Length' => '11']);
+        $response->prepare($symfonyRequest);
+
+        $this->assertSame('HELLO WORLD', $response->getContent());
+    }
+
+    public function testPostWithLowercaseHeadMethodOverrideKeepsRealPostMethod(): void
+    {
+        $buffer = "POST /test HTTP/1.1\r\n";
+        $buffer .= "Host: localhost\r\n";
+        $buffer .= "X-HTTP-Method-Override: head\r\n";
+        $buffer .= "Content-Length: 0\r\n";
+        $buffer .= "\r\n";
+
+        $rawRequest = new Request($buffer);
+        $symfonyRequest = RequestConverter::toSymfonyRequest($rawRequest);
+
+        $this->assertSame('POST', $symfonyRequest->getMethod());
+    }
+
+    public function testPostWithPutMethodOverrideStillHonoured(): void
+    {
+        $buffer = "POST /test HTTP/1.1\r\n";
+        $buffer .= "Host: localhost\r\n";
+        $buffer .= "X-HTTP-Method-Override: PUT\r\n";
+        $buffer .= "Content-Length: 0\r\n";
+        $buffer .= "\r\n";
+
+        $rawRequest = new Request($buffer);
+        $symfonyRequest = RequestConverter::toSymfonyRequest($rawRequest);
+
+        $this->assertSame('PUT', $symfonyRequest->getMethod());
+        $this->assertSame('POST', $symfonyRequest->getRealMethod());
+        $this->assertSame('PUT', $symfonyRequest->headers->get('X-HTTP-Method-Override'));
+    }
+
+    public function testGenuineHeadRequestKeepsHeadMethod(): void
+    {
+        $buffer = "HEAD /test HTTP/1.1\r\n";
+        $buffer .= "Host: localhost\r\n";
+        $buffer .= "\r\n";
+
+        $rawRequest = new Request($buffer);
+        $symfonyRequest = RequestConverter::toSymfonyRequest($rawRequest);
+
+        $this->assertSame('HEAD', $symfonyRequest->getMethod());
+        $this->assertSame('HEAD', $symfonyRequest->getRealMethod());
     }
 
     public function testServerProtocolHasHttpPrefix(): void
@@ -1725,6 +1852,79 @@ final class RequestConverterTest extends TestCase
         $this->assertTrue($result['isFormData']);
     }
 
+    public function testDetectFormDataWithBoundaryOnNonMultipartContentType(): void
+    {
+        $result = $this->callPrivateStaticMethod('detectFormData', ['application/json; boundary=----b']);
+
+        $this->assertTrue($result['isMultipart']);
+        $this->assertTrue($result['isFormData']);
+    }
+
+    public function testDetectFormDataWithQuotedBoundaryOnNonMultipartContentType(): void
+    {
+        $result = $this->callPrivateStaticMethod('detectFormData', ['application/json; boundary="----b"']);
+
+        $this->assertTrue($result['isMultipart']);
+        $this->assertTrue($result['isFormData']);
+    }
+
+    public function testDetectFormDataWithEmptyBoundaryIsNotMultipart(): void
+    {
+        $result = $this->callPrivateStaticMethod('detectFormData', ['application/json; boundary=']);
+
+        $this->assertFalse($result['isMultipart']);
+        $this->assertFalse($result['isFormData']);
+    }
+
+    #[DataProvider('multipartBoundaryVariants')]
+    public function testJsonBodyFollowsWorkermanMultipartDetection(string $parameter): void
+    {
+        $body = '{"note":"hello"}';
+        $buffer = "POST /test HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json; {$parameter}\r\n"
+            . 'Content-Length: ' . \strlen($body) . "\r\n\r\n" . $body;
+        $request = new Request($buffer);
+        $workermanParsedJson = $request->post('note') === 'hello';
+
+        $symfonyRequest = RequestConverter::toSymfonyRequest($request);
+
+        $this->assertSame($workermanParsedJson ? $body : '', $symfonyRequest->getContent());
+        $this->assertSame([], $symfonyRequest->request->all());
+    }
+
+    /** @return iterable<string, array<string>> */
+    public static function multipartBoundaryVariants(): iterable
+    {
+        yield 'uppercase parameter' => ['BOUNDARY=example'];
+        yield 'empty quoted boundary' => ['boundary=""'];
+    }
+
+    public function testNonMultipartContentTypeWithBoundaryIsConvertedAsMultipart(): void
+    {
+        $buffer = $this->createMultipartRequest(
+            boundary: 'TestBoundaryJson',
+            fields: [
+                [
+                    'name' => 'note',
+                    'content' => 'hello',
+                ],
+                [
+                    'name' => 'test_file',
+                    'filename' => 'test.txt',
+                    'content' => 'test content',
+                ],
+            ],
+            contentType: 'application/json',
+        );
+
+        $rawRequest = new Request($buffer);
+        $symfonyRequest = RequestConverter::toSymfonyRequest($rawRequest);
+
+        $this->assertTrue($symfonyRequest->files->has('test_file'));
+        $this->assertSame('hello', $symfonyRequest->request->get('note'));
+        $this->assertSame('', $symfonyRequest->getContent());
+        $this->assertSame('application/json; boundary=TestBoundaryJson', $symfonyRequest->headers->get('Content-Type'));
+    }
+
     public function testBuildServerBagWithConnection(): void
     {
         $buffer = "GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n";
@@ -1820,16 +2020,20 @@ final class RequestConverterTest extends TestCase
     }
 
     /**
-     * @param array<int, array{name: string, filename: string, content: string}> $fields
+     * @param array<int, array{name: string, filename?: string, content: string}> $fields
      */
-    private function createMultipartRequest(string $boundary, array $fields): string
+    private function createMultipartRequest(string $boundary, array $fields, string $contentType = 'multipart/form-data'): string
     {
         $body = '';
 
         foreach ($fields as $field) {
             $body .= "--{$boundary}\r\n";
-            $body .= "Content-Disposition: form-data; name=\"{$field['name']}\"; filename=\"{$field['filename']}\"\r\n";
-            $body .= "Content-Type: text/plain\r\n\r\n";
+            if (isset($field['filename'])) {
+                $body .= "Content-Disposition: form-data; name=\"{$field['name']}\"; filename=\"{$field['filename']}\"\r\n";
+                $body .= "Content-Type: text/plain\r\n\r\n";
+            } else {
+                $body .= "Content-Disposition: form-data; name=\"{$field['name']}\"\r\n\r\n";
+            }
             $body .= $field['content'] . "\r\n";
         }
 
@@ -1837,7 +2041,7 @@ final class RequestConverterTest extends TestCase
 
         $buffer = "POST /test HTTP/1.1\r\n";
         $buffer .= "Host: localhost\r\n";
-        $buffer .= "Content-Type: multipart/form-data; boundary={$boundary}\r\n";
+        $buffer .= "Content-Type: {$contentType}; boundary={$boundary}\r\n";
         $buffer .= 'Content-Length: ' . strlen($body) . "\r\n";
         $buffer .= "\r\n";
 

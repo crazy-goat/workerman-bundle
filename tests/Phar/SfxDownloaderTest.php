@@ -681,6 +681,111 @@ final class SfxDownloaderTest extends TestCase
     }
 
     #[RequiresPhpExtension('zip')]
+    public function testExtractZipPreservesPreExistingFileOnMidExtractionFailure(): void
+    {
+        $outside = sys_get_temp_dir() . '/sfx-outside-' . uniqid();
+        mkdir($outside, 0755, true);
+        $this->cleanupDirs[] = $outside;
+
+        if (!@symlink($outside, $this->tempDir . '/sub')) {
+            self::markTestSkipped('symlink() is not available on this platform.');
+        }
+
+        file_put_contents($this->tempDir . '/phpmicro.sfx', 'old-binary');
+
+        $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
+        $this->createZipWithEntry($zipPath, [
+            'phpmicro.sfx' => 'new-content',
+            'sub/evil.bin' => 'escaped-content',
+        ]);
+
+        try {
+            (new SfxDownloader())->fetch(
+                'https://example.invalid/phpmicro.sfx.zip',
+                $this->tempDir,
+            );
+            self::fail('Expected a RuntimeException for the escaping zip entry.');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('resolves outside the destination directory', $e->getMessage());
+        }
+
+        self::assertFileDoesNotExist($zipPath);
+
+        self::assertFileExists($this->tempDir . '/phpmicro.sfx');
+        self::assertTrue(is_link($this->tempDir . '/sub'));
+    }
+
+    #[RequiresPhpExtension('zip')]
+    public function testExtractZipPreservesPreExistingEmptyDirectoryOnMidExtractionFailure(): void
+    {
+        $outside = sys_get_temp_dir() . '/sfx-outside-' . uniqid();
+        mkdir($outside, 0755, true);
+        $this->cleanupDirs[] = $outside;
+
+        if (!@symlink($outside, $this->tempDir . '/sub')) {
+            self::markTestSkipped('symlink() is not available on this platform.');
+        }
+
+        mkdir($this->tempDir . '/emptydir', 0755, true);
+
+        $zipPath = $this->tempDir . '/phpmicro.sfx.zip';
+        $zip = new \ZipArchive();
+        if ($zip->open($zipPath, \ZipArchive::CREATE) !== true) {
+            throw new \RuntimeException('Failed to create test zip: ' . $zipPath);
+        }
+        $zip->addEmptyDir('emptydir');
+        $zip->addFromString('standalone.bin', 'standalone-content');
+        $zip->addFromString('sub/evil.bin', 'escaped-content');
+        $zip->close();
+
+        try {
+            (new SfxDownloader())->fetch(
+                'https://example.invalid/phpmicro.sfx.zip',
+                $this->tempDir,
+            );
+            self::fail('Expected a RuntimeException for the escaping zip entry.');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('resolves outside the destination directory', $e->getMessage());
+        }
+
+        self::assertFileDoesNotExist($zipPath);
+
+        self::assertFileDoesNotExist($this->tempDir . '/standalone.bin');
+        self::assertDirectoryExists($this->tempDir . '/emptydir');
+        self::assertTrue(is_link($this->tempDir . '/sub'));
+    }
+
+    #[RequiresPhpExtension('zip')]
+    public function testExtractZipPreservesPreExistingDirectoryWhenNoSfxEntryFound(): void
+    {
+        mkdir($this->tempDir . '/subdir', 0755, true);
+
+        $zipPath = $this->tempDir . '/orphan.sfx.zip';
+        $zip = new \ZipArchive();
+        if ($zip->open($zipPath, \ZipArchive::CREATE) !== true) {
+            throw new \RuntimeException('Failed to create test zip: ' . $zipPath);
+        }
+        $zip->addEmptyDir('subdir');
+        $zip->addEmptyDir('subdir/nested');
+        $zip->close();
+
+        try {
+            (new SfxDownloader())->fetch(
+                'https://example.invalid/orphan.sfx.zip',
+                $this->tempDir,
+            );
+            self::fail('Expected SfxExtractionException for an archive with no usable entry.');
+        } catch (SfxExtractionException $e) {
+            self::assertStringContainsString('Could not locate extracted SFX file', $e->getMessage());
+        }
+
+        self::assertFileDoesNotExist($zipPath);
+
+        self::assertDirectoryExists($this->tempDir . '/subdir');
+        self::assertDirectoryDoesNotExist($this->tempDir . '/subdir/nested');
+    }
+
+    #[RequiresPhpExtension('zip')]
     public function testExtractZipRollsBackEntriesWhenLaterEntryCannotBeExtracted(): void
     {
         $dir = $this->tempDir . '/dest';
@@ -702,10 +807,10 @@ final class SfxDownloaderTest extends TestCase
         }
 
         try {
-            @(new SfxDownloader())->fetch(
+            $this->runWithoutWarningLeak(fn(): string => (new SfxDownloader())->fetch(
                 'https://example.invalid/phpmicro.sfx.zip',
                 $dir,
-            );
+            ));
             self::fail('Expected a RuntimeException when the third entry cannot be extracted.');
         } catch (\RuntimeException $e) {
             self::assertStringContainsString('Failed to extract entry "blocked/third.bin"', $e->getMessage());
@@ -722,7 +827,63 @@ final class SfxDownloaderTest extends TestCase
     }
 
     #[RequiresPhpExtension('zip')]
-    public function testExtractZipLogsWarningWhenRollbackCannotRemoveExtractedFile(): void
+    public function testExtractZipRollsBackAndRemovesArchiveUnderThrowingErrorHandler(): void
+    {
+        $dir = $this->tempDir . '/dest';
+        mkdir($dir, 0755, true);
+        file_put_contents($dir . '/blocked', 'pre-existing file, not a directory');
+
+        $zipPath = $dir . '/phpmicro.sfx.zip';
+        $this->createZipWithEntry($zipPath, [
+            'good.bin' => 'good-content',
+            'blocked/third.bin' => 'third-content',
+        ]);
+
+        set_error_handler(static function (int $errno, string $errstr): bool {
+            throw new \ErrorException($errstr, 0, $errno);
+        });
+        try {
+            (new SfxDownloader())->fetch(
+                'https://example.invalid/phpmicro.sfx.zip',
+                $dir,
+            );
+            self::fail('Expected an exception when the second entry cannot be extracted.');
+        } catch (\ErrorException $e) {
+            self::assertStringContainsString('blocked/third.bin', $e->getMessage());
+        } finally {
+            restore_error_handler();
+        }
+
+        self::assertFileDoesNotExist($zipPath);
+        self::assertFileDoesNotExist($dir . '/good.bin');
+        self::assertSame('pre-existing file, not a directory', file_get_contents($dir . '/blocked'));
+    }
+
+    /**
+     * @param callable(): mixed $call
+     */
+    private function runWithoutWarningLeak(callable $call): void
+    {
+        $warningEmitted = false;
+        set_error_handler(static function (int $errno) use (&$warningEmitted): bool {
+            if ((error_reporting() & $errno) === 0) {
+                return true;
+            }
+
+            $warningEmitted = true;
+
+            return true;
+        });
+        try {
+            $call();
+        } finally {
+            restore_error_handler();
+            self::assertFalse($warningEmitted, 'fetch() must not leak a PHP warning; the extraction failure is reported through the exception.');
+        }
+    }
+
+    #[RequiresPhpExtension('zip')]
+    public function testExtractZipPreservesPreExistingFileWhenLaterEntryCannotBeExtracted(): void
     {
         $dir = $this->tempDir . '/dest';
         $locked = $dir . '/locked';
@@ -742,17 +903,17 @@ final class SfxDownloaderTest extends TestCase
         if (is_writable($locked) || is_writable($blocked)) {
             chmod($locked, 0755);
             chmod($blocked, 0755);
-            self::markTestSkipped('Cannot simulate a failed cleanup: the directory stays writable (running as root?).');
+            self::markTestSkipped('Cannot simulate a failed extraction: the directory stays writable (running as root?).');
         }
 
         $logFile = $this->tempDir . '/error.log';
         ini_set('error_log', $logFile);
         try {
             try {
-                @(new SfxDownloader())->fetch(
+                $this->runWithoutWarningLeak(fn(): string => (new SfxDownloader())->fetch(
                     'https://example.invalid/phpmicro.sfx.zip',
                     $dir,
-                );
+                ));
                 self::fail('Expected a RuntimeException when the second entry cannot be extracted.');
             } catch (\RuntimeException $e) {
                 self::assertStringContainsString('Failed to extract entry "blocked/newfile.bin"', $e->getMessage());
@@ -764,18 +925,20 @@ final class SfxDownloaderTest extends TestCase
         }
 
         $logContent = @file_get_contents($logFile);
-        self::assertIsString($logContent, 'Failed to read error_log capture file.');
-        self::assertStringContainsString(
-            sprintf('Unable to remove extracted file "%s"', $locked . '/goodfile.bin'),
-            $logContent,
-            'The error_log should contain the cleanup warning for the file that stayed on disk.',
-        );
+        if (is_string($logContent)) {
+            self::assertStringNotContainsString(
+                sprintf('Unable to remove extracted file "%s"', $locked . '/goodfile.bin'),
+                $logContent,
+                'Rollback must not attempt to remove a pre-existing file, so no cleanup warning may be logged for it.',
+            );
+        }
 
         self::assertFileExists($locked . '/goodfile.bin');
+        self::assertFileDoesNotExist($blocked . '/newfile.bin');
     }
 
     #[RequiresPhpExtension('zip')]
-    public function testExtractZipLogsWarningWhenRollbackCannotRemoveExtractedDirectory(): void
+    public function testExtractZipPreservesPreExistingEmptyDirectoryWhenLaterEntryCannotBeExtracted(): void
     {
         $dir = $this->tempDir . '/dest';
         $locked = $dir . '/locked';
@@ -797,17 +960,17 @@ final class SfxDownloaderTest extends TestCase
         if (is_writable($locked) || is_writable($blocked)) {
             chmod($locked, 0755);
             chmod($blocked, 0755);
-            self::markTestSkipped('Cannot simulate a failed cleanup: the directory stays writable (running as root?).');
+            self::markTestSkipped('Cannot simulate a failed extraction: the directory stays writable (running as root?).');
         }
 
         $logFile = $this->tempDir . '/error.log';
         ini_set('error_log', $logFile);
         try {
             try {
-                @(new SfxDownloader())->fetch(
+                $this->runWithoutWarningLeak(fn(): string => (new SfxDownloader())->fetch(
                     'https://example.invalid/phpmicro.sfx.zip',
                     $dir,
-                );
+                ));
                 self::fail('Expected a RuntimeException when the second entry cannot be extracted.');
             } catch (\RuntimeException $e) {
                 self::assertStringContainsString('Failed to extract entry "blocked/newfile.bin"', $e->getMessage());
@@ -819,18 +982,20 @@ final class SfxDownloaderTest extends TestCase
         }
 
         $logContent = @file_get_contents($logFile);
-        self::assertIsString($logContent, 'Failed to read error_log capture file.');
-        self::assertStringContainsString(
-            sprintf('Unable to remove extracted directory "%s"', $locked . '/empty'),
-            $logContent,
-            'The error_log should contain the cleanup warning for the empty directory that stayed on disk.',
-        );
+        if (is_string($logContent)) {
+            self::assertStringNotContainsString(
+                sprintf('Unable to remove extracted directory "%s"', $locked . '/empty'),
+                $logContent,
+                'Rollback must not attempt to remove a pre-existing directory, so no cleanup warning may be logged for it.',
+            );
+        }
 
         self::assertDirectoryExists($locked . '/empty');
+        self::assertFileDoesNotExist($blocked . '/newfile.bin');
     }
 
     #[RequiresPhpExtension('zip')]
-    public function testExtractZipLogsWarningWhenRollbackCannotRemoveExtractedSymlink(): void
+    public function testExtractZipPreservesPreExistingSymlinkWhenLaterEntryCannotBeExtracted(): void
     {
         $dir = $this->tempDir . '/dest';
         $locked = $dir . '/locked';
@@ -853,17 +1018,17 @@ final class SfxDownloaderTest extends TestCase
         if (is_writable($locked) || is_writable($blocked)) {
             chmod($locked, 0755);
             chmod($blocked, 0755);
-            self::markTestSkipped('Cannot simulate a failed cleanup: the directory stays writable (running as root?).');
+            self::markTestSkipped('Cannot simulate a failed extraction: the directory stays writable (running as root?).');
         }
 
         $logFile = $this->tempDir . '/error.log';
         ini_set('error_log', $logFile);
         try {
             try {
-                @(new SfxDownloader())->fetch(
+                $this->runWithoutWarningLeak(fn(): string => (new SfxDownloader())->fetch(
                     'https://example.invalid/phpmicro.sfx.zip',
                     $dir,
-                );
+                ));
                 self::fail('Expected a RuntimeException when the second entry cannot be extracted.');
             } catch (\RuntimeException $e) {
                 self::assertStringContainsString('Failed to extract entry "blocked/newfile.bin"', $e->getMessage());
@@ -875,14 +1040,18 @@ final class SfxDownloaderTest extends TestCase
         }
 
         $logContent = @file_get_contents($logFile);
-        self::assertIsString($logContent, 'Failed to read error_log capture file.');
-        self::assertStringContainsString(
-            sprintf('Unable to remove extracted symlink "%s"', $locked . '/link.bin'),
-            $logContent,
-            'The error_log should contain the cleanup warning for the symlink that stayed on disk.',
-        );
+        if (is_string($logContent)) {
+            self::assertStringNotContainsString(
+                sprintf('Unable to remove extracted symlink "%s"', $locked . '/link.bin'),
+                $logContent,
+                'Rollback must not attempt to remove a pre-existing symlink, so no cleanup warning may be logged for it.',
+            );
+        }
 
         self::assertTrue(is_link($locked . '/link.bin'));
+        self::assertSame('../real.bin', readlink($locked . '/link.bin'));
+        self::assertFileExists($dir . '/real.bin');
+        self::assertFileDoesNotExist($blocked . '/newfile.bin');
     }
 
     public function testWriteStreamThrowsWhenWriteIsShort(): void

@@ -910,9 +910,8 @@ final class SymfonyControllerTest extends TestCase
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects($this->exactly(2))->method('error')->with(
             'Failed to reset services',
-            $this->callback(static fn(array $context): bool => $context['exception'] === 'reset failed'
-                && $context['file'] === $exception->getFile()
-                && $context['line'] === $exception->getLine()),
+            $this->callback(static fn(array $context): bool => $context['exception'] === $exception
+                && !isset($context['file'], $context['line'])),
         );
 
         $kernel = new TestNonTerminableKernel(new SymfonyResponse('OK'), $container);

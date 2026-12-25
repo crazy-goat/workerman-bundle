@@ -157,7 +157,7 @@ workerman:
 The build command creates a PHAR archive containing your entire Symfony application (source, vendor, config). The embedded stub:
 
 1. Detects the runtime directory (outside the PHAR)
-2. Sets `APP_CACHE_DIR` and `APP_LOG_DIR` to writable paths
+2. Publishes `APP_CACHE_DIR` and `APP_LOG_DIR` to `$_SERVER`, `$_ENV` and `getenv()` (a value you already set wins), pointing at writable paths
 3. Creates `var/cache`, `var/log`, `var/run` directories with restrictive permissions (0700)
 4. Loads `.env` from outside the PHAR (if present)
 5. Boots Symfony Console for full CLI access
@@ -170,6 +170,8 @@ Builds on top of PHAR mode by concatenating:
 ```
 
 The `phpmicro.sfx` is a static PHP interpreter. It's downloaded automatically from `https://download.workerman.net/php/php{VERSION}.micro.sfx`, or you can provide a local file via `--sfx-file` option.
+
+If the extraction of a downloaded archive fails, the bundle removes only the files that the extraction created. Files that existed before stay, but they can have the new content.
 
 ### Writable Paths
 

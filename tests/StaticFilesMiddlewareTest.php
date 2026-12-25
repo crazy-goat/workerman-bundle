@@ -331,6 +331,64 @@ final class StaticFilesMiddlewareTest extends TestCase
         $this->assertFalse($called, "Next should not be called for valid file");
     }
 
+    public function testPercentEncodedSpaceAndUtf8NamesAreServed(): void
+    {
+        $middleware = new StaticFilesMiddleware($this->rootDirectory);
+
+        $spaceFile = $this->rootDirectory . '/hello world.txt';
+        $utf8File = $this->rootDirectory . '/' . rawurldecode('za%C5%BC%C3%B3%C5%82%C4%87.txt');
+        file_put_contents($spaceFile, 'space content');
+        file_put_contents($utf8File, 'utf8 content');
+
+        try {
+            $next = (static fn(Request $request): Response => new Response(404));
+
+            $spaceResponse = $middleware($this->createRequest('/hello%20world.txt'), $next);
+            $this->assertSame(200, $spaceResponse->getStatusCode(), 'A %20-encoded space name must be served');
+
+            $utf8Response = $middleware($this->createRequest('/za%C5%BC%C3%B3%C5%82%C4%87.txt'), $next);
+            $this->assertSame(200, $utf8Response->getStatusCode(), 'A percent-encoded UTF-8 name must be served');
+        } finally {
+            if (file_exists($spaceFile)) {
+                unlink($spaceFile);
+            }
+            if (file_exists($utf8File)) {
+                unlink($utf8File);
+            }
+        }
+    }
+
+    #[DataProvider('encodedTraversalProvider')]
+    public function testEncodedTraversalAndDoubleEncodingPassToNext(string $path): void
+    {
+        $middleware = new StaticFilesMiddleware($this->rootDirectory);
+
+        $request = $this->createRequest($path);
+        $called = false;
+        $next = function (Request $req) use (&$called): Response {
+            $called = true;
+            return new Response(200);
+        };
+
+        $response = $middleware($request, $next);
+
+        $this->assertTrue($called, "Next should be called for encoded path: $path");
+        $this->assertEquals(200, $response->getStatusCode());
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function encodedTraversalProvider(): array
+    {
+        return [
+            'encoded dot-dot slash' => ['/%2e%2e/test.txt'],
+            'encoded NUL' => ['/%00/test.txt'],
+            'double-encoded dots stay a literal name' => ['/%252e%252e/test.txt'],
+            'encoded backslash' => ['/%5C..%5Ctest.txt'],
+        ];
+    }
+
     public function testNonExistentFilePassesToNext(): void
     {
         $middleware = new StaticFilesMiddleware($this->rootDirectory);
@@ -1096,7 +1154,7 @@ final class StaticFilesMiddlewareTest extends TestCase
         }
     }
 
-    public function testAllowlistFastPathRejectsDisallowedExtensionBeforeFilesystemProbe(): void
+    public function testAllowlistMismatchFallsThroughWhenNoFileExists(): void
     {
         $middleware = new StaticFilesMiddleware($this->rootDirectory, ['css']);
         $nextCalled = false;
@@ -1106,8 +1164,8 @@ final class StaticFilesMiddlewareTest extends TestCase
             return new Response(200);
         });
 
-        self::assertFalse($nextCalled);
-        self::assertSame(404, $response->getStatusCode());
+        self::assertTrue($nextCalled);
+        self::assertSame(200, $response->getStatusCode());
 
         $mismatch = new \ReflectionMethod($middleware, 'isAllowlistExtensionMismatch');
         self::assertFalse($mismatch->invoke($middleware, '/assets/image.css'));
@@ -1117,6 +1175,23 @@ final class StaticFilesMiddlewareTest extends TestCase
         self::assertFalse($mismatch->invoke($middleware, '/assets/'));
         self::assertFalse($mismatch->invoke($middleware, "/assets/invalid\0.png"));
         self::assertFalse($mismatch->invoke($middleware, '/assets/invalid%00.png'));
+    }
+
+    public function testAllowlistMismatchDoesNotShadowAppRoutes(): void
+    {
+        $middleware = new StaticFilesMiddleware($this->rootDirectory, ['css', 'js', 'png']);
+
+        foreach (['/sitemap.xml', '/feed.json', '/api/export.csv', '/users/john.doe'] as $path) {
+            $nextCalled = false;
+            $response = $middleware($this->createRequest($path), static function (Request $request) use (&$nextCalled): Response {
+                $nextCalled = true;
+
+                return new Response(200);
+            });
+
+            self::assertTrue($nextCalled, "Next should be called for $path");
+            self::assertSame(200, $response->getStatusCode(), "App route $path should not get 404");
+        }
     }
 
     public function testAllowlistFastPathDoesNotChangeDirectoryComponentSemantics(): void
@@ -1750,5 +1825,280 @@ final class StaticFilesMiddlewareTest extends TestCase
 
         $this->assertTrue($called, 'Next should be called for NUL byte path in phar');
         $this->assertEquals(200, $response->getStatusCode());
+    }
+
+    public function testPrecompressedBrVariantServedWhenClientAcceptsIt(): void
+    {
+        file_put_contents($this->rootDirectory . '/app.js', 'console.log("plain");');
+        file_put_contents($this->rootDirectory . '/app.js.br', 'fake-br-bytes');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], false, ['br', 'gzip']);
+
+            $request = $this->createRequest('/app.js');
+            $request->setHeader('Accept-Encoding', 'br, gzip');
+            $next = fn(): Response => new Response(404);
+
+            $response = $middleware($request, $next);
+
+            $this->assertSame(200, $response->getStatusCode());
+            $this->assertSame('br', $response->getHeader('Content-Encoding'));
+            $this->assertSame('Accept-Encoding', $response->getHeader('Vary'));
+
+            $head = (string) $response;
+            $this->assertStringContainsString('Content-Type: application/javascript', $head);
+            $this->assertStringNotContainsString('Content-Disposition: attachment', $head);
+
+            $brPath = realpath($this->rootDirectory . '/app.js.br');
+            assert(is_string($brPath));
+            $brMtime = filemtime($brPath);
+            assert(is_int($brMtime));
+            $this->assertSame(sprintf('"%x-%x-br"', $brMtime, crc32($brPath)), $response->getHeader('ETag'));
+
+            $plainResponse = $middleware($this->createRequest('/app.js'), $next);
+            $this->assertNotSame($plainResponse->getHeader('ETag'), $response->getHeader('ETag'));
+        } finally {
+            @unlink($this->rootDirectory . '/app.js');
+            @unlink($this->rootDirectory . '/app.js.br');
+        }
+    }
+
+    public function testPlainFileServedWhenClientSendsNoAcceptEncoding(): void
+    {
+        file_put_contents($this->rootDirectory . '/app.js', 'console.log("plain");');
+        file_put_contents($this->rootDirectory . '/app.js.br', 'fake-br-bytes');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], false, ['br', 'gzip']);
+
+            $request = $this->createRequest('/app.js');
+            $next = fn(): Response => new Response(404);
+
+            $response = $middleware($request, $next);
+
+            $this->assertSame(200, $response->getStatusCode());
+            $this->assertNull($response->getHeader('Content-Encoding'));
+            $this->assertSame('Accept-Encoding', $response->getHeader('Vary'));
+
+            $plainPath = realpath($this->rootDirectory . '/app.js');
+            assert(is_string($plainPath));
+            $plainMtime = filemtime($plainPath);
+            assert(is_int($plainMtime));
+            $this->assertSame(sprintf('"%x-%x"', $plainMtime, crc32($plainPath)), $response->getHeader('ETag'));
+        } finally {
+            @unlink($this->rootDirectory . '/app.js');
+            @unlink($this->rootDirectory . '/app.js.br');
+        }
+    }
+
+    public function testPrecompressedDefaultsToDisabled(): void
+    {
+        file_put_contents($this->rootDirectory . '/app.js', 'console.log("plain");');
+        file_put_contents($this->rootDirectory . '/app.js.br', 'fake-br-bytes');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory);
+
+            $request = $this->createRequest('/app.js');
+            $request->setHeader('Accept-Encoding', 'br, gzip');
+            $next = fn(): Response => new Response(404);
+
+            $response = $middleware($request, $next);
+
+            $this->assertSame(200, $response->getStatusCode());
+            $this->assertNull($response->getHeader('Content-Encoding'));
+            $this->assertNull($response->getHeader('Vary'));
+        } finally {
+            @unlink($this->rootDirectory . '/app.js');
+            @unlink($this->rootDirectory . '/app.js.br');
+        }
+    }
+
+    public function testLoneGzipFileWithoutPlainFileIsNotServed(): void
+    {
+        file_put_contents($this->rootDirectory . '/lonely.js.gz', 'fake-gz-bytes');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], false, ['br', 'gzip']);
+
+            $request = $this->createRequest('/lonely.js');
+            $request->setHeader('Accept-Encoding', 'gzip');
+            $called = false;
+            $next = function () use (&$called): Response {
+                $called = true;
+
+                return new Response(404);
+            };
+
+            $response = $middleware($request, $next);
+
+            $this->assertTrue($called, 'A missing plain file must fall through to $next even when a lone .gz exists');
+            $this->assertSame(404, $response->getStatusCode());
+        } finally {
+            @unlink($this->rootDirectory . '/lonely.js.gz');
+        }
+    }
+
+    public function testPhpGzVariantStaysBlocked(): void
+    {
+        file_put_contents($this->rootDirectory . '/x.php', '<?php // source');
+        file_put_contents($this->rootDirectory . '/x.php.gz', 'fake-gz-bytes');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], false, ['br', 'gzip']);
+
+            $request = $this->createRequest('/x.php');
+            $request->setHeader('Accept-Encoding', 'gzip');
+            $next = fn(): Response => new Response(404);
+
+            $response = $middleware($request, $next);
+
+            $this->assertSame(404, $response->getStatusCode());
+        } finally {
+            @unlink($this->rootDirectory . '/x.php');
+            @unlink($this->rootDirectory . '/x.php.gz');
+        }
+    }
+
+    public function testPrecompressedVariantBlockedByAllowlistFallsBackToPlain(): void
+    {
+        file_put_contents($this->rootDirectory . '/app.js', 'console.log("plain");');
+        file_put_contents($this->rootDirectory . '/app.js.gz', 'fake-gz-bytes');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, ['js'], false, ['gzip']);
+
+            $request = $this->createRequest('/app.js');
+            $request->setHeader('Accept-Encoding', 'gzip');
+            $next = fn(): Response => new Response(404);
+
+            $response = $middleware($request, $next);
+
+            $this->assertSame(200, $response->getStatusCode());
+            $this->assertNull($response->getHeader('Content-Encoding'));
+        } finally {
+            @unlink($this->rootDirectory . '/app.js');
+            @unlink($this->rootDirectory . '/app.js.gz');
+        }
+    }
+
+    public function testPrecompressedFollowsConfiguredOrderNotClientOrder(): void
+    {
+        file_put_contents($this->rootDirectory . '/app.js', 'console.log("plain");');
+        file_put_contents($this->rootDirectory . '/app.js.br', 'fake-br-bytes');
+        file_put_contents($this->rootDirectory . '/app.js.gz', 'fake-gz-bytes');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], false, ['gzip', 'br']);
+
+            $request = $this->createRequest('/app.js');
+            $request->setHeader('Accept-Encoding', 'br, gzip');
+            $next = fn(): Response => new Response(404);
+
+            $response = $middleware($request, $next);
+
+            $this->assertSame('gzip', $response->getHeader('Content-Encoding'));
+        } finally {
+            @unlink($this->rootDirectory . '/app.js');
+            @unlink($this->rootDirectory . '/app.js.br');
+            @unlink($this->rootDirectory . '/app.js.gz');
+        }
+    }
+
+    public function testPrecompressedSkipsZeroQualityEncoding(): void
+    {
+        file_put_contents($this->rootDirectory . '/app.js', 'console.log("plain");');
+        file_put_contents($this->rootDirectory . '/app.js.br', 'fake-br-bytes');
+        file_put_contents($this->rootDirectory . '/app.js.gz', 'fake-gz-bytes');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], false, ['br', 'gzip']);
+
+            $request = $this->createRequest('/app.js');
+            $request->setHeader('Accept-Encoding', 'br;q=0, gzip');
+            $next = fn(): Response => new Response(404);
+
+            $response = $middleware($request, $next);
+
+            $this->assertSame('gzip', $response->getHeader('Content-Encoding'));
+        } finally {
+            @unlink($this->rootDirectory . '/app.js');
+            @unlink($this->rootDirectory . '/app.js.br');
+            @unlink($this->rootDirectory . '/app.js.gz');
+        }
+    }
+
+    public function testPrecompressedVariantSupportsConditionalRequests(): void
+    {
+        file_put_contents($this->rootDirectory . '/app.js', 'console.log("plain");');
+        file_put_contents($this->rootDirectory . '/app.js.br', 'fake-br-bytes');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], false, ['br']);
+
+            $request = $this->createRequest('/app.js');
+            $request->setHeader('Accept-Encoding', 'br');
+            $next = fn(): Response => new Response(404);
+
+            $response = $middleware($request, $next);
+            $etag = $response->getHeader('ETag');
+            assert(is_string($etag));
+
+            $conditional = $this->createRequest('/app.js');
+            $conditional->setHeader('Accept-Encoding', 'br');
+            $conditional->setHeader('If-None-Match', $etag);
+
+            $notModified = $middleware($conditional, $next);
+
+            $this->assertSame(304, $notModified->getStatusCode());
+            $this->assertSame('Accept-Encoding', $notModified->getHeader('Vary'));
+        } finally {
+            @unlink($this->rootDirectory . '/app.js');
+            @unlink($this->rootDirectory . '/app.js.br');
+        }
+    }
+
+    public function testSymlinkedPrecompressedVariantIsNotServed(): void
+    {
+        $outside = tempnam(sys_get_temp_dir(), 'wmb-secret');
+        assert(is_string($outside));
+        file_put_contents($this->rootDirectory . '/app.js', 'plain');
+        symlink($outside, $this->rootDirectory . '/app.js.br');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], false, ['br']);
+            $request = $this->createRequest('/app.js');
+            $request->setHeader('Accept-Encoding', 'br');
+
+            $response = $middleware($request, fn(): Response => new Response(404));
+
+            $this->assertSame(200, $response->getStatusCode());
+            $this->assertNull($response->getHeader('Content-Encoding'));
+        } finally {
+            @unlink($this->rootDirectory . '/app.js.br');
+            @unlink($this->rootDirectory . '/app.js');
+            @unlink($outside);
+        }
+    }
+
+    public function testHeadRequestDescribesPrecompressedVariant(): void
+    {
+        file_put_contents($this->rootDirectory . '/app.js', 'console.log("plain");');
+        file_put_contents($this->rootDirectory . '/app.js.br', 'br-bytes');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], false, ['br']);
+            $request = new Request("HEAD /app.js HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\n\r\n");
+
+            $wire = (string) $middleware($request, fn(): Response => new Response(404));
+
+            $this->assertStringContainsString('Content-Encoding: br', $wire);
+            $this->assertStringContainsString('Vary: Accept-Encoding', $wire);
+            $this->assertStringContainsString('Content-Length: 8', $wire);
+            $this->assertStringContainsString('Content-Type: application/javascript', $wire);
+        } finally {
+            @unlink($this->rootDirectory . '/app.js.br');
+            @unlink($this->rootDirectory . '/app.js');
+        }
     }
 }
