@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `max_requests.requests` must be at least 1 and `dispersion` must be from 0 to 100. Other values now fail at boot. See [UPGRADE.md](UPGRADE.md#max_requests-values-are-validated). Thanks @rootsiemen (#1123)
 - **Breaking**: `Runner::run()` now throws `CacheWarmupException` if the cache re-warm fails after an environment change. A `WorkermanExceptionInterface` or `\RuntimeException` catch handles this exception. The exception keeps the original failure as its previous exception. See [UPGRADE.md](UPGRADE.md#runner-throws-cachewarmupexception-if-the-cache-re-warm-fails) (#1040)
 - `MasterFingerprintTest` now verifies that the code closes the stream before it removes the temporary file. (#1177)
+- Lint: the PHPStan cognitive-complexity limit is now 30 per function or method (it was 40). `bin/check-changelog.php`, `bin/check-upgrade-exceptions.php` and a `GithubWorkflowsTest` method were split into smaller functions without a behaviour change. (#1198)
 
 ### Fixed
 
