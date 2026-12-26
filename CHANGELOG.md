@@ -11,11 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - HTTP workers now send `WorkerStartedEvent` after the kernel boots and `WorkerStoppingEvent` when they stop. A listener that throws is logged and the worker continues. See [events.md](docs/events.md#http-worker-events) (#920)
 - The `warm` option lists services that each HTTP worker builds when it starts, before the first request. Private services work too. A service that throws is logged, and an unknown ID stops the container build. See [configuration.md](docs/configuration.md#warm) (#1009)
+- New option `log_file_max_size`: the size at which Workerman cuts `log_file` and deletes the older half. `0` never cuts the file, for use with logrotate. Without the option, the limit stays 10 MB. See [configuration.md](docs/configuration.md#log-file-size) (#1005)
 
 ### Changed
 
 - An HTTP worker now shuts the kernel down when it stops or reloads, so the `shutdown()` method of each bundle runs (#920)
-- New option `log_file_max_size`: the size at which Workerman cuts `log_file` and deletes the older half. `0` never cuts the file, for use with logrotate. Without the option, the limit stays 10 MB. See [configuration.md](docs/configuration.md#log-file-size) (#1005)
 
 ## [0.34.0] - 2026-12-26
 
