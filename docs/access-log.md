@@ -1,7 +1,7 @@
 # Access log
 
 A server can write one line for each request.
-The option is off by default. When it is off, the server does not read the clock and does not build or write a line.
+The option is off by default. When it is off, the server does not build or write a line. `access_log: false` also turns it off.
 
 ```yaml
 # config/packages/workerman.yaml
@@ -107,7 +107,8 @@ Each worker writes the whole line with one append. The workers can share a file.
 ### Under load
 
 The write is a normal, blocking write in the worker, after the response.
-A write to a local file goes to the cache of the system and is fast.
+The server opens the file for each line, so the log has a cost that you can measure when your requests are very short.
+In one test on macOS with 4 workers and an almost empty response, the server answered 26,000 requests per second without the log and 14,000 with it. This is about 0.13 ms for each request.
 A slow disk, a network file system or a full pipe stops the worker until the write ends.
 With `php://stdout`, a reader that does not read, for example a stuck log collector, blocks all workers.
 
@@ -118,6 +119,20 @@ Each worker writes one warning to `log_file`.
 
 The server opens the file for each line.
 So you can rename or delete it, and the next line makes a new file. No signal or reload is needed.
-Use `logrotate` without `copytruncate`.
+Use `logrotate` without `copytruncate`, which can lose lines:
+
+```text
+/var/www/myapp/current/var/log/access.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    nocreate
+}
+```
+
+If you also use the block with `*.log` from [Logging and monitoring](logging-monitoring.md), put the access log into a different directory. `logrotate` does not accept a file in two blocks.
 [`log_file_max_size`](configuration.md#log-file-size) applies only to `log_file`, not to the access log.
 The server never cuts the access log.

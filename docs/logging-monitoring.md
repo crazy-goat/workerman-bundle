@@ -182,6 +182,8 @@ Put it in `/etc/logrotate.d/myapp`:
 - Workerman 5.2 or newer cuts `workerman.log` at 10 MB, so there you only need rotation to keep old lines.
 - For the Monolog files, you can also use the Monolog handler type `rotating_file`.
 
+- The [access log](access-log.md#rotation) does not need `copytruncate`. Put it into a different directory and give it its own block.
+
 We did not run `logrotate` itself.
 
 ## Monitoring

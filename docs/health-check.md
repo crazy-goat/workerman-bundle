@@ -14,8 +14,9 @@ workerman:
       health_check: /_health
 ```
 
-The path starts with `/`.
+The path starts with `/`, and `/` alone is not allowed, because the check would replace your home page.
 It has no spaces, `?` or `#`.
+Write the path itself. An environment variable (`%env()%`) does not work here.
 Each server has its own setting.
 
 ## The answer
@@ -23,7 +24,7 @@ Each server has its own setting.
 | State of the worker | Status | Body |
 |---------------------|--------|------|
 | The worker runs | 200 | `OK` and a line break |
-| The worker stops | 503 and `Connection: close` | `Stopping` and a line break |
+| The worker stops gracefully | 503 and `Connection: close` | `Stopping` and a line break |
 
 The server answers `GET` and `HEAD` only.
 `HEAD` gets the same headers without the body.
@@ -74,8 +75,12 @@ A worker that stops accepts no new connections.
 So a probe on a new connection goes to another worker, or it gets no answer when all workers stop.
 A probe gets 503 only on a connection that was open before the stop, and only when the stop is
 graceful (`SIGQUIT`, `stop --graceful`, `reload --graceful` or `graceful_sigterm`).
-A stop or reload that is not graceful closes the connections.
+During a fast stop (`SIGINT`, or `SIGTERM` without `graceful_sigterm`) the answer stays 200 until the worker ends, usually after about one second.
 Treat no answer in the same way as 503.
+
+Kubernetes stops a container with `SIGTERM`. Set [`graceful_sigterm: true`](configuration.md), so that the worker finishes its requests.
+
+If the kernel cannot boot, the server does not answer. The probe fails.
 
 ## Probes of Kubernetes
 

@@ -51,6 +51,15 @@ final class AccessLogE2ETest extends TestCase
         self::assertSame('/a\x22b\x5Cc\x9B\xC2\x85d', $this->lines(1)[0][2]);
     }
 
+    public function testALongPathIsCut(): void
+    {
+        $this->startWithLog();
+
+        $this->request('GET', '/' . \str_repeat('a', 3000));
+
+        self::assertSame(2048, \strlen($this->lines(1)[0][2]));
+    }
+
     public function testTheStatusAndTheBodyBytesOfOtherResponses(): void
     {
         \file_put_contents($this->dir . '/public/small.txt', \str_repeat('a', 100));
@@ -159,6 +168,11 @@ final class AccessLogE2ETest extends TestCase
     {
         self::assertSame(['path' => '/a.log', 'health_checks' => true], $this->config(['access_log' => '/a.log'])['access_log']);
         self::assertArrayNotHasKey('access_log', $this->config([]));
+    }
+
+    public function testFalseTurnsItOff(): void
+    {
+        self::assertNull($this->config(['access_log' => false])['access_log']['path']);
     }
 
     public function testItIsOffByDefault(): void

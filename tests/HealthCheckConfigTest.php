@@ -34,6 +34,7 @@ final class HealthCheckConfigTest extends TestCase
     public static function badPaths(): iterable
     {
         yield ['_health'];
+        yield ['/'];
         yield ['/a b'];
         yield ['/a?b'];
         yield ['/a#b'];
