@@ -172,6 +172,56 @@ workerman:
 The services are built by a listener of [`WorkerStartedEvent`](events.md#http-worker-events) with priority `1024`.
 So your listeners with a lower priority run after it.
 
+## integrations
+
+The integration is on by default. The bundle adds it only when its library bundle is in your application.
+Without it, the option does nothing.
+
+```yaml
+workerman:
+    integrations:
+        doctrine:
+            enabled: true
+            check_interval: 30
+```
+
+| Key | Type | Default | What it does |
+|-----|------|---------|--------------|
+| `integrations.doctrine.enabled` | bool | `true` | Turns the [Doctrine](#doctrine) integration on. `doctrine: false` is the short form to turn it off. |
+| `integrations.doctrine.check_interval` | int, seconds, minimum 0 | `30` | How old the last check of the connections must be before the next one. `0` checks before each request. |
+
+### Doctrine
+
+Needs `doctrine/doctrine-bundle`. It works on every DBAL connection of the application.
+
+DoctrineBundle already does these things, and the bundle does not repeat them:
+
+- After each request, it clears each entity manager. It resets a closed entity manager, so the next request can use it.
+- Its option `doctrine.dbal.idle_connection_ttl` (default 600 seconds) closes a connection that was opened too long ago, before a request.
+
+The bundle adds a middleware, which is always the first one:
+
+- After the response and `kernel.terminate`, it rolls back each transaction that is still open, and writes a warning to the log. So the next request never sees it. A streamed response sends its body before this step.
+- If the rollback fails, it closes the connection. Doctrine opens it again for the next query.
+- Before a request, it checks each open connection with one query (`SELECT 1` on most databases). It closes a dead connection.
+
+The check is not done before every request. It is done when the last check is `check_interval` seconds old or more,
+and before the request that follows an exception or a `5xx` response.
+Each check is one database round trip for each open connection of the worker.
+
+A connection that dies between two checks can still fail one request.
+Set `check_interval: 0` to check before every request, if this is not acceptable.
+
+With the DBAL option `auto_commit: false`, a transaction is always open. The bundle then rolls back after each request that used the connection.
+
+A transaction that you start with plain SQL (`executeStatement('BEGIN')`) or on the PDO object is not seen.
+
+The middleware and the rollback are for HTTP requests only:
+
+- **Messenger consumers** ([messenger.md](messenger.md)) reset the entity managers after each message (DoctrineBundle does this). Messenger has the bus middlewares `doctrine_ping_connection`, `doctrine_close_connection` and `doctrine_transaction` for the connections.
+- **Scheduler tasks** run in a new child process each time. Nothing stays for the next run.
+- **Supervised processes** run one method for a long time. Check or close the connection in your method.
+
 ## messenger
 
 Each item of this list runs `messenger:consume` in its own processes.

@@ -25,6 +25,7 @@ final readonly class ConfigurationTreeBuilder
 
         $this->configureTopLevelPrimitiveNodes($children);
         $this->configureWarmNode($children);
+        $this->configureIntegrationsNode($children);
         $this->configureRestartNode($children);
         $this->configureServersNode($children);
         $this->configureMessengerNode($children);
@@ -153,6 +154,28 @@ final readonly class ConfigurationTreeBuilder
                 ->prototype('scalar')->cannotBeEmpty()->end()
                 ->defaultValue([])
                 ->end();
+    }
+
+    private function configureIntegrationsNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('integrations')
+                ->info('Optional per-request handling for libraries. Each one is added only when its bundle is installed.')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->arrayNode('doctrine')
+                        ->info('Needs doctrine/doctrine-bundle. Rolls back transactions that a request left open and closes dead DBAL connections.')
+                        ->canBeDisabled()
+                        ->children()
+                            ->integerNode('check_interval')
+                                ->info('Check an open connection with one query before a request when the last check is this many seconds old. 0 checks before each request.')
+                                ->min(0)
+                                ->defaultValue(30)
+                                ->end()
+                            ->end()
+                        ->end()
+                ->end()
+            ->end();
     }
 
     private function configureXSendfileNode(NodeBuilder $node): void

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle;
 
 use CrazyGoat\WorkermanBundle\DependencyInjection\ConfigurationTreeBuilder;
+use CrazyGoat\WorkermanBundle\DependencyInjection\IntegrationsPass;
 use CrazyGoat\WorkermanBundle\DependencyInjection\MessengerConsumersPass;
 use CrazyGoat\WorkermanBundle\DependencyInjection\ServicesConfigurator;
 use CrazyGoat\WorkermanBundle\DependencyInjection\StaticRootsCompilerPass;
@@ -34,6 +35,7 @@ final class WorkermanBundle extends AbstractBundle
     public function build(ContainerBuilder $container): void
     {
         $container->addCompilerPass(new WorkermanCompilerPass());
+        $container->addCompilerPass(new IntegrationsPass());
         $container->addCompilerPass(new StaticRootsCompilerPass(), PassConfig::TYPE_BEFORE_REMOVING);
         $container->addCompilerPass(new MessengerConsumersPass(), PassConfig::TYPE_BEFORE_REMOVING);
     }

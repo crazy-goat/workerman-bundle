@@ -114,36 +114,9 @@ This also affects Doctrine's `EntityManager` which holds a reference to the conn
         active: true
         requests: 500
   ```
-- **Use `idle_connection_ttl`.** DoctrineBundle has this option for long-running processes. It closes connections that were idle for too long. Check the DoctrineBundle docs for your version.
+- **Keep the Doctrine integration on** (the default). With `doctrine/doctrine-bundle`, the bundle checks the open connections before a request, closes the dead ones and rolls back transactions that a request left open. See [configuration.md](configuration.md#doctrine) and the `check_interval` option.
+- **Use `idle_connection_ttl`.** DoctrineBundle has this option for long-running processes. It closes connections that were opened too long ago. Check the DoctrineBundle docs for your version.
 - **Set `wait_timeout` appropriately** on your MySQL server (at least higher than your `max_requests` × average request duration).
-- **Check the connection before each request with a middleware.** It runs `SELECT 1` in a `try`/`catch`. If the query fails, it calls `close()`. Doctrine then opens a new connection on the next query:
-  ```php
-  use CrazyGoat\WorkermanBundle\Http\Request;
-  use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
-  use Doctrine\ORM\EntityManagerInterface;
-  use Workerman\Protocols\Http\Response;
-
-  final readonly class DoctrinePingMiddleware implements MiddlewareInterface
-  {
-      public function __construct(
-          private EntityManagerInterface $entityManager,
-      ) {}
-
-      public function __invoke(Request $request, callable $next): Response
-      {
-          $connection = $this->entityManager->getConnection();
-
-          try {
-              $connection->executeQuery('SELECT 1');
-          } catch (\Throwable) {
-              // The connection is stale. Close it. Doctrine reconnects on the next query.
-              $connection->close();
-          }
-
-          return $next($request);
-      }
-  }
-  ```
 
 ## Opcache Caveats
 

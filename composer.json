@@ -45,6 +45,8 @@
         "workerman/workerman": "^5.2"
     },
     "require-dev": {
+        "doctrine/dbal": "^3.8 || ^4.0",
+        "doctrine/persistence": "^3.3 || ^4.0",
         "dragonmantank/cron-expression": "^3.4",
         "guzzlehttp/guzzle": "^8.2",
         "php-cs-fixer/shim": "^3.75",
@@ -69,6 +71,7 @@
         "dragonmantank/cron-expression": "For parse cron expressions",
         "ext-zip": "For workerman:build:bin (unpacking the downloaded SFX archive)",
         "ext-zlib": "For CompressionMiddleware (gzip responses)",
+        "doctrine/doctrine-bundle": "For the per-request handling of Doctrine connections",
         "symfony/messenger": "For the Messenger consumers of the workerman.messenger block",
         "symfony/mime": "For MIME type auto-detection in binary file responses"
     },
