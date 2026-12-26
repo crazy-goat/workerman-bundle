@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle;
 
 use CrazyGoat\WorkermanBundle\Command\ServerAction;
 use CrazyGoat\WorkermanBundle\Exception\CacheWarmupException;
+use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
@@ -13,6 +14,7 @@ use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
+use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use CrazyGoat\WorkermanBundle\Worker\SslContext;
 use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
@@ -83,6 +85,7 @@ final readonly class ServerManager
     /**
      * @throws ServerStopFailedException
      * @throws InvalidRunOverrideException
+     * @throws InvalidEventLoopException
      */
     public function restart(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null): int
     {
@@ -92,7 +95,9 @@ final readonly class ServerManager
 
         if ($this->isRunning()) {
             try {
-                $this->assertSslContexts($overrides);
+                $this->assertCanStart($overrides);
+            } catch (InvalidEventLoopException $e) {
+                throw new InvalidEventLoopException($e->getMessage() . ' The running server was not stopped.', 0, $e);
             } catch (\InvalidArgumentException $e) {
                 throw new \InvalidArgumentException($e->getMessage() . ' The running server was not stopped.', 0, $e);
             }
@@ -112,10 +117,11 @@ final readonly class ServerManager
     }
 
     /**
+     * @throws InvalidEventLoopException
      * @throws \InvalidArgumentException
      * @throws CacheWarmupException
      */
-    private function assertSslContexts(?RunOverrides $overrides): void
+    private function assertCanStart(?RunOverrides $overrides): void
     {
         $configLoader = $this->configLoader->hasTrackedEnvChanged()
             ? (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger))->loadConfig()
@@ -124,6 +130,8 @@ final readonly class ServerManager
         if ($overrides instanceof RunOverrides) {
             $config = $overrides->applyTo($config);
         }
+
+        EventLoop::fromConfig($config['event_loop'] ?? null)->workermanClass();
 
         foreach (\is_array($config['servers'] ?? null) ? $config['servers'] : [] as $server) {
             $listen = \is_array($server) && \is_string($server['listen'] ?? null) ? $server['listen'] : null;
