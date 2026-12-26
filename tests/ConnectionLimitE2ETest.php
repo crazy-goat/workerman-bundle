@@ -211,11 +211,13 @@ final class ConnectionLimitE2ETest extends TestCase
      */
     private function reset($client): void
     {
-        if (\function_exists('socket_import_stream')) {
-            $socket = \socket_import_stream($client);
-            self::assertNotFalse($socket);
-            \socket_set_option($socket, \SOL_SOCKET, \SO_LINGER, ['l_onoff' => 1, 'l_linger' => 0]);
+        if (!\extension_loaded('sockets')) {
+            self::markTestSkipped('The sockets extension is required for a TCP reset.');
         }
+
+        $socket = \socket_import_stream($client);
+        self::assertNotFalse($socket);
+        \socket_set_option($socket, \SOL_SOCKET, \SO_LINGER, ['l_onoff' => 1, 'l_linger' => 0]);
         \fclose($client);
     }
 

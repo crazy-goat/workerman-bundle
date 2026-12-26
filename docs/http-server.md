@@ -189,7 +189,7 @@ When a worker has no free descriptor:
 Without the `event` or `ev` extension, Workerman uses `select()`.
 `select()` cannot watch a descriptor with the number 1024 or higher.
 Open files and database connections also use these numbers.
-With more than 1024 connections, the worker logs `System call select exceeded the maximum number of connections 1024`.
+When a connection gets such a number, the worker logs `System call select exceeded the maximum number of connections 1024`.
 It can then use 100% of one CPU core.
 Install one of the extensions, or keep all descriptor numbers below 1024.
 

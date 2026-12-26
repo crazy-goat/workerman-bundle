@@ -109,7 +109,8 @@ final class ConnectionLimitTest extends TestCase
         $this->worker = \array_values($workers)[0];
         $this->worker->listen();
         $connection = $this->open(1);
-        \assert($this->worker->onConnect !== null && $this->worker->onClose !== null);
+        self::assertNotNull($this->worker->onConnect);
+        self::assertNotNull($this->worker->onClose);
 
         ($this->worker->onConnect)($connection);
         self::assertTrue($this->isPaused());
