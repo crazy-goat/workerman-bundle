@@ -47,6 +47,7 @@ A new worker that replaces an old one has the same number.
 `WorkerStoppingEvent` is sent when the worker stops: at `stop`, `restart` and `reload`, and when a
 [reload strategy](reload-strategies.md) (for example `max_requests`) replaces the worker.
 After the event, the worker shuts the kernel down.
+The event is not sent when the signal of [`max_execution_time`](configuration.md#max-execution-time) ends a worker.
 
 A listener that throws does not stop the worker.
 The worker writes an `[ERROR]` line to the Workerman log file.

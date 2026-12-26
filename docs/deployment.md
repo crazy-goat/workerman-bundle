@@ -459,7 +459,7 @@ spec:
   Keep it at least 3 seconds larger than `stop_timeout`,
   or larger than `graceful_stop_timeout` when the stop signal is `SIGQUIT`
   or `graceful_sigterm` is on (here 35 and the default `graceful_stop_timeout` of 30).
-- The `/health` route is yours: the bundle has no health route.
+- The `/health` route is yours. The bundle also has a built-in [health check](health-check.md) that does not run your app.
   Make it cheap, and do not call a database in the liveness probe.
 - The readiness probe keeps a pod out of the service until the server answers.
 - The number of workers: if you leave `processes` empty, the server uses the CPU **limit** of the container (cgroup v2 or v1), times 2, not the CPUs of the node (see [Configuration](configuration.md#servers)).

@@ -27,6 +27,7 @@ use CrazyGoat\WorkermanBundle\Reboot\Strategy\AlwaysRebootStrategy;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\ExceptionRebootStrategy;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\MaxJobsRebootStrategy;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\MemoryRebootStrategy;
+use CrazyGoat\WorkermanBundle\Reboot\TimedReload;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskErrorListener;
 use CrazyGoat\WorkermanBundle\ServerManager;
 use CrazyGoat\WorkermanBundle\StatusFileReader;
@@ -47,6 +48,7 @@ final readonly class ServicesConfigurator
         $this->configureErrorListeners($container);
         $this->configureAutoConfiguration($container);
         $this->configureRebootStrategies($config, $container);
+        $this->configureTimedReload($config, $container);
         $this->configureCoreServices($container);
         $this->configureBuildServices($container);
         $this->configureBuildCommands($container);
@@ -182,6 +184,28 @@ final readonly class ServicesConfigurator
                 ])
             ;
         }
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    private function configureTimedReload(array $config, ContainerBuilder $container): void
+    {
+        $ttl = $config['reload_strategy']['ttl'] ?? ['active' => false];
+        $idle = $config['reload_strategy']['idle_ttl'] ?? ['active' => false];
+        if ($ttl['active'] !== true && $idle['active'] !== true) {
+            return;
+        }
+
+        $container
+            ->register(TimedReload::SERVICE_ID, TimedReload::class)
+            ->setPublic(true)
+            ->setArguments([
+                $ttl['active'] === true ? $ttl['seconds'] : null,
+                $ttl['active'] === true ? $ttl['jitter'] : 0,
+                $idle['active'] === true ? $idle['seconds'] : null,
+            ])
+        ;
     }
 
     private function configureCoreServices(ContainerBuilder $container): void

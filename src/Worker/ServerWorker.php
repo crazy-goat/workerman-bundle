@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
+use CrazyGoat\WorkermanBundle\Http\AccessLog;
 use CrazyGoat\WorkermanBundle\Http\EarlyHints;
+use CrazyGoat\WorkermanBundle\Http\HealthCheck;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
 use CrazyGoat\WorkermanBundle\Http\Request;
@@ -14,6 +16,7 @@ use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\PharHelper;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\MaxJobsRebootStrategy;
+use CrazyGoat\WorkermanBundle\Reboot\TimedReload;
 use CrazyGoat\WorkermanBundle\Utils;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Workerman\Connection\TcpConnection;
@@ -36,8 +39,11 @@ use Workerman\Worker;
  *     socket_group?: mixed,
  *     body_size_cap?: int|null,
  *     max_connections?: mixed,
+ *     max_execution_time?: mixed,
  *     proxy_protocol?: mixed,
  *     early_hints?: bool,
+ *     health_check?: string|null,
+ *     access_log?: array{path?: string|null, health_checks?: bool},
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
  *     serve_files?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
@@ -52,6 +58,8 @@ final readonly class ServerWorker
     private const PROCESS_TITLE = '[Server]';
 
     private RestartBackoff $restartBackoff;
+
+    private ?ExecutionTimeLimit $executionTimeLimit;
 
     /**
      * @param ServerConfig $serverConfig
@@ -76,6 +84,7 @@ final readonly class ServerWorker
         assert(is_string($listen));
 
         $scheme = ListenScheme::fromListen($listen);
+        $this->executionTimeLimit = ExecutionTimeLimit::fromConfig($serverConfig['max_execution_time'] ?? null, $serverConfig['name']);
         $proxyProtocol = ProxyProtocol::fromConfig($serverConfig['proxy_protocol'] ?? null, $scheme, $serverConfig['name']);
         $worker = $scheme === ListenScheme::HttpUnix
             ? $this->createUnixSocketWorker($kernelFactory, $listen, $serverConfig)
@@ -200,7 +209,11 @@ final readonly class ServerWorker
             $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
             $this->applyMaxRequestsOverride($handler, $worker);
 
-            $worker->onMessage = $this->messageHandler($handler);
+            $accessLog = AccessLog::attach($serverConfig['access_log'] ?? null, $serverConfig['name'], $kernelFactory->getProjectDir(), $handler);
+            $handler = $this->executionTimeLimit?->wrap($handler, $worker) ?? $handler;
+            $handler = TimedReload::attach($kernel->getContainer(), $worker, $handler);
+
+            $worker->onMessage = $this->messageHandler(HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null, $accessLog));
             WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
 
             if ($limit instanceof ConnectionLimit) {
