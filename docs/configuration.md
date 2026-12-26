@@ -125,6 +125,17 @@ See [supervisor.md](supervisor.md#restart-delay) for how it works and for the pe
 | `restart.max_failures` | int, minimum 0 | `10` | After this many fast failures, write one "unhealthy" log line per worker slot. `0` turns the line off. |
 | `restart.healthy_after` | int, seconds, minimum 0 | `30` | A run at least this long resets the failure counter. `0` treats every start as healthy and disables the backoff. |
 
+## x_sendfile
+
+The server can send a file for a response with an `X-Sendfile` or `X-Accel-Redirect` header.
+See [http-server.md](http-server.md#x-sendfile-and-x-accel-redirect) and the [security note](security.md#x-sendfile-and-x-accel-redirect).
+
+| Key | Type | Default | What it does |
+|-----|------|---------|--------------|
+| `x_sendfile.enabled` | bool | `false` | Turns the option on. |
+| `x_sendfile.header` | `X-Sendfile` or `X-Accel-Redirect` | `X-Sendfile` | The response header. For both names the value is an absolute file path. |
+| `x_sendfile.roots` | list of strings | `[]` | Absolute directories. The server sends only files under them. The list must not be empty when the option is on. Each directory must exist at `start` and `restart`. A worker resolves the list when it starts. |
+
 ## reload_strategy
 
 A reload strategy tells the server when to replace a worker with a new one.

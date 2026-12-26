@@ -30,6 +30,47 @@ final class ConfigurationTreeBuilderTest extends TestCase
         self::assertInstanceOf(ArrayNodeDefinition::class, $root);
     }
 
+    public function testXSendfileIsOffByDefault(): void
+    {
+        self::assertSame(['enabled' => false, 'header' => 'X-Sendfile', 'roots' => []], $this->processXSendfile([]));
+    }
+
+    /**
+     * @return iterable<string, array{mixed[]}>
+     */
+    public static function provideInvalidXSendfileOptions(): iterable
+    {
+        yield 'enabled without roots' => [['enabled' => true]];
+        yield 'unknown header' => [['header' => 'X-LIGHTTPD-send-file']];
+    }
+
+    /**
+     * @param mixed[] $options
+     */
+    #[DataProvider('provideInvalidXSendfileOptions')]
+    public function testInvalidXSendfileOptionsAreRejected(array $options): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+
+        $this->processXSendfile($options);
+    }
+
+    /**
+     * @param mixed[] $options
+     * @return mixed[]
+     */
+    private function processXSendfile(array $options): array
+    {
+        $configurator = $this->createDefinitionConfigurator();
+        (new ConfigurationTreeBuilder())->configure($configurator);
+        $root = $configurator->rootNode();
+        self::assertInstanceOf(ArrayNodeDefinition::class, $root);
+
+        $config = (new Processor())->process($root->getNode(true), [$options === [] ? [] : ['x_sendfile' => $options]]);
+
+        return $config['x_sendfile'];
+    }
+
     public function testConfiguredTreeProcessesFullConfig(): void
     {
         $configurator = $this->createDefinitionConfigurator();

@@ -15,6 +15,7 @@ use CrazyGoat\WorkermanBundle\Http\Response\Strategy\BinaryFileResponseReflector
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\BinaryFileResponseStrategy;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\DefaultResponseStrategy;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\StreamedResponseStrategy;
+use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use CrazyGoat\WorkermanBundle\Phar\BinaryComposer;
 use CrazyGoat\WorkermanBundle\Phar\PharBuilder;
 use CrazyGoat\WorkermanBundle\Phar\PharCapabilities;
@@ -49,6 +50,7 @@ final readonly class ServicesConfigurator
         $this->configureBuildServices($container);
         $this->configureBuildCommands($container);
         $this->configureResponseStrategies($container);
+        $this->configureXSendfile($config, $container);
     }
 
     /**
@@ -289,6 +291,27 @@ final readonly class ServicesConfigurator
         $container
             ->register('workerman.default_response_strategy', DefaultResponseStrategy::class)
             ->addTag('workerman.response_converter.strategy', ['priority' => 0])
+        ;
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    private function configureXSendfile(array $config, ContainerBuilder $container): void
+    {
+        $options = $config['x_sendfile'] ?? ['enabled' => false];
+        if ($options['enabled'] === false) {
+            return;
+        }
+
+        $container
+            ->register('workerman.x_sendfile', XSendfile::class)
+            ->setArguments([
+                $options['enabled'],
+                $options['header'],
+                $options['roots'],
+                new Reference('logger'),
+            ])
         ;
     }
 }

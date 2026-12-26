@@ -282,6 +282,61 @@ The server sends a Symfony response in the way that fits its type.
 - For a `HEAD` request, the server sends the headers and no body.
 - A file response that Symfony made bodyless sends no file either: a `1xx`, `204` or `304` status, and the `X-Sendfile` or `X-Accel-Redirect` hand-off, where the server in front sends the file. The reply keeps the `Content-Length` that `prepare()` set — the file size for the hand-off, `0` for the empty statuses — and the file is not opened.
 
+### X-Sendfile and X-Accel-Redirect
+
+Some applications and libraries answer with an empty response and an `X-Sendfile` or `X-Accel-Redirect` header.
+They expect the web server to send the file.
+The bundle can do this. The option is off by default.
+Read the [security note](security.md#x-sendfile-and-x-accel-redirect) before you enable it.
+
+```yaml
+# config/packages/workerman.yaml
+workerman:
+    x_sendfile:
+        enabled: true
+        header: X-Sendfile          # or X-Accel-Redirect
+        roots:
+            - '%kernel.project_dir%/var/private-files'
+```
+
+```php
+return new Response('', 200, [
+    'X-Sendfile' => $this->projectDir . '/var/private-files/report.pdf',
+    'Content-Disposition' => 'attachment; filename="report.pdf"',
+]);
+```
+
+The value of the header is an absolute path of a file. This is also true for `X-Accel-Redirect`.
+An nginx internal URI (for example `/protected/report.pdf`) does not work, because the bundle has no `location` map.
+The server uses the value as it is. It does not decode `%XX`.
+
+The server sends the file only if the status of the response is `200`:
+
+- The file replaces the body of the response.
+- The headers of the application stay, for example `Content-Disposition`, `Content-Type`, cookies, `Cache-Control` and `ETag`.
+- The server sets `Content-Length`, and `Last-Modified` if the application sets none.
+- `HEAD`, a single `Range` and `If-Range` work as for a `BinaryFileResponse`.
+- Symfony adds `Content-Type: text/html` to a response that has no type. The server replaces a `text/html` type with the type of the file name extension.
+
+With a different status (for example `302`, `304` or `403`), the server removes the header and sends the response of the application.
+The server removes `X-Sendfile` and `X-Accel-Redirect` from every response.
+Only the header that you set in `header` selects a file.
+
+A `BinaryFileResponse` always sends its own file. The server only removes the two headers from it.
+`deleteFileAfterSend()` works as usual.
+
+Each worker resolves the `roots` when it starts.
+If a root is a symlink (for example `current` in a deployment), move the symlink and then run `reload`.
+Until the reload, a worker sends files only from the old target. A worker that starts again for another reason, for example after an exception, uses the new target at once.
+If a root does not exist when a worker starts, the server writes an error to the log and answers `404` for its files.
+
+The server answers `404` if the value does not name one readable regular file in one of the `roots`.
+It writes a warning with the value to the log. The client does not get the path.
+
+With the option on, the server removes the `X-Sendfile-Type` and `X-Accel-Mapping` headers of each request.
+So a `BinaryFileResponse` sends its file itself, also if your application calls `BinaryFileResponse::trustXSendfileTypeHeader()`.
+With the option off, the header goes to the client, and a proxy in front of the server can use it.
+
 `response_chunk_size` is the size of the chunks of a streamed response.
 The default is 8192 bytes.
 Values below 8192 are raised to 8192.
