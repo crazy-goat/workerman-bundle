@@ -140,7 +140,7 @@ workerman:
 ```
 
 Each entry is a regular expression without delimiters. Symfony adds the delimiters.
-If the `Host` header matches no pattern, the server answers 400.
+If the `Host` header matches no pattern, Symfony throws a `SuspiciousOperationException`, and the server answers 400.
 
 ### Interaction with Symfony's `framework.trusted_hosts`
 
@@ -740,7 +740,8 @@ To catch a wrong setup, the bundle checks the cache file **and its directory** b
   They are `fileperms` and `filegroup` of the directory, and `fileperms` and `fileowner` of the file.
   The warning appears only when the file disappears between the two steps.
   It can also appear on file systems with ACLs or extended attributes.
-- **A directory that cannot be searched**: `is_file()` returns `false`, and the bundle calls `loadFresh()`.
+- **A directory that cannot be searched**: without `x` permission, `stat()` on a path inside fails with `EACCES`.
+  Then `is_file()` returns `false`, and the bundle calls `loadFresh()`.
   At a normal server start there is no config in memory, so you get a `LogicException` ("Configuration not available").
   A process that set the config itself, such as the cache warmup, uses that config.
 - **Scope**: the checks cover POSIX owner and permission bits only. They do not cover ACLs, extended attributes,

@@ -286,7 +286,7 @@ The child uses SIGKILL only when `pcntl_exec` is missing or fails.
   The master then stays a zombie.
   On macOS and BSD, the bundle reads the process state with `ps -o stat=`.
   A zombie has the state `Z`.
-  So `workerman:server stop` reports success as soon as the master is dead.
+  So `workerman:server stop` does not wait the full `stop_timeout`. It reports success as soon as the master is dead.
   Outside Linux, the bundle does not kill the hung intermediate process.
   Stop it by hand if you find more of them.
 
