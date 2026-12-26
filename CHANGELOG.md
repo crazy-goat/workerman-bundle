@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New server option `max_execution_time`: a request that takes longer gets `503` (or a closed connection), one log line and a new worker. Off by default. A blocking socket read, `curl_exec()`, a SQLite lock wait or a similar call is stopped only after it returns. If it then throws, the worker stops when the request ends. An expiry counts for `restart.delay`. See [configuration.md](docs/configuration.md#max-execution-time) (#919)
 - New reload strategies `ttl` (with `jitter`) and `idle_ttl` restart HTTP workers after a time, never during a request. Both are off by default. See [reload-strategies.md](docs/reload-strategies.md#ttl) (#1008)
 - `workerman:server status --format=json` prints the status as one JSON document with stable keys. The exit code is 0 when the server runs, 3 when it does not run and 1 on an error. A worker that gives no answer is in the list with `answered: false`. See [commands.md](docs/commands.md#status-as-json) (#922)
+- On by default with `open-telemetry/sdk`: the bundle sends the last spans before an HTTP worker, a scheduler, a scheduler task, a supervised process or a Messenger consumer ends. Without a tracer provider nothing changes. With a slow collector, a stop can take up to `stop_timeout` seconds longer, and then the process is killed with `SIGALRM`. A scheduler task can send a span of the scheduler again. The new option `integrations.opentelemetry` turns this off. See [opentelemetry.md](docs/opentelemetry.md) (#1014)
 
 ### Changed
 

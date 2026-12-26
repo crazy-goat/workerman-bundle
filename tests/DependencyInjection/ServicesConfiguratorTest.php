@@ -191,6 +191,7 @@ final class ServicesConfiguratorTest extends TestCase
             'max_package_size' => 10 * 1024 * 1024,
             'response_chunk_size' => 8192,
             'trusted_hosts' => [],
+            'integrations' => ['doctrine' => ['enabled' => true, 'check_interval' => 30], 'sentry' => true, 'opentelemetry' => true],
             'servers' => [],
             'reload_strategy' => [
                 'exception' => [

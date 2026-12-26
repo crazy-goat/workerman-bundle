@@ -49,6 +49,7 @@
         "doctrine/persistence": "^3.3 || ^4.0",
         "dragonmantank/cron-expression": "^3.4",
         "guzzlehttp/guzzle": "^8.2",
+        "open-telemetry/sdk": "^1.6",
         "php-cs-fixer/shim": "^3.75",
         "phpbench/phpbench": "^1.2",
         "phpstan/phpstan": "2.3.1",
@@ -74,6 +75,7 @@
         "ext-zip": "For workerman:build:bin (unpacking the downloaded SFX archive)",
         "ext-zlib": "For CompressionMiddleware (gzip responses)",
         "doctrine/doctrine-bundle": "For the per-request handling of Doctrine connections",
+        "open-telemetry/sdk": "For sending the last spans before a process ends",
         "sentry/sentry-symfony": "For a Sentry scope for each request",
         "symfony/lock": "For scheduled tasks with a lock that several replicas share",
         "symfony/messenger": "For the Messenger consumers of the workerman.messenger block",
@@ -104,7 +106,9 @@
         },
         "allow-plugins": {
             "symfony/runtime": true,
-            "phpstan/extension-installer": true
+            "phpstan/extension-installer": true,
+            "php-http/discovery": false,
+            "tbachert/spi": false
         }
     },
     "scripts": {

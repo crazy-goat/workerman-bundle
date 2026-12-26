@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Event\WorkerStartedEvent;
 use CrazyGoat\WorkermanBundle\Event\WorkerStoppingEvent;
+use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Workerman\Worker;
@@ -23,7 +24,9 @@ final class WorkerLifecycle
     {
         self::dispatch($kernel, new WorkerStartedEvent($serverName, $worker->id), $serverName);
 
-        $worker->onWorkerStop = static function (Worker $worker) use ($kernel, $serverName): void {
+        $spans = OpenTelemetryFlusher::fromContainer($kernel->getContainer());
+
+        $worker->onWorkerStop = static function (Worker $worker) use ($kernel, $serverName, $spans): void {
             self::dispatch($kernel, new WorkerStoppingEvent($serverName, $worker->id), $serverName);
 
             try {
@@ -31,6 +34,8 @@ final class WorkerLifecycle
             } catch (\Throwable $e) {
                 self::log($serverName, 'the kernel shutdown failed', $e);
             }
+
+            $spans?->forceFlush();
         };
     }
 
