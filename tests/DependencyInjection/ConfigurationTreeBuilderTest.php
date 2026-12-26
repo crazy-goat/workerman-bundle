@@ -945,6 +945,45 @@ final class ConfigurationTreeBuilderTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{array<string, mixed>, int|null}>
+     */
+    public static function validLogFileSizes(): iterable
+    {
+        yield 'not set' => [[], null];
+        yield 'explicit null' => [['log_file_max_size' => null], null];
+        yield 'never cut' => [['log_file_max_size' => 0], 0];
+        yield 'a size' => [['log_file_max_size' => 52_428_800], 52_428_800];
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('validLogFileSizes')]
+    public function testLogFileMaxSizeAcceptsNullAndAnIntegerFromZero(array $config, ?int $expected): void
+    {
+        self::assertSame($expected, $this->processRoot($config)['log_file_max_size'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function invalidLogFileSizes(): iterable
+    {
+        yield 'negative' => [-1];
+        yield 'string' => ['1024'];
+        yield 'float' => [1.5];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidLogFileSizes')]
+    public function testLogFileMaxSizeRejectsOtherValues(mixed $value): void
+    {
+        $this->expectException(\Symfony\Component\Config\Definition\Exception\InvalidConfigurationException::class);
+        $this->expectExceptionMessage('log_file_max_size');
+
+        $this->processRoot(['log_file_max_size' => $value]);
+    }
+
+    /**
      * @param array<string, mixed> $config
      * @return array<string, mixed>
      */
