@@ -57,9 +57,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         'gzip' => '.gz',
     ];
 
-    private const HTTP_DATE_PATTERN = '/^(?:[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT'
-        . '|[A-Z][a-z]{5,8}, \d{2}-[A-Z][a-z]{2}-\d{2} \d{2}:\d{2}:\d{2} GMT'
-        . '|[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/D';
+    private const HTTP_DATE_FORMATS = ['D, d M Y H:i:s \G\M\T', 'l, d-M-y H:i:s \G\M\T', 'D M j H:i:s Y'];
 
     private const CACHE_MAX_SIZE = 1024;
     private const CACHE_TTL = 60;
@@ -137,7 +135,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         }
 
         [$servePath, $serveMtime, $contentEncoding] = $this->resolveRepresentation($request, $filePath, $fileMtime);
-        $etag = $this->generateEtag($servePath, $serveMtime, $contentEncoding);
+        $etag = $this->generateEtag($path, $servePath, $serveMtime, $contentEncoding);
         $vary = $this->precompressed === [] ? [] : ['Vary' => 'Accept-Encoding'];
 
         $headers = [
@@ -273,18 +271,20 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
 
     private function parseHttpDate(string $value): ?int
     {
-        if (preg_match(self::HTTP_DATE_PATTERN, $value) !== 1) {
-            return null;
+        $value = str_replace('  ', ' ', $value);
+        foreach (self::HTTP_DATE_FORMATS as $format) {
+            $date = \DateTimeImmutable::createFromFormat('!' . $format, $value, new \DateTimeZone('UTC'));
+            if ($date !== false && $date->format($format) === $value) {
+                return $date->getTimestamp();
+            }
         }
 
-        $date = date_create_immutable($value, new \DateTimeZone('UTC'));
-
-        return $date === false ? null : $date->getTimestamp();
+        return null;
     }
 
-    private function generateEtag(string $filePath, int $fileMtime, ?string $contentEncoding = null): string
+    private function generateEtag(string $urlPath, string $filePath, int $fileMtime, ?string $contentEncoding = null): string
     {
-        $validator = sprintf('%x-%x-%x', $fileMtime, (int) filesize($filePath), crc32($filePath));
+        $validator = sprintf('%x-%x-%x', $fileMtime, (int) filesize($filePath), crc32($urlPath));
 
         return $contentEncoding === null ? "\"{$validator}\"" : "\"{$validator}-{$contentEncoding}\"";
     }

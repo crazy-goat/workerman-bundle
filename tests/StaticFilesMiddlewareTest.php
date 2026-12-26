@@ -1605,6 +1605,8 @@ final class StaticFilesMiddlewareTest extends TestCase
         yield 'old date' => [['If-Modified-Since: Thu, 01 Jan 1970 00:00:00 GMT'], 200];
         yield 'not a date' => [['If-Modified-Since: garbage'], 200];
         yield 'empty date' => [['If-Modified-Since:'], 200];
+        yield 'wrong weekday' => [['If-Modified-Since: Mon, 01 Jan 2100 00:00:00 GMT'], 200];
+        yield 'day that does not exist' => [['If-Modified-Since: Wed, 31 Feb 2100 00:00:00 GMT'], 200];
         yield 'relative time' => [['If-Modified-Since: tomorrow'], 200];
         yield 'two date lines' => [[$future, $future], 200];
         yield 'impossible date' => [['If-Modified-Since: Fri, 99 Foo 2100 00:00:00 GMT'], 200];
@@ -1713,6 +1715,14 @@ final class StaticFilesMiddlewareTest extends TestCase
         $this->assertNotSame($before, $response->getHeader('ETag'));
     }
 
+    public function testEtagDoesNotDependOnTheServerPath(): void
+    {
+        $file = $this->rootDirectory . '/test.txt';
+        $etag = (new StaticFilesMiddleware($this->rootDirectory))($this->createRequest('/test.txt'), fn(): Response => new Response(404))->getHeader('ETag');
+
+        $this->assertSame(sprintf('"%x-%x-%x"', filemtime($file), filesize($file), crc32('/test.txt')), $etag);
+    }
+
     public function testRewrittenFileIsSeenAfterANotModifiedResponse(): void
     {
         $middleware = new StaticFilesMiddleware($this->rootDirectory);
@@ -1723,7 +1733,10 @@ final class StaticFilesMiddlewareTest extends TestCase
         $request->setHeader('If-None-Match', $etag);
         $this->assertSame(304, $middleware($request, $next)->getStatusCode());
 
-        file_put_contents($this->rootDirectory . '/test.txt', 'a longer test file content');
+        $rewrite = 'file_put_contents($argv[1], "a longer test file content");';
+        $process = proc_open([PHP_BINARY, '-r', $rewrite, $this->rootDirectory . '/test.txt'], [], $pipes);
+        assert(is_resource($process));
+        $this->assertSame(0, proc_close($process), 'Another process must rewrite the file: PHP clears its own stat cache on a write');
 
         $this->assertSame(200, $middleware($request, $next)->getStatusCode());
     }
@@ -2002,7 +2015,7 @@ final class StaticFilesMiddlewareTest extends TestCase
             assert(is_string($brPath));
             $brMtime = filemtime($brPath);
             assert(is_int($brMtime));
-            $this->assertSame(sprintf('"%x-%x-%x-br"', $brMtime, filesize($brPath), crc32($brPath)), $response->getHeader('ETag'));
+            $this->assertSame(sprintf('"%x-%x-%x-br"', $brMtime, filesize($brPath), crc32('/app.js')), $response->getHeader('ETag'));
 
             $plainResponse = $middleware($this->createRequest('/app.js'), $next);
             $this->assertNotSame($plainResponse->getHeader('ETag'), $response->getHeader('ETag'));
@@ -2033,7 +2046,7 @@ final class StaticFilesMiddlewareTest extends TestCase
             assert(is_string($plainPath));
             $plainMtime = filemtime($plainPath);
             assert(is_int($plainMtime));
-            $this->assertSame(sprintf('"%x-%x-%x"', $plainMtime, filesize($plainPath), crc32($plainPath)), $response->getHeader('ETag'));
+            $this->assertSame(sprintf('"%x-%x-%x"', $plainMtime, filesize($plainPath), crc32('/app.js')), $response->getHeader('ETag'));
         } finally {
             @unlink($this->rootDirectory . '/app.js');
             @unlink($this->rootDirectory . '/app.js.br');
