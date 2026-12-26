@@ -112,6 +112,9 @@ workerman:
 The timer runs about one time each second, so the reload can be about one second late.
 It never stops a request: the event loop runs the timer only between two requests.
 It also waits while a response is not fully sent, for example a large file to a slow client.
+A client that reads slowly but steadily delays the reload until it has the whole response.
+A client that stops reading is closed after `keepalive_timeout` seconds (default 30), or about two times that on a keep-alive connection.
+Its response is then cut, and the worker reloads.
 
 ## idle_ttl
 
@@ -127,8 +130,16 @@ workerman:
       seconds: 600
 ```
 
-Both strategies accept `%env(int:NAME)%` for their numbers. A wrong value from the environment stops the worker at its start.
-A reload closes the idle keep-alive connections of the worker, as each reload does.
+Both strategies accept `%env(int:NAME)%` for their numbers. Use the `int:` processor.
+With a missing variable or a value that is not an integer, the server does not start.
+With a number out of range, the server starts, but each worker fails at its start.
+
+### Connections at a reload
+
+A `ttl` or `idle_ttl` reload closes connections as the `reload` command does.
+It closes idle keep-alive connections, and also a new connection that has not sent its request yet.
+That client gets no answer. A load balancer that opens connections before it needs them can then report an error.
+Let it send such a request again, or run more than one worker.
 
 ## file_monitor
 
@@ -246,6 +257,7 @@ final class MaxAgeRebootStrategy implements RebootStrategyInterface
 
 Your code can reload the worker with `Utils::reload()`.
 The command `bin/console workerman:server reload` reloads all workers.
+A reload also closes a connection that has not sent its request yet. That client gets no answer.
 See [commands.md](commands.md#reload-from-your-code).
 
 ## See also

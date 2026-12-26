@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- New server option `max_execution_time`: a request that takes longer gets `503` (or a closed connection), one log line and a new worker. Off by default. A blocking socket read, `curl_exec()` or a similar call is stopped only after it returns. See [configuration.md](docs/configuration.md#max-execution-time) (#919)
+- New server option `max_execution_time`: a request that takes longer gets `503` (or a closed connection), one log line and a new worker. Off by default. A blocking socket read, `curl_exec()`, a SQLite lock wait or a similar call is stopped only after it returns. If it then throws, the worker stops when the request ends. An expiry counts for `restart.delay`. See [configuration.md](docs/configuration.md#max-execution-time) (#919)
 - New reload strategies `ttl` (with `jitter`) and `idle_ttl` restart HTTP workers after a time, never during a request. Both are off by default. See [reload-strategies.md](docs/reload-strategies.md#ttl) (#1008)
 - HTTP workers now send `WorkerStartedEvent` after the kernel boots and `WorkerStoppingEvent` when they stop. A listener that throws is logged and the worker continues. See [events.md](docs/events.md#http-worker-events) (#920)
 - The `warm` option lists services that each HTTP worker builds when it starts, before the first request. Private services work too. A service that throws is logged, and an unknown ID stops the container build. See [configuration.md](docs/configuration.md#warm) (#1009)

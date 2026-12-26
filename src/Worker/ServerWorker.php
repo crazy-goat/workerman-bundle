@@ -205,11 +205,7 @@ final readonly class ServerWorker
             $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
             $this->applyMaxRequestsOverride($handler, $worker);
 
-            $handler = $this->executionTimeLimit?->wrap(
-                $handler,
-                $worker,
-                fn() => $this->restartBackoff->forget($this->restartBackoffKey($serverConfig, $worker)),
-            ) ?? $handler;
+            $handler = $this->executionTimeLimit?->wrap($handler, $worker) ?? $handler;
             $handler = TimedReload::attach($kernel->getContainer(), $worker, $handler);
 
             $worker->onMessage = $this->messageHandler($handler);

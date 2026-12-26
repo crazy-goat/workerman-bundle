@@ -20,11 +20,15 @@ final class TimedReload
 
     private const CHECK_INTERVAL = 1.0;
 
+    private const RETRY_SECONDS = 60.0;
+
     private ?float $deadline = null;
 
     private ?float $lastRequestAt = null;
 
     private bool $reloading = false;
+
+    private float $retryAt = 0.0;
 
     /** @var \Closure(): float */
     private readonly \Closure $now;
@@ -104,6 +108,10 @@ final class TimedReload
         }
 
         $now = ($this->now)();
+        if ($now < $this->retryAt) {
+            return;
+        }
+
         if ($this->hasUnfinishedResponse($worker)) {
             $this->lastRequestAt = $this->lastRequestAt === null ? null : $now;
 
@@ -117,6 +125,7 @@ final class TimedReload
 
         Worker::log(sprintf('%s: worker %d reloads, %s is over', $worker->name, $worker->id, $reason));
         $this->reloading = ($this->reload)();
+        $this->retryAt = $this->reloading ? 0.0 : $now + self::RETRY_SECONDS;
     }
 
     private function reason(float $now): ?string

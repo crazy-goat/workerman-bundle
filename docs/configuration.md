@@ -168,18 +168,32 @@ When the time is over, the worker does these steps:
 1. It writes one `[ERROR]` line to the Workerman log file. The line has the server name, the method, the path without the query string and a short stack trace.
 2. It answers `503 Service Unavailable` with `Connection: close`. If a part of the response was sent (also a `103 Early Hints`), it only closes the connection.
 3. It tries for up to one second to write the responses that wait in a send buffer.
-4. It exits. The master starts a new worker at once. The [restart delay](#restart) does not apply.
+4. It exits, and the master starts a new worker.
+
+The log line contains the path. Do not put secrets, such as reset or invite tokens, in a path.
 
 The limit throws no exception, so `catch (\Throwable $e)` cannot stop it. `finally` blocks do not run.
 `WorkerStoppingEvent` is not sent and the kernel is not shut down. Shutdown functions and destructors run.
 If they take more than 5 seconds, the system kills the worker.
 Workerman also writes a `process terminated` line.
 
-What happens to other requests:
+### Restart delay after an expiry
 
-- The other connections of this worker are closed. A client that sent a request there gets no answer.
+An expiry counts for the [restart delay](#restart), when `restart.delay` is above `0`.
+A worker that ran at least `restart.healthy_after` seconds starts again at once.
+A worker that expires sooner after its start waits `delay` seconds, and the wait doubles after each such expiry.
+With `restart.delay: 0`, the new worker starts at once. Then a server where each request hangs starts a new worker about once in each limit period.
+
+### Other requests
+
+One worker handles one request at a time, so the other requests of this worker wait behind the slow one. When the worker exits:
+
+- Its other connections are closed. A client that sent a request there gets no answer, not a `503`.
+  In a test with 10 clients, one worker and a limit of 1 second, 60 requests gave 12 expiries (`503`) and 12 more requests without any answer.
 - Requests after the slow one on the same connection (pipelining) get no answer.
 - With `reuse_port: true`, connections that wait in the queue of this worker are lost too.
+
+Set `processes` above 1, so that other workers can answer in the meantime.
 
 ### What the limit cannot stop
 
@@ -188,10 +202,15 @@ PHP can act only when it has control.
 - PHP code, `sleep()`, `usleep()`, `stream_select()` and `flock()` end at the limit.
 - A read from a socket or an HTTP stream, `curl_exec()`, a SQLite lock wait and `shell_exec()` end only when the call itself returns.
   The limit acts after that. Many database and Redis clients read from a socket in this way.
+- If such a call ends with an exception after the time is over, PHP drops the signal.
+  This happens, for example, when the busy timeout of SQLite ends and PDO throws.
+  The bundle then acts when the request ends: it writes the line, sends the response of the application in full and stops the worker.
+  This stop is a normal one, so `WorkerStoppingEvent` is sent and the kernel is shut down.
+  Code that catches the exception and never ends is not stopped.
 - So set a timeout on each network and database call. A call without a timeout can still block the worker forever.
 
 Do not use `pcntl_alarm()`, `SIGALRM` or `pcntl_async_signals()` in a request when this option is on. They replace or turn off the limit.
-While a request runs, the signals of Workerman (stop and reload) wait for its end.
+Stop and reload act as without this option. A call that does not return to PHP is killed when [`stop_timeout`](#top-level-keys) ends.
 
 ## warm
 

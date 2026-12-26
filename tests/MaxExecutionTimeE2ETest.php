@@ -68,6 +68,49 @@ final class MaxExecutionTimeE2ETest extends WorkerTimeTestCase
         self::assertStringContainsString("\r\n\r\n{$first}HTTP/1.1 503 ", $response);
     }
 
+    public function testALostSignalEndsTheWorkerAfterTheFullResponse(): void
+    {
+        $this->start(['max_execution_time' => 1]);
+
+        $response = $this->exchange('/blocked', '/pid');
+
+        self::assertStringStartsWith('HTTP/1.1 200 ', $response);
+        self::assertSame(1, \substr_count($response, 'HTTP/1.1 '), 'The next request gets no answer');
+        self::assertStringEndsWith("\r\n\r\n" . \str_repeat('x', 500_000), $response);
+        $this->waitForWorkers(2);
+        self::assertStringContainsString('exceeded by GET /blocked; worker 0 stops. Trace: none, the request has ended', $this->log());
+    }
+
+    public function testResponsesThatWaitAreWrittenBeforeTheWorkerExits(): void
+    {
+        $this->start(['max_execution_time' => 1]);
+
+        $response = $this->exchange('/pid?size=500000', '/sleeping');
+
+        self::assertStringContainsString("\r\n\r\n" . \str_repeat('x', 500_000) . 'HTTP/1.1 503 ', $response);
+    }
+
+    public function testRepeatedExpiriesMakeTheRestartDelayGrow(): void
+    {
+        $this->start(['max_execution_time' => 1, 'restart' => ['delay' => 1]]);
+
+        foreach ([1, 2] as $delay) {
+            self::assertStringStartsWith('HTTP/1.1 503 ', $this->exchange('/sleeping'));
+            $expired = \microtime(true);
+            $this->waitForWorkers($delay + 1);
+            self::assertGreaterThan($delay - 0.2, \microtime(true) - $expired);
+        }
+    }
+
+    public function testAnExpiryOfAHealthyWorkerCausesNoDelay(): void
+    {
+        $this->start(['max_execution_time' => 1, 'restart' => ['delay' => 30, 'healthy_after' => 1]]);
+        \usleep(2_100_000);
+
+        self::assertStringStartsWith('HTTP/1.1 503 ', $this->exchange('/sleeping'));
+        $this->waitForWorkers(2);
+    }
+
     public function testStartedStreamIsCutWithoutASecondStatus(): void
     {
         $this->start(['max_execution_time' => 1]);

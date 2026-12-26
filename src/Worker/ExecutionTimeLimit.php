@@ -24,7 +24,9 @@ final class ExecutionTimeLimit
 
     private const DEFERRED_SIGNALS = [SIGINT, SIGTERM, SIGHUP, SIGTSTP, SIGQUIT, SIGUSR1, SIGUSR2, SIGIOT, SIGIO];
 
-    private bool $armed = false;
+    private ?TcpConnection $connection = null;
+
+    private ?Request $request = null;
 
     private bool $asyncSignals = false;
 
@@ -61,9 +63,8 @@ final class ExecutionTimeLimit
 
     /**
      * @param callable(TcpConnection, Request): mixed $handler
-     * @param \Closure(): void                        $beforeExit
      */
-    public function wrap(callable $handler, Worker $worker, \Closure $beforeExit): callable
+    public function wrap(callable $handler, Worker $worker): callable
     {
         if (!\function_exists('pcntl_alarm') || !\function_exists('pcntl_async_signals')) {
             Worker::log(sprintf('[WARN] Server "%s": "max_execution_time" needs the pcntl functions; there is no limit.', $this->serverName));
@@ -71,37 +72,46 @@ final class ExecutionTimeLimit
             return $handler;
         }
 
-        return function (TcpConnection $connection, Request $request) use ($handler, $worker, $beforeExit): void {
-            $this->arm($connection, $request, $worker, $beforeExit);
+        $onAlarm = function () use ($worker): void {
+            if ($this->connection instanceof TcpConnection && $this->request instanceof Request) {
+                $this->expire($this->connection, $this->request, $worker);
+            }
+        };
+        $onSignal = function (int $signal): void {
+            $this->deferred[$signal] = true;
+        };
+
+        return function (TcpConnection $connection, Request $request) use ($handler, $worker, $onAlarm, $onSignal): void {
+            $started = hrtime(true);
+            $this->connection = $connection;
+            $this->request = $request;
+            $this->queuedBytes = $this->queuedBytes($connection);
+            $this->arm($onAlarm, $onSignal);
             try {
                 $handler($connection, $request);
             } finally {
                 $this->disarm();
             }
+
+            if (hrtime(true) - $started > $this->seconds * 1_000_000_000) {
+                $this->stopAfterOverrun($connection, $request, $worker);
+            }
         };
     }
 
-    /**
-     * @param \Closure(): void $beforeExit
-     */
-    private function arm(TcpConnection $connection, Request $request, Worker $worker, \Closure $beforeExit): void
+    private function arm(\Closure $onAlarm, \Closure $onSignal): void
     {
-        $this->queuedBytes = $this->queuedBytes($connection);
-        $this->deferSignals();
+        $this->deferSignals($onSignal);
 
-        pcntl_signal(SIGALRM, function () use ($connection, $request, $worker, $beforeExit): void {
-            if ($this->armed) {
-                $this->expire($connection, $request, $worker, $beforeExit);
-            }
-        }, false);
+        pcntl_signal(SIGALRM, $onAlarm, false);
         $this->asyncSignals = pcntl_async_signals(true);
-        $this->armed = true;
         pcntl_alarm($this->seconds);
     }
 
     private function disarm(): void
     {
-        $this->armed = false;
+        $this->connection = null;
+        $this->request = null;
         pcntl_alarm(0);
         pcntl_async_signals($this->asyncSignals);
 
@@ -116,7 +126,7 @@ final class ExecutionTimeLimit
         }
     }
 
-    private function deferSignals(): void
+    private function deferSignals(\Closure $onSignal): void
     {
         foreach (self::DEFERRED_SIGNALS as $signal) {
             $handler = pcntl_signal_get_handler($signal);
@@ -125,38 +135,44 @@ final class ExecutionTimeLimit
             }
 
             $this->handlers[$signal] = $handler;
-            pcntl_signal($signal, function (int $received): void {
-                $this->deferred[$received] = true;
-            });
+            pcntl_signal($signal, $onSignal);
         }
     }
 
-    /**
-     * @param \Closure(): void $beforeExit
-     */
-    private function expire(TcpConnection $connection, Request $request, Worker $worker, \Closure $beforeExit): never
+    private function expire(TcpConnection $connection, Request $request, Worker $worker): never
     {
-        $this->armed = false;
+        $this->connection = null;
         pcntl_signal(SIGALRM, SIG_DFL);
         pcntl_sigprocmask(SIG_UNBLOCK, [SIGALRM]);
         pcntl_alarm(self::SHUTDOWN_GRACE_SECONDS);
 
         try {
-            Worker::log(sprintf(
-                '[ERROR] Server "%s": max_execution_time of %d s exceeded by %s %s; worker %d stops. Trace: %s',
-                $this->serverName,
-                $this->seconds,
-                $this->printable($request->method()),
-                $this->printable($request->path()),
-                $worker->id,
-                $this->trace(\array_slice(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, self::TRACE_DEPTH + 2), 1)),
-            ));
+            $this->log($request, $worker, $this->trace(\array_slice(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, self::TRACE_DEPTH + 2), 1)));
             $this->answer($connection, $request);
             $this->flush($worker);
-            $beforeExit();
         } finally {
             ProcessTerminator::terminate(0);
         }
+    }
+
+    private function stopAfterOverrun(TcpConnection $connection, Request $request, Worker $worker): void
+    {
+        $this->log($request, $worker, 'none, the request has ended');
+        $connection->close();
+        Worker::stopAll();
+    }
+
+    private function log(Request $request, Worker $worker, string $trace): void
+    {
+        Worker::log(sprintf(
+            '[ERROR] Server "%s": max_execution_time of %d s exceeded by %s %s; worker %d stops. Trace: %s',
+            $this->serverName,
+            $this->seconds,
+            $this->printable($request->method()),
+            $this->printable($request->path()),
+            $worker->id,
+            $trace,
+        ));
     }
 
     private function answer(TcpConnection $connection, Request $request): void

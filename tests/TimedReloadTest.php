@@ -77,6 +77,28 @@ final class TimedReloadTest extends TestCase
         self::assertSame(1, $this->reloads);
     }
 
+    public function testAFailedReloadIsTriedAgainAfterAPause(): void
+    {
+        $attempts = 0;
+        $timedReload = new TimedReload(1, now: fn(): float => $this->now, reload: static function () use (&$attempts): bool {
+            ++$attempts;
+
+            return false;
+        });
+        $timedReload->start();
+        $worker = new Worker();
+
+        for ($second = 0; $second < 60; ++$second) {
+            ++$this->now;
+            $timedReload->check($worker);
+        }
+        self::assertSame(1, $attempts);
+
+        ++$this->now;
+        $timedReload->check($worker);
+        self::assertSame(2, $attempts);
+    }
+
     public function testIdleTimeStartsAtTheLastRequest(): void
     {
         $timedReload = $this->timedReload(idleTtl: 5);

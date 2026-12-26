@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Worker\ExecutionTimeLimit;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Workerman\Connection\TcpConnection;
+use Workerman\Protocols\Http\Response;
 use Workerman\Worker;
 
 final class ExecutionTimeLimitTest extends TestCase
@@ -77,12 +78,44 @@ final class ExecutionTimeLimitTest extends TestCase
         self::assertSame(['end of request', 'signal'], $calls);
     }
 
+    public function testNothingOfTheRequestStaysAfterIt(): void
+    {
+        $limit = ExecutionTimeLimit::fromConfig(60, 'web');
+        self::assertNotNull($limit);
+        $wrapped = $limit->wrap(static function (): void {
+        }, new Worker());
+        $request = new Request("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+        $reference = \WeakReference::create($request);
+
+        $wrapped($this->createStub(TcpConnection::class), $request);
+        unset($request);
+
+        self::assertNull($reference->get());
+    }
+
+    #[TestWith([0, true])]
+    #[TestWith([10, false])]
+    public function testA503IsSentOnlyWhenNoByteOfAResponseWasSent(int $written, bool $expects503): void
+    {
+        $limit = ExecutionTimeLimit::fromConfig(60, 'web');
+        self::assertNotNull($limit);
+        $sent = null;
+        $connection = $this->createMock(TcpConnection::class);
+        $connection->bytesWritten = $written;
+        $connection->expects(self::once())->method('close')->willReturnCallback(function (mixed $data = null) use (&$sent): void {
+            $sent = $data;
+        });
+
+        (new \ReflectionMethod($limit, 'answer'))->invoke($limit, $connection, new Request("GET / HTTP/1.1\r\nHost: x\r\n\r\n"));
+
+        self::assertSame($expects503, $sent instanceof Response);
+    }
+
     private function call(\Closure $handler): void
     {
         $limit = ExecutionTimeLimit::fromConfig(60, 'web');
         self::assertNotNull($limit);
-        $wrapped = $limit->wrap($handler, new Worker(), static function (): void {
-        });
+        $wrapped = $limit->wrap($handler, new Worker());
 
         $wrapped($this->createStub(TcpConnection::class), new Request("GET / HTTP/1.1\r\nHost: x\r\n\r\n"));
     }

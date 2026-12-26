@@ -50,7 +50,9 @@ final class WorkerTimeKernel extends Kernel
     {
         usleep($request->query->getInt('ms') * 1000);
 
-        return new Response((string) getmypid());
+        $size = $request->query->getInt('size');
+
+        return new Response($size > 0 ? str_repeat('x', $size) : (string) getmypid());
     }
 
     public function sleeping(): Response
@@ -120,6 +122,14 @@ final class WorkerTimeKernel extends Kernel
         });
     }
 
+    public function blocked(): Response
+    {
+        pcntl_sigprocmask(SIG_BLOCK, [SIGALRM]);
+        usleep(1_200_000);
+
+        return new Response(str_repeat('x', 500_000));
+    }
+
     public function reload(): Response
     {
         Utils::reload();
@@ -139,7 +149,9 @@ final class WorkerTimeKernel extends Kernel
             'log_file' => $this->dir . '/workerman.log',
             'stdout_file' => $this->dir . '/stdout.log',
             'event_loop' => 'select',
-            'restart' => ['delay' => 30],
+            'restart' => $options['restart'] ?? [],
+            'connection_timeout' => $options['connection_timeout'] ?? 120,
+            'keepalive_timeout' => $options['keepalive_timeout'] ?? 30,
             'servers' => [[
                 'name' => 'time',
                 'listen' => 'http+unix://' . $this->dir . '/app.sock',
@@ -157,7 +169,7 @@ final class WorkerTimeKernel extends Kernel
 
     private function configureRoutes(RoutingConfigurator $routes): void
     {
-        foreach (['pid', 'sleeping', 'catching', 'looping', 'fiber', 'locked', 'hanging', 'stream', 'reload'] as $name) {
+        foreach (['pid', 'sleeping', 'catching', 'looping', 'fiber', 'locked', 'hanging', 'stream', 'reload', 'blocked'] as $name) {
             $routes->add($name, '/' . $name)->controller('kernel::' . $name);
         }
         $routes->add('terminate', '/terminate')->controller('kernel::pid');
