@@ -9,16 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- With `doctrine/doctrine-bundle`, HTTP workers now roll back a transaction that a request left open and close a dead database connection before a request. The new option `integrations.doctrine` sets the check interval or turns this off. See [configuration.md](docs/configuration.md#doctrine) (#918)
-- With `sentry/sentry-symfony`, each HTTP request now has its own Sentry scope, also for Workerman middlewares and late log lines, and a worker that stops flushes the client. The new option `integrations.sentry` turns this off. See [configuration.md](docs/configuration.md#sentry) (#1000)
+- **Breaking**: on by default with `doctrine/doctrine-bundle`: HTTP workers now roll back a transaction that a request left open and close a dead database connection before a request. The new option `integrations.doctrine` sets the check interval or turns this off. See [configuration.md](docs/configuration.md#doctrine) and [UPGRADE.md](UPGRADE.md#doctrine-transactions-end-with-the-request) (#918)
+- On by default with `sentry/sentry-symfony`: each HTTP request has its own Sentry scope, also for Workerman middlewares, and a worker that stops flushes the client. The new option `integrations.sentry` turns this off. See [configuration.md](docs/configuration.md#sentry) (#1000)
 - HTTP workers now send `WorkerStartedEvent` after the kernel boots and `WorkerStoppingEvent` when they stop. A listener that throws is logged and the worker continues. See [events.md](docs/events.md#http-worker-events) (#920)
 - The `warm` option lists services that each HTTP worker builds when it starts, before the first request. Private services work too. A service that throws is logged, and an unknown ID stops the container build. See [configuration.md](docs/configuration.md#warm) (#1009)
 - The new `workerman.messenger` list runs Symfony Messenger consumers in their own processes, next to the HTTP server, also for `scheduler_default`. Each process runs `messenger:consume`, so retries, the failure transport and the service reset work. `symfony/messenger` stays optional. See [messenger.md](docs/messenger.md) (#995)
 - New option `log_file_max_size`: the size at which Workerman cuts `log_file` and deletes the older half. `0` never cuts the file, for use with logrotate. Without the option, the limit stays 10 MB. See [configuration.md](docs/configuration.md#log-file-size) (#1005)
+- New command `workerman:debug:state`, only in debug mode: it lists the shared services that write their own properties after the construction and are not reset between requests. The list contains hints and is not complete. See [commands.md](docs/commands.md#workermandebugstate) (#1006)
+- `start` and `restart` now write a warning to the log when a cache pool uses `cache.adapter.apcu` and the loaded `apcu` extension is off for CLI. The docs show how to [share data between workers](docs/troubleshooting.md#share-data-between-workers) with APCu (#1012)
 
 ### Changed
 
 - An HTTP worker now shuts the kernel down when it stops or reloads, so the `shutdown()` method of each bundle runs (#920)
+
+### Fixed
+
+- `docs/troubleshooting.md` now names the right reset interface, `Symfony\Contracts\Service\ResetInterface` (#1006)
 
 ## [0.34.0] - 2026-12-26
 

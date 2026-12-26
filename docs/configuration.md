@@ -203,7 +203,7 @@ DoctrineBundle already does these things, and the bundle does not repeat them:
 
 The bundle adds a middleware, which is always the first one:
 
-- After the response and `kernel.terminate`, it rolls back each transaction that is still open, and writes a warning to the log. So the next request never sees it. A streamed response sends its body before this step.
+- It rolls back each transaction that is still open after the response and `kernel.terminate`, or at the latest before the next request starts. It writes a warning to the log. So the next request never sees the transaction. A streamed response sends its body before this step.
 - If the rollback fails, it closes the connection. Doctrine opens it again for the next query.
 - Before a request, it checks each open connection with one query (`SELECT 1` on most databases). It closes a dead connection.
 
@@ -215,6 +215,8 @@ A connection that dies between two checks can still fail one request.
 Set `check_interval: 0` to check before every request, if this is not acceptable.
 
 With the DBAL option `auto_commit: false`, a transaction is always open. The bundle then rolls back after each request that used the connection.
+
+The rollback needs a worker that handles one request at a time. All values of [`event_loop`](#event-loop) do this. If you set a Fiber event loop yourself, turn this integration off.
 
 A transaction that you start with plain SQL (`executeStatement('BEGIN')`) or on the PDO object is not seen.
 
@@ -233,7 +235,7 @@ So the user, the tags and the breadcrumbs of a controller do not reach the next 
 
 The bundle adds what is outside that window:
 
-- It pushes a new scope before the request and pops it after the last step of the request. This covers your Workerman middlewares, static files and the log lines that are written after the Sentry context ended, for example for an error in `kernel.terminate`.
+- It pushes a new scope before the request and pops it after the last step of the request. This covers data that a Workerman middleware or a late `kernel.terminate` listener sets. `sentry-symfony` 5 needs this: with `sentry: false`, such data can reach the next request. Version 6 separates the requests without it.
 - When an HTTP worker stops or reloads, it flushes the Sentry client.
 
 With `sentry/sentry` 5, the Sentry context of the controller starts empty: data that a Workerman middleware sets on the scope is not in the events of the controller.

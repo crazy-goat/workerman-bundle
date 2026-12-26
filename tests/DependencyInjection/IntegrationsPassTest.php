@@ -6,12 +6,22 @@ namespace CrazyGoat\WorkermanBundle\Test\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\DependencyInjection\IntegrationsPass;
 use CrazyGoat\WorkermanBundle\Event\WorkerStoppingEvent;
+use CrazyGoat\WorkermanBundle\WorkermanBundle;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Config\Definition\Configuration;
+use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 final class IntegrationsPassTest extends TestCase
 {
+    public function testBothIntegrationsAreOnByDefaultWithACheckEvery30Seconds(): void
+    {
+        $config = (new Processor())->processConfiguration(new Configuration(new WorkermanBundle(), null, 'workerman'), [[]]);
+
+        $this->assertSame(['doctrine' => ['enabled' => true, 'check_interval' => 30], 'sentry' => true], $config['integrations']);
+    }
+
     public function testNothingIsAddedWithoutTheBundles(): void
     {
         $container = $this->process(true, []);
