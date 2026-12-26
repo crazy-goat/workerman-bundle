@@ -34,6 +34,32 @@ The check for nested quantifiers now also refuses a pattern such as `(?<=x)(a+)+
 
 **Migration:** rewrite the pattern. See [build-packaging.md](docs/build-packaging.md#exclude_patterns-regex-defence-issue-334) ([#1110](https://github.com/crazy-goat/workerman-bundle/issues/1110)).
 
+### Status file of a `pid_file` without the `.pid` suffix
+
+Before, the status file of such a `pid_file` was the PID file itself, so `status` removed the PID file.
+Now the status file is `<pid_file>.server-status`, and the connections file is `<pid_file>.server-status.connection`.
+A `pid_file` that ends with `.pid` keeps its paths.
+Stop the server before the upgrade and start it after the upgrade.
+
+If you ran `status` on the old release, `stop` can say that the server is not running.
+The server still runs, because the PID file is gone or does not hold the PID.
+To stop it, find the master and send it `SIGINT`:
+
+```bash
+ps -ef | grep 'WorkerMan: master process'
+kill -INT <pid>
+```
+
+Then start the server again.
+
+### Scheduled tasks under a directory that only `root` can change
+
+This applies when `root` starts the server with a `user`, and the `user` cannot write to the directory of `pid_file`.
+The task files are now in `workerman.scheduler` in that directory.
+
+Do a full `stop` and then `start` when you move `pid_file` to such a directory, or when you change the rights of its directory.
+Do not use `restart -d --zero-downtime` for this change. Otherwise, a task can run on the old and the new server.
+
 ---
 
 ## Upgrading to 0.35

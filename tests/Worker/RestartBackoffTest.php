@@ -349,10 +349,10 @@ final class RestartBackoffTest extends TestCase
         yield 'root directory, new, nobody' => ['root', null, 0700, 'nobody', null, true];
         yield 'root directory, of root, nobody' => ['root', 'root', 0700, 'nobody', null, true];
         yield 'root directory, of daemon, nobody' => ['root', 'daemon', 0700, 'nobody', null, true];
-        yield 'root directory, not writable, nobody' => ['root', 'nobody', 0500, 'nobody', null, false];
+        yield 'root directory, not writable, nobody' => ['root', 'nobody', 0500, 'nobody', null, true];
         yield 'nobody directory, new, nobody' => ['nobody', null, 0700, 'nobody', null, true];
         yield 'nobody directory, of nobody, nobody' => ['nobody', 'nobody', 0700, 'nobody', null, true];
-        yield 'nobody directory, not writable, nobody' => ['nobody', 'nobody', 0500, 'nobody', null, false];
+        yield 'nobody directory, not writable, nobody' => ['nobody', 'nobody', 0500, 'nobody', null, true];
         yield 'nobody directory, of root, nobody' => ['nobody', 'root', 0700, 'nobody', null, false];
         yield 'nobody directory, of daemon, nobody' => ['nobody', 'daemon', 0700, 'nobody', null, false];
         yield 'nobody directory, new, no user' => ['nobody', null, 0700, null, null, false];
@@ -377,6 +377,27 @@ final class RestartBackoffTest extends TestCase
 
         $this->assertSame($works, $warning === null, (string) $warning);
         $this->assertSame($works, $this->delayWorksFor($user ?? 'root', $this->tempDir));
+    }
+
+    #[TestWith(['root', 0777, 'nobody'])]
+    #[TestWith(['root', 0777, 'root'])]
+    #[TestWith(['nobody', 0755, 'root'])]
+    #[TestWith(['root', 0700, 'daemon'])]
+    public function testRootClosesAnExistingStateDirectoryToOtherUsers(string $parent, int $mode, string $owner): void
+    {
+        $this->requireRoot();
+        chown($this->tempDir, $parent);
+        $state = $this->tempDir . '/restart';
+        mkdir($state);
+        file_put_contents($state . '/planted.json', '{}');
+        chmod($state, $mode);
+        chown($state, $parent === 'nobody' ? 'nobody' : $owner);
+
+        $this->assertNull(RestartBackoff::prepare($this->tempDir, 'nobody', null));
+
+        clearstatcache();
+        $this->assertSame(0700, fileperms($state) & 07777);
+        $this->assertSame($mode !== 0777 && $owner !== 'daemon', is_file($state . '/planted.json'));
     }
 
     public function testRootWarnsWhenTheWorkerUserCannotReachTheStateDirectory(): void
