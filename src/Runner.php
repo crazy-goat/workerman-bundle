@@ -7,10 +7,12 @@ namespace CrazyGoat\WorkermanBundle;
 use CrazyGoat\WorkermanBundle\Exception\CacheWarmupException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheDirectoryException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheWarmupTimeoutException;
+use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Util\Wait;
+use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\FileMonitorWorker;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
@@ -67,6 +69,7 @@ readonly class Runner implements RunnerInterface
         $processConfig = $configLoader->getProcessConfig();
 
         $this->checkStaticRoots($config);
+        $this->applyEventLoop($config);
         $this->applyWorkermanConfig($config);
         $this->warnAboutGrpcExtension();
         $this->logUncheckedStaticRoots($config);
@@ -352,6 +355,22 @@ readonly class Runner implements RunnerInterface
         }
 
         return false;
+    }
+
+    /**
+     * @param mixed[] $config
+     * @throws InvalidEventLoopException
+     */
+    private function applyEventLoop(array $config): void
+    {
+        if (!$this->isStartOrRestart()) {
+            return;
+        }
+
+        $eventLoopClass = EventLoop::fromConfig($config['event_loop'] ?? null)->workermanClass();
+        if ($eventLoopClass !== null) {
+            Worker::$eventLoopClass = $eventLoopClass;
+        }
     }
 
     /**
