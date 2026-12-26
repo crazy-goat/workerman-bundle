@@ -13,6 +13,7 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
 use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
+use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
@@ -82,6 +83,7 @@ readonly class Runner implements RunnerInterface
         $this->checkStaticRoots($config);
         $this->checkXSendfileRoots($config);
         $this->applyEventLoop($config);
+        $this->applyLogFileMaxSize($config['log_file_max_size'] ?? null);
         $this->applyWorkermanConfig($config);
         $this->warnAboutGrpcExtension();
         $this->logUncheckedStaticRoots($config);
@@ -443,6 +445,25 @@ readonly class Runner implements RunnerInterface
         $eventLoopClass = EventLoop::fromConfig($config['event_loop'] ?? null)->workermanClass();
         if ($eventLoopClass !== null) {
             Worker::$eventLoopClass = $eventLoopClass;
+        }
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     */
+    private function applyLogFileMaxSize(mixed $value): void
+    {
+        try {
+            $size = LogFileMaxSize::fromConfig($value);
+        } catch (\InvalidArgumentException $e) {
+            if ($this->isStartOrRestart()) {
+                throw $e;
+            }
+            $size = 0;
+        }
+
+        if ($size !== null) {
+            Worker::$logFileMaxSize = $size;
         }
     }
 
