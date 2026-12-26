@@ -24,7 +24,7 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
-## Upgrading to the next release
+## Upgrading to 0.37
 
 ### `exclude_patterns` that fail now stop the build
 
