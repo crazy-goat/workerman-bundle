@@ -65,7 +65,13 @@ final class MessengerConsumerE2ETest extends TestCase
             \array_column($this->events('state'), 'text'),
             'CLI runtime mode, and the services are reset between messages',
         );
-        $this->assertStringContainsString('[Messenger] async', $this->console('status'));
+        $status = '';
+        $named = Wait::until(function () use (&$status): bool {
+            $status = $this->console('status');
+
+            return \str_contains($status, '[Messenger] async');
+        }, 15);
+        $this->assertTrue($named, $status);
     }
 
     public function testFailedMessageIsRetriedAndGoesToTheFailureTransport(): void
@@ -151,6 +157,21 @@ final class MessengerConsumerE2ETest extends TestCase
 
         $this->assertTrue($this->waitForExit(), $this->logs());
         $this->assertCount(1, $this->events('done'), $this->logs());
+    }
+
+    public function testASignalThatMessengerDoesNotHandleEndsTheProcessAfterTheCurrentMessage(): void
+    {
+        $this->send(new TestMessage('slow', 1500));
+        $this->send(new TestMessage('next'));
+        $this->start([['transports' => ['async']]], ['stop_timeout' => 10]);
+        $this->waitForEvents('start', 1);
+
+        \posix_kill($this->events('start')[0]['pid'], \SIGHUP);
+        $this->waitForEvents('done', 2);
+
+        $done = $this->events('done');
+        $this->assertSame(['slow', 'next'], \array_column($done, 'text'));
+        $this->assertNotSame($done[0]['pid'], $done[1]['pid'], 'A new process handles the next message');
     }
 
     public function testGracefulStopWaitsLongerThanStopTimeout(): void
