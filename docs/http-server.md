@@ -73,6 +73,7 @@ The 400 error is only written to the debug log, so that nobody can fill the log.
 | `servers[].body_size_cap` | The maximum size of one request for this server. It replaces `max_package_size`. |
 | `connection_timeout` | The maximum time to wait for a complete request. The default is 120 seconds. |
 | `keepalive_timeout` | The maximum time that an idle keep-alive connection stays open. The default is 30 seconds. |
+| `servers[].max_execution_time` | The maximum time for one request. It is off by default. See [Max execution time](configuration.md#max-execution-time). |
 
 Read the defaults in the [configuration reference](configuration.md#top-level-keys).
 Read why they matter in [Connection timeouts](security.md#connection-timeouts-slowloris-protection) and [body_size_cap](security.md#body_size_cap-per-server).

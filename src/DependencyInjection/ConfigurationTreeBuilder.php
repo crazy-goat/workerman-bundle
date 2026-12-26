@@ -414,6 +414,11 @@ final readonly class ConfigurationTreeBuilder
                                     ->end()
                                 ->end()
                             ->end()
+                        ->integerNode('max_execution_time')
+                            ->info('Max seconds for one request. A worker with a longer request answers 503 (or closes the connection) and exits. 0 (default) means no limit. Needs pcntl. See docs/configuration.md#max-execution-time.')
+                            ->min(0)
+                            ->defaultValue(0)
+                            ->end()
                         ->booleanNode('early_hints')
                             ->info('Send 103 Early Hints when a controller calls sendEarlyHints(). HTTP/1.1 only. Check your proxy before you turn it on.')
                             ->defaultFalse()
@@ -559,6 +564,8 @@ final readonly class ConfigurationTreeBuilder
         $this->configureFileMonitorStrategy($children);
         $this->configureAlwaysStrategy($children);
         $this->configureMemoryStrategy($children);
+        $this->configureTtlStrategy($children);
+        $this->configureIdleTtlStrategy($children);
 
         $children->end();
         $reloadNode->end();
@@ -700,6 +707,53 @@ final readonly class ConfigurationTreeBuilder
                     ->integerNode('gc_cooldown')
                         ->info('Minimum seconds between garbage collection attempts; a collection blocked by the cooldown leaves the reload verdict on the current memory reading')
                         ->defaultValue(60)
+                    ->end()
+                ->end()
+            ->end();
+    }
+
+    private function configureTtlStrategy(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('ttl')
+                ->info('Reload an HTTP worker after a time, also without requests')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->booleanNode('active')
+                        ->info('Is ttl strategy active')
+                        ->defaultFalse()
+                        ->end()
+                    ->integerNode('seconds')
+                        ->info('Seconds after its start when a worker reloads. Must be at least 1.')
+                        ->min(1)
+                        ->defaultValue(3600)
+                        ->end()
+                    ->integerNode('jitter')
+                        ->info('Each worker adds a random number of seconds from 0 to this value, so workers do not reload together.')
+                        ->min(0)
+                        ->defaultValue(0)
+                        ->end()
+                    ->end()
+                ->end()
+            ->end();
+    }
+
+    private function configureIdleTtlStrategy(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('idle_ttl')
+                ->info('Reload an HTTP worker that had no request for a time. A worker without a first request stays.')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->booleanNode('active')
+                        ->info('Is idle_ttl strategy active')
+                        ->defaultFalse()
+                        ->end()
+                    ->integerNode('seconds')
+                        ->info('Seconds without a request after which a worker reloads. Must be at least 1.')
+                        ->min(1)
+                        ->defaultValue(600)
+                        ->end()
                     ->end()
                 ->end()
             ->end();

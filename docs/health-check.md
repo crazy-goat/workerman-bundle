@@ -47,7 +47,7 @@ So the check also skips these things:
 
 - Your middlewares. Do not put a login check on the path: it does not run.
 - The [`trusted_hosts`](security.md#trusted-host-enforcement) check. A probe needs no special `Host` header.
-- The counters of the [reload strategies](reload-strategies.md). A probe is not a request for `max_requests`.
+- The counters of the [reload strategies](reload-strategies.md). A probe is not a request for `max_requests` or `idle_ttl`.
 
 The [access log](access-log.md) of the server logs the probes. Set `health_checks: false` to leave them out.
 
