@@ -43,5 +43,6 @@ This directory contains documentation for the WorkermanBundle.
 
 For bundle usage and configuration, see the [main README](../README.md);
 for a short contributor checklist, see [CONTRIBUTING.md](https://github.com/crazy-goat/workerman-bundle/blob/master/CONTRIBUTING.md).
-Contributor links above point to GitHub so they also work when reading this index
-from an installed dist archive; in a source checkout, the same paths are local.
+The contributor links above point to GitHub.
+So they also work when you read this index from an installed dist archive.
+In a source checkout, the same files are on your disk.

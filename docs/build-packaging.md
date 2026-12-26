@@ -1,6 +1,7 @@
 # PHAR and Standalone Binary Packaging
 
-WorkermanBundle supports packaging your entire Symfony application into a single-file PHAR archive or a standalone binary for simplified deployment.
+You can pack your whole Symfony application into one PHAR file or one binary.
+This makes deployment simpler.
 
 ## Quick Start
 
@@ -32,13 +33,12 @@ The `build` keys, an example and the checksum keys are in [configuration.md](con
 
 ### `--unsafe-no-checksum`
 
-Bypasses the mandatory checksum requirement and allows the download without SHA-256 verification.
-Use only when:
+Downloads the file without a SHA-256 check.
+Use it only when:
 - You are downloading from a trusted, local mirror
-- You have verified the binary integrity through out-of-band means
+- You checked the file in another way
 
-Without this flag, the build **fails** with an error when no `--sfx-checksum` or `build.sfx.sha256`
-is configured.
+Without this option, a build that downloads the file **fails** if you set no `--sfx-checksum` and no `build.sfx.sha256`.
 
 ```bash
 # Warning: skips checksum verification
@@ -49,28 +49,21 @@ php -d phar.readonly=0 bin/console workerman:build:bin --unsafe-no-checksum
 
 ### `exclude_patterns` regex defence (issue #334)
 
-User-supplied `exclude_patterns` are applied as PCRE regexes against every
-file path during the build. To prevent accidental denial-of-service
-through a pathological pattern (e.g. `(a+)+`, `(.+)*`, `(a|a)+`), the
-build performs defense-in-depth:
+The build applies your `exclude_patterns` as PCRE regular expressions to every file path.
+A bad pattern such as `(a+)+`, `(.+)*` or `(a|a)+` can make the build hang.
+The build protects itself in three steps:
 
-1. **Structural lint at compile time.** Every pattern is scanned for
-   nested unbounded quantifiers — a group whose body already contains a
-   quantifier and is itself followed by a quantifier (`+`, `*`, `?`,
-   `{n,m}`). Such patterns are rejected with `InvalidArgumentException`
-   before the build ever traverses the source tree.
-2. **PCRE compile check.** Each compiled regex is dry-run against a
-   short probe string to confirm PCRE accepts it. Patterns that PCRE
-   itself rejects are surfaced with a clear error message.
-3. **Bounded PCRE limits for the whole filtering pass.** While the
-   PHAR is built, `PcreLimitGuard` sets `pcre.backtrack_limit` to
-   1,000,000 (raised from PHP's default) and `pcre.recursion_limit` to
-   100,000 once for the entire pass and restores the previous values
-   afterwards, even when the build fails. Setting them once instead of
-   around every `preg_match` call keeps the filter cheap on large trees
-   (#568). If a limit still trips (catastrophic backtracking on a
-   pattern the structural lint allowed through), `matches()` returns
-   `false` (the file is not excluded) instead of hanging the build.
+1. **Check of the structure.** The build looks for nested quantifiers.
+   This is a group that has a quantifier inside and also has a quantifier after it (`+`, `*`, `?`, `{n,m}`).
+   The build rejects such a pattern with `InvalidArgumentException` before it reads the source files.
+2. **PCRE compile check.** The build runs each expression one time on a short text.
+   If PCRE rejects a pattern, you see a clear error message.
+3. **PCRE limits.** While it builds the PHAR, `PcreLimitGuard` sets `pcre.backtrack_limit` to 1,000,000.
+   It sets `pcre.recursion_limit` to 100,000.
+   It sets them one time for all files, so large projects stay fast (#568).
+   Then it restores the old values, also when the build fails.
+   A pattern can pass step 1 and still hit a limit.
+   Then the build does not exclude that file, and does not hang.
 
 Recommended safe idioms:
 
@@ -84,9 +77,8 @@ workerman:
             - '#^vendor/#'
 ```
 
-If you need the matching power that nested quantifiers provide, rewrite
-your pattern with **atomic groups** (`(?>...)`) — PCRE's native solution
-to catastrophic backtracking:
+If you need nested quantifiers, use **atomic groups** (`(?>...)`).
+PCRE does not backtrack into them:
 
 ```yaml
 workerman:
@@ -118,7 +110,8 @@ Builds on top of PHAR mode by concatenating:
 
 The `phpmicro.sfx` is a static PHP interpreter. It's downloaded automatically from `https://download.workerman.net/php/php{VERSION}.micro.sfx`, or you can provide a local file via `--sfx-file` option.
 
-If the extraction of a downloaded archive fails, the bundle removes only the files that the extraction created. Files that existed before stay, but they can have the new content.
+If the extraction of a downloaded archive fails, the bundle removes only the files that it created.
+Files that existed before stay, but they can have the new content.
 
 ### Writable Paths
 

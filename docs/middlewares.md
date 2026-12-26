@@ -55,7 +55,9 @@ Read [Middleware header re-injection](security.md#middleware-header-re-injection
 ## Register a middleware
 
 First, make the class a service.
-The service can be private. The bundle makes the services from the `middlewares` lists public at container build time. If a service ID does not exist, the container build fails with a clear message.
+The service can be private.
+The bundle makes the services of the `middlewares` lists public when it builds the container.
+If a service ID does not exist, the build fails with a clear message.
 Then write its service ID in the `middlewares` list of a server.
 
 ```yaml
@@ -149,8 +151,8 @@ If the directory is missing, its new worker cannot start. Create the directory a
 ### Pre-compressed static files
 
 Build tools (Vite, Webpack) can write `app.js.br` and `app.js.gz` next to `app.js`.
-With `$precompressed` enabled, the middleware serves the compressed variant instead of the
-plain file when the client advertises the encoding:
+With `$precompressed`, the middleware sends the compressed file instead of the plain file.
+It does this when the client accepts the encoding:
 
 ```yaml
 # config/services.yaml
@@ -162,16 +164,18 @@ services:
       $precompressed: ['br', 'gzip']
 ```
 
-For a request to `/build/app.js` with `Accept-Encoding: br, gzip`, the middleware checks the
-configured encodings in order and serves `app.js.br` with `Content-Encoding: br`. The
-`Content-Type` is taken from the original file name (`application/javascript` for `.js`),
-each encoding gets its own `ETag`, and every response carries `Vary: Accept-Encoding` while
-the option is on. When the client advertises no supported encoding — or the variant file is
-missing — the plain file is served exactly as before.
+Example: a request for `/build/app.js` has `Accept-Encoding: br, gzip`.
+The middleware checks your encodings in order and sends `app.js.br` with `Content-Encoding: br`.
+The `Content-Type` comes from the original file name (`application/javascript` for `.js`).
+Each encoding has its own `ETag`.
+While the option is on, every response has `Vary: Accept-Encoding`.
+The middleware sends the plain file when the client accepts none of your encodings.
+It also sends the plain file when the compressed file does not exist.
 
-The variant files pass the same block checks as the plain file: a `.gz`/`.br` variant is
-never served when the plain file does not exist, and e.g. an allowlisted `app.js` never
-serves `app.js.gz` (whose final extension is not allowlisted).
+The compressed files get the same block checks as the plain file.
+The middleware never sends a `.gz` or `.br` file when the plain file does not exist.
+The extension allowlist also applies to them.
+For example, if `gz` is not in the list, the middleware does not send `app.js.gz` for `app.js`.
 
 The `static_files` key of a server does not work for a middleware that you register as a service.
 It only works for the deprecated `serve_files` and `root_dir` options.
@@ -226,7 +230,7 @@ A file with new content, but with the same size and the same change time, keeps 
 The middleware does not support `Range` or `If-Range`. It sends the whole file.
 
 The middleware remembers the result of the path lookup for a short time.
-It is 60 seconds for a file and 5 seconds for a missing file.
+The time is 60 seconds for a file and 5 seconds for a missing file.
 A new file can need a few seconds to show up.
 The cache is per worker.
 

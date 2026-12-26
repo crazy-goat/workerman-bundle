@@ -2,7 +2,8 @@
 
 A worker is a child process that handles requests.
 It keeps the Symfony kernel and the services in memory between requests.
-This is fast, but some things go wrong over time: memory grows, a service keeps bad state after an error, or you change the code and the worker still runs the old code.
+This is fast, but some things go wrong over time.
+Memory grows. A service keeps bad state after an error. You change the code and the worker still runs the old code.
 A reload strategy tells the server when to replace a worker with a new one.
 
 You can turn each strategy on or off.
@@ -67,7 +68,8 @@ With `dispersion`, each worker picks its own number between `requests` minus `di
 Then the workers do not all reload at the same time.
 With `requests: 1000` and `dispersion: 20`, a worker reloads after about 800 to 1000 requests.
 Use `dispersion: 0` for the same number in every worker.
-Supported ranges: `requests` must be at least 1, and `dispersion` is a percent between 0 and 100. Values outside these ranges fail with a configuration error instead of breaking the reload calculation.
+`requests` must be at least 1. `dispersion` is a percent from 0 to 100.
+Other values give a configuration error.
 
 ## memory
 

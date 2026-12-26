@@ -91,7 +91,8 @@ These requests have no line:
 
 - Requests that Workerman rejects before your app, for example a wrong request line (400) or a body that is too big (413).
 - Connections that the PROXY protocol check closes.
-- A request that ends the worker, for example with `exit()` or a fatal error, or a request that the [`max_execution_time`](configuration.md#max-execution-time) limit stops. The limit writes its own line to `log_file`.
+- A request that ends the worker, for example with `exit()` or a fatal error.
+- A request that the [`max_execution_time`](configuration.md#max-execution-time) limit stops. The limit writes its own line to `log_file`.
 
 ## Where the log goes
 
@@ -107,8 +108,11 @@ Each worker writes the whole line with one append. The workers can share a file.
 ### Under load
 
 The write is a normal, blocking write in the worker, after the response.
-The server opens the file for each line, so the log has a cost that you can measure when your requests are very short.
-In one test on macOS with 4 workers and an almost empty response, the server answered 26,000 requests per second without the log and 14,000 with it. This is about 0.13 ms for each request.
+The server opens the file for each line.
+So you can measure the cost of the log when your requests are very short.
+We did one test on macOS with 4 workers and an almost empty response.
+The server answered 26,000 requests per second without the log and 14,000 with it.
+This is about 0.13 ms for each request.
 A slow disk, a network file system or a full pipe stops the worker until the write ends.
 With `php://stdout`, a reader that does not read, for example a stuck log collector, blocks all workers.
 

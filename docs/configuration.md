@@ -124,7 +124,7 @@ workerman:
 | Key | Type | Default | What it does |
 |-----|------|---------|--------------|
 | `servers[].name` | string | required | The name of the server process. It must not be empty. |
-| `servers[].listen` | string or null | `null` | The listen address, for example `http://0.0.0.0:80`. It is required: if you leave it out, the server does not start. It starts with a scheme. Use `http://`, `https://` or `http+unix://` (HTTP on a [Unix socket](reverse-proxy.md#unix-socket), for example `http+unix:///run/app/app.sock`). The path of a Unix socket must be absolute. |
+| `servers[].listen` | string or null | `null` | The listen address, for example `http://0.0.0.0:80`. It is required. Without it, the server does not start. The value starts with a scheme. Use `http://`, `https://` or `http+unix://` (HTTP on a [Unix socket](reverse-proxy.md#unix-socket), for example `http+unix:///run/app/app.sock`). The path of a Unix socket must be absolute. |
 | `servers[].socket_mode` | string | `0660` | Only for `http+unix://`. The file mode of the socket, as a string with an octal number. A client needs write permission to connect. |
 | `servers[].socket_user` | string, int or null | `null` | Only for `http+unix://`. The owner of the socket file. `null` means the `user` option when root starts the server, or else the user that starts the server. A different user needs root. |
 | `servers[].socket_group` | string, int or null | `null` | Only for `http+unix://`. The group of the socket file. `null` means the `group` option when root starts the server, or else the group that the system gives. Without root, use a group of the current user. |
@@ -192,7 +192,8 @@ With `restart.delay: 0`, the new worker starts at once. Then a server where each
 One worker handles one request at a time, so the other requests of this worker wait behind the slow one. When the worker exits:
 
 - Its other connections are closed. A client that sent a request there gets no answer, not a `503`.
-  In a test with 10 clients, one worker and a limit of 1 second, 60 requests gave 12 expiries (`503`) and 12 more requests without any answer.
+  We tested 10 clients, one worker and a limit of 1 second.
+  60 requests gave 12 expiries (`503`) and 12 more requests without any answer.
 - Requests after the slow one on the same connection (pipelining) get no answer.
 - With `reuse_port: true`, connections that wait in the queue of this worker are lost too.
 
@@ -232,12 +233,12 @@ workerman:
 
 - Private services work too.
 - An ID that does not exist stops the container build (for example `cache:warmup`) with an error.
-- A service that throws is written as an `[ERROR]` line to the Workerman log file. The worker builds the other services and answers requests. A request that needs the broken service fails as usual.
+- If a service throws, the worker writes an `[ERROR]` line to the Workerman log file. The worker still builds the other services and answers requests. A request that needs the broken service fails as usual.
 - The worker only creates each service. A lazy service, or work that a service does later (for example, the router loads its routes), is not done.
 - All workers build the services at the same time. If a service opens a database connection in its constructor, check the connection limit of the database.
 - Scheduler, supervisor and Messenger processes do not use this option.
 
-The services are built by a listener of [`WorkerStartedEvent`](events.md#http-worker-events) with priority `1024`.
+A listener of [`WorkerStartedEvent`](events.md#http-worker-events) with priority `1024` builds the services.
 So your listeners with a lower priority run after it.
 
 ## integrations
@@ -277,8 +278,9 @@ The bundle adds a middleware, which is always the first one:
 - If the rollback fails, it closes the connection. Doctrine opens it again for the next query.
 - Before a request, it checks each open connection with one query (`SELECT 1` on most databases). It closes a dead connection.
 
-The check is not done before every request. It is done when the last check is `check_interval` seconds old or more,
-and before the request that follows an exception or a `5xx` response.
+The bundle does not check before every request.
+It checks when the last check is `check_interval` seconds old or more.
+It also checks before the request that follows an exception or a `5xx` response.
 Each check is one database round trip for each open connection of the worker.
 
 A connection that dies between two checks can still fail one request.
@@ -288,7 +290,7 @@ With the DBAL option `auto_commit: false`, a transaction is always open. The bun
 
 The rollback needs a worker that handles one request at a time. All values of [`event_loop`](#event-loop) do this. If you set a Fiber event loop yourself, turn this integration off.
 
-A transaction that you start with plain SQL (`executeStatement('BEGIN')`) or on the PDO object is not seen.
+The bundle does not see a transaction that you start with plain SQL (`executeStatement('BEGIN')`) or on the PDO object.
 
 The middleware and the rollback are for HTTP requests only:
 
@@ -308,7 +310,8 @@ The bundle adds what is outside that window:
 - It pushes a new scope before the request and pops it after the last step of the request. This covers data that a Workerman middleware or a late `kernel.terminate` listener sets. `sentry-symfony` 5 needs this: with `sentry: false`, such data can reach the next request. Version 6 separates the requests without it.
 - When an HTTP worker stops or reloads, it flushes the Sentry client.
 
-With `sentry/sentry` 5, the Sentry context of the controller starts empty: data that a Workerman middleware sets on the scope is not in the events of the controller.
+With `sentry/sentry` 5, the Sentry context of the controller starts empty.
+Data that a Workerman middleware sets on the scope is not in the events of the controller.
 Set data for all events on the global scope.
 
 For Messenger consumers, `sentry-symfony` has its own option `sentry.messenger`. For scheduler tasks and supervised processes, the bundle adds nothing.
@@ -449,11 +452,11 @@ The SFX source is chosen in this order: `--sfx-file`, `build.sfx.file`, `--sfx-u
 
 ### `build.sfx.sha256`
 
-The SHA-256 hex digest of the expected phpmicro.sfx artifact. When configured, the downloaded
-artifact is verified against this checksum immediately after download, **before** it is
-extracted — the extractor never runs over unverified bytes — protecting against supply-chain
-attacks (corrupted download, man-in-the-middle substitution).
-**Required** for all builds unless [`--unsafe-no-checksum`](build-packaging.md#--unsafe-no-checksum) is explicitly passed.
+The expected SHA-256 digest of the `phpmicro.sfx` file, in hex.
+The build checks a downloaded file against it directly after the download, **before** it extracts the file.
+So the build never opens data that it did not check.
+This protects against a damaged download and against a file that an attacker replaced.
+Every build that downloads the file **needs** it, unless you pass [`--unsafe-no-checksum`](build-packaging.md#--unsafe-no-checksum).
 
 The `--sfx-checksum` CLI option overrides this config value when provided.
 
@@ -468,17 +471,16 @@ Cross-reference: the `build.sfx` node in `src/DependencyInjection/ConfigurationT
 
 ### `build.sfx.allow_insecure`
 
-Disables TLS peer verification (`verify_peer`, `verify_peer_name`) when downloading the SFX
-binary. **Off by default** — keep it off unless you are serving phpmicro.sfx from a local
-mirror with a self-signed certificate.
+Turns off TLS peer verification (`verify_peer`, `verify_peer_name`) for the SFX download.
+It is **off by default**.
+Turn it on only for a local mirror with a self-signed certificate.
 
-The `--insecure` CLI flag enables the same behavior.
+The `--insecure` CLI option does the same.
 
-Security implications when enabled:
-- The connection is vulnerable to man-in-the-middle attacks
-- Redirects are still policed exactly as in default mode (see [security.md](security.md#sfx-download-protection-redirect-scheme)):
-  HTTPS → HTTP downgrades and non-HTTP(S) redirect targets are blocked in both modes
-- Always pair with `build.sfx.sha256` to verify the binary after download
+What it means for security:
+- An attacker on the network can change the download.
+- The redirect rules stay the same (see [security.md](security.md#sfx-download-protection-redirect-scheme)). The build blocks a redirect from HTTPS to HTTP, or to another scheme.
+- Always set `build.sfx.sha256` too, so the build checks the file.
 
 Cross-reference: the `build.sfx` node in `src/DependencyInjection/ConfigurationTreeBuilder.php`.
 
@@ -507,25 +509,25 @@ workerman:
       listen: 'http://0.0.0.0:%env(PORT)%'
 ```
 
-The placeholder is resolved when the cache is warmed up, but the server also
-remembers which variables were used and what they held.
-When you start the server with a different value, it warms the cache again by
-itself, so the new value wins; processors work the same way as in a normal
-container (`processes: '%env(int:WORKERS)%'` gives an integer) and validation
-runs again on the new values.
-Only a changed value re-warms: a config without `%env()%` starts from the
-cache as before.
+The cache warmup puts the value into the placeholder.
+The server also stores the names and values of the variables that it used.
+When you start the server with a different value, it warms the cache again.
+So the new value wins.
+Processors work as in a normal container: `processes: '%env(int:WORKERS)%'` gives an integer.
+The server validates the new values again.
+Only a changed value starts a new warmup.
+A config without `%env()%` starts from the cache.
 
-Two limits: the cache directory must be writable by the user that starts the
-server, or the re-warm fails with an error instead of silently keeping the old
-values (warm up as that user, see [deployment.md](deployment.md#deploy-script)).
-And a `file:` placeholder re-reads the file only when its path changes; a
-changed file content under the same path needs `cache:clear` first.
+There are two limits.
+The user that starts the server must be able to write the cache directory.
+If not, the new warmup stops with an error and does not keep the old values.
+So warm up as that user, see [deployment.md](deployment.md#deploy-script).
+A `file:` placeholder reads the file again only when its path changes.
+If only the content changes, run `cache:clear` first.
 
-After upgrading from a version without this behaviour, warm the cache once
-(`bin/console cache:warmup`): a cache file written before the upgrade carries
-no snapshot, so the first start cannot detect changed values until the cache
-is re-warmed.
+After an upgrade from a version without this function, run `bin/console cache:warmup` one time.
+An old cache file has no stored values.
+So the first start cannot find a changed value.
 
 ## Environment variables
 
