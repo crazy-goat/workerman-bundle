@@ -77,7 +77,7 @@ final class WorkermanCommand extends Command
         }
 
         $startsWorkers = $serverAction === ServerAction::START || $serverAction === ServerAction::RESTART;
-        $error = ($startsWorkers ? $this->commandWordError($serverAction) : null) ?? $this->overridesError($overrides);
+        $error = $startsWorkers ? $this->commandWordError($serverAction) : null;
         if ($error !== null) {
             $io->error($error);
 
@@ -94,6 +94,14 @@ final class WorkermanCommand extends Command
                 ServerAction::CONNECTIONS => $this->handleOutput($io, $this->serverManager->getConnections(), 'No connection data available.'),
             };
         } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException $e) {
+            $io->error($e->getMessage());
+
+            return Command::FAILURE;
+        } catch (InvalidConfigurationException | WorkermanExceptionInterface | \InvalidArgumentException $e) {
+            if (!$overrides instanceof RunOverrides) {
+                throw $e;
+            }
+
             $io->error($e->getMessage());
 
             return Command::FAILURE;
@@ -135,21 +143,6 @@ final class WorkermanCommand extends Command
         return null;
     }
 
-    private function overridesError(?RunOverrides $overrides): ?string
-    {
-        if (!$overrides instanceof RunOverrides) {
-            return null;
-        }
-
-        try {
-            $this->serverManager->assertValidOverrides($overrides);
-        } catch (InvalidConfigurationException | WorkermanExceptionInterface | \InvalidArgumentException $e) {
-            return $e->getMessage();
-        }
-
-        return null;
-    }
-
     private function handleStart(SymfonyStyle $io, bool $daemon, bool $graceful, ?RunOverrides $overrides): int
     {
         $io->text('Workerman is starting...');
@@ -172,7 +165,7 @@ final class WorkermanCommand extends Command
 
     private function handleRestart(SymfonyStyle $io, bool $daemon, bool $graceful, ?RunOverrides $overrides): int
     {
-        if ($this->serverManager->isRunning()) {
+        if (!$overrides instanceof RunOverrides && $this->serverManager->isRunning()) {
             $io->text(\sprintf('Workerman is %s...', $graceful ? 'gracefully stopping' : 'stopping'));
         }
 

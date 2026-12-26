@@ -16,6 +16,8 @@ final class RunOverridesE2ETest extends TestCase
 {
     private const CONSOLE = __DIR__ . '/Fixtures/run_overrides_console.php';
 
+    private const RESTART_THROUGH_SERVER_MANAGER = __DIR__ . '/Fixtures/run_overrides_restart.php';
+
     private string $dir = '';
 
     private int $yamlPort = 0;
@@ -72,6 +74,7 @@ final class RunOverridesE2ETest extends TestCase
             '--listen=http://127.0.0.1:0' => 'Invalid listen address',
             '--listen=http://127.0.0.1:abc' => 'Invalid listen address',
             '--listen=http://127.0.0.1' => 'Invalid listen address',
+            '--listen=http://::1:' . $this->port => 'http://[::1]:9000',
             '--listen=https://127.0.0.1:' . $this->port => 'local_cert',
             '--listen=http+unix://relative.sock' => 'must be absolute',
             '--listen=http+unix://' . $this->dir . '/missing/app.sock' => 'does not exist',
@@ -94,7 +97,7 @@ final class RunOverridesE2ETest extends TestCase
             $this->assertStillRunning($masterPid, '--server ' . $value);
         }
 
-        $this->assertRefused('refused:', $this->script(['restart-through-server-manager']), 'ServerManager::restart()');
+        $this->assertRefused('refused:', $this->script([self::RESTART_THROUGH_SERVER_MANAGER]), 'ServerManager::restart()');
         $this->assertStillRunning($masterPid, 'ServerManager::restart()');
     }
 
@@ -243,7 +246,7 @@ final class RunOverridesE2ETest extends TestCase
      */
     private function console(array $arguments): string
     {
-        return $this->script(['workerman:server', ...$arguments]);
+        return $this->script([self::CONSOLE, 'workerman:server', ...$arguments]);
     }
 
     /**
@@ -253,7 +256,7 @@ final class RunOverridesE2ETest extends TestCase
     {
         $output = $this->dir . '/command.log';
         $process = \proc_open(
-            [\PHP_BINARY, self::CONSOLE, ...$arguments],
+            [\PHP_BINARY, ...$arguments],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', $output, 'w'], 2 => ['file', $output, 'a']],
             $pipes,
             null,

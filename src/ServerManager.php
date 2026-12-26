@@ -11,6 +11,7 @@ use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
+use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
 use Psr\Log\LoggerInterface;
@@ -175,6 +176,12 @@ final readonly class ServerManager
     public function assertValidOverrides(RunOverrides $overrides): void
     {
         $overrides->applyTo($this->configLoader->getWorkermanConfig());
+
+        if ($overrides->maxRequests !== null
+            && !$this->kernel->getContainer()->get('workerman.http_request_handler') instanceof HttpRequestHandler
+        ) {
+            throw new InvalidRunOverrideException('"--max-requests" has no effect in this application, because the service "workerman.http_request_handler" is replaced or decorated. Set "reload_strategy.max_requests" in the YAML config.');
+        }
 
         $unixPrefix = ListenScheme::HttpUnix->value . '://';
         if ($overrides->listen !== null && str_starts_with($overrides->listen, $unixPrefix) && $this->isRunning()) {

@@ -41,10 +41,6 @@ final readonly class RunOverrides
             throw new InvalidRunOverrideException('The "--server" option needs "--listen" or "--processes". "--max-requests" applies to all HTTP servers, so you cannot limit it to one server.');
         }
 
-        if ($this->maxRequests !== null && ($config['custom_request_handler'] ?? false) === true) {
-            throw new InvalidRunOverrideException('"--max-requests" has no effect in this application, because the service "workerman.http_request_handler" is replaced or decorated. Set "reload_strategy.max_requests" in the YAML config.');
-        }
-
         return $this->maxRequests !== null ? $this->applyMaxRequests($config, $this->maxRequests) : $config;
     }
 
@@ -85,9 +81,9 @@ final readonly class RunOverrides
             return;
         }
 
-        $pattern = '#^https?://(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+|[0-9A-Fa-f]*:[0-9A-Fa-f:.]+):([0-9]{1,5})$#D';
+        $pattern = '#^https?://(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+):([0-9]{1,5})$#D';
         if (preg_match($pattern, $listen, $matches) !== 1 || (int) $matches[1] < 1 || (int) $matches[1] > 65535) {
-            throw new InvalidRunOverrideException(sprintf('Invalid listen address "%s". Use a host and a port from 1 to 65535, for example http://127.0.0.1:8000.', $listen));
+            throw new InvalidRunOverrideException(sprintf('Invalid listen address "%s". Use a host and a port from 1 to 65535, for example http://127.0.0.1:8000. Write an IPv6 address in brackets, for example http://[::1]:9000.', $listen));
         }
     }
 

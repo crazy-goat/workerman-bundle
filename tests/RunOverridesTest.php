@@ -6,10 +6,8 @@ namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\Command\WorkermanCommand;
 use CrazyGoat\WorkermanBundle\ConfigLoader;
-use CrazyGoat\WorkermanBundle\DependencyInjection\RequestHandlerCompilerPass;
 use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
-use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\ProcessInspector;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\RebootStrategyInterface;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\StackRebootStrategy;
@@ -23,7 +21,7 @@ use Symfony\Component\Config\Definition\Configuration;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Console\Tester\CommandTester;
-use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Container;
 use Symfony\Component\HttpKernel\KernelInterface;
 
 /**
@@ -136,7 +134,7 @@ final class RunOverridesTest extends TestCase
      */
     public static function invalidAddresses(): iterable
     {
-        foreach (['http://127.0.0.1', 'http://127.0.0.1:0', 'http://127.0.0.1:65536', 'http://127.0.0.1:abc', 'https://:443', 'http://127.0.0.1:80/', 'http://a b:80'] as $listen) {
+        foreach (['http://127.0.0.1', 'http://127.0.0.1:0', 'http://127.0.0.1:65536', 'http://127.0.0.1:abc', 'https://:443', 'http://127.0.0.1:80/', 'http://a b:80', 'http://::1:9000', 'https://fe80::1:443'] as $listen) {
             yield $listen => [$listen];
         }
     }
@@ -155,7 +153,7 @@ final class RunOverridesTest extends TestCase
      */
     public static function validAddresses(): iterable
     {
-        foreach (['http://0.0.0.0:1', 'http://localhost:65535', 'http://my_host.example-1.com:80', 'http://[::1]:8080', 'http://::1:8080', 'http+unix:///run/app.sock'] as $listen) {
+        foreach (['http://0.0.0.0:1', 'http://localhost:65535', 'http://my_host.example-1.com:80', 'http://[::1]:9000', 'http+unix:///run/app.sock'] as $listen) {
             yield $listen => [$listen];
         }
     }
@@ -176,20 +174,20 @@ final class RunOverridesTest extends TestCase
         (new RunOverrides('https://127.0.0.1:443', server: 'web'))->applyTo(self::CONFIG);
     }
 
-    public function testCompilerPassMarksACustomRequestHandler(): void
+    public function testMaxRequestsIsRefusedForAnotherRequestHandler(): void
     {
-        foreach ([HttpRequestHandler::class => false, \stdClass::class => true] as $class => $custom) {
-            $container = new ContainerBuilder();
-            $container->register('workerman.http_request_handler', $class);
-            $container->register('workerman.config_loader', ConfigLoader::class)->addMethodCall('setWorkermanConfig', [[]]);
+        $container = new Container();
+        $container->set('workerman.http_request_handler', new \stdClass());
+        $kernel = $this->createStub(KernelInterface::class);
+        $kernel->method('getContainer')->willReturn($container);
+        $configLoader = new ConfigLoader('/nonexistent', '/nonexistent', false);
+        $configLoader->setWorkermanConfig(self::CONFIG);
+        $serverManager = new ServerManager($kernel, $configLoader, new ProcessInspector(), new StatusFileReader($configLoader));
 
-            (new RequestHandlerCompilerPass())->process($container);
+        $this->expectException(InvalidRunOverrideException::class);
+        $this->expectExceptionMessage('"--max-requests" has no effect');
 
-            self::assertSame(
-                [['setWorkermanConfig', [['custom_request_handler' => $custom]]]],
-                $container->getDefinition('workerman.config_loader')->getMethodCalls(),
-            );
-        }
+        $serverManager->assertValidOverrides(new RunOverrides(maxRequests: '5'));
     }
 
     /**

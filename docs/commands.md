@@ -104,17 +104,18 @@ The command then fails with an error.
 
 The numbers follow the same rules as the YAML values. For example, `processes` must be 1 or more, and `+2` is not a number.
 `--listen` has one more rule than the YAML value: an `http://` or `https://` address needs a host and a port from 1 to 65535.
+Write an IPv6 address in brackets, for example `--listen=http://[::1]:9000`.
 `--listen` changes only the address. All other options of the server stay:
 
 * An `https://` address needs `local_cert` and `local_pk` of this server.
 * An `http://` address turns TLS off, also if the server has a certificate.
 * An `http+unix://` address needs an absolute path, and does not work with `reuse_port: true`.
 
-The command checks these values before it starts, and before `restart` stops the old server.
+The command checks these values before `restart` stops the old server.
 If a check fails, the command prints one error and the old server continues.
-Some errors show only when the new server binds its socket, for example a port in use or an unknown host.
-In this case `restart` has already stopped the old server.
-The same is true for errors that do not come from these options, for example a missing static files root.
+
+The command does not check if the port is free or if the host name resolves.
+If one of these fails, `restart` has already stopped the old server.
 
 You can also start the server through the runtime, without the console:
 
