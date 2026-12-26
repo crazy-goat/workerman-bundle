@@ -6,12 +6,14 @@ namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Http\EarlyHints;
+use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\PharHelper;
+use CrazyGoat\WorkermanBundle\Reboot\Strategy\MaxJobsRebootStrategy;
 use CrazyGoat\WorkermanBundle\Utils;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Workerman\Connection\TcpConnection;
@@ -50,6 +52,7 @@ final readonly class ServerWorker
     /**
      * @param ServerConfig $serverConfig
      * @param mixed[]      $restartConfig
+     * @param array{requests: int, dispersion?: int}|null $maxRequestsOverride
      */
     public function __construct(
         KernelFactory $kernelFactory,
@@ -60,6 +63,7 @@ final readonly class ServerWorker
         int           $keepaliveTimeout = 30,
         array         $restartConfig = [],
         string        $runtimeDir = '',
+        private ?array $maxRequestsOverride = null,
     ) {
         $this->restartBackoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig);
 
@@ -176,6 +180,7 @@ final readonly class ServerWorker
             $kernel->boot();
 
             $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
+            $this->applyMaxRequestsOverride($handler, $worker);
 
             $worker->onMessage = $this->messageHandler($handler);
         };
@@ -312,6 +317,24 @@ final readonly class ServerWorker
         }
 
         return $callable;
+    }
+
+    private function applyMaxRequestsOverride(callable $handler, Worker $worker): void
+    {
+        if ($this->maxRequestsOverride === null) {
+            return;
+        }
+
+        if (!$handler instanceof HttpRequestHandler) {
+            $worker->log('[WARN] --max-requests has no effect: "workerman.http_request_handler" is not the handler of the bundle.');
+
+            return;
+        }
+
+        $handler->overrideRebootStrategy('workerman.max_requests_reboot_strategy', new MaxJobsRebootStrategy(
+            $this->maxRequestsOverride['requests'],
+            $this->maxRequestsOverride['dispersion'] ?? 0,
+        ));
     }
 
     /**

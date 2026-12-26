@@ -10,6 +10,7 @@ use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
 use CrazyGoat\WorkermanBundle\Middleware\SymfonyController;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\RebootStrategyInterface;
+use CrazyGoat\WorkermanBundle\Reboot\Strategy\StackRebootStrategy;
 use CrazyGoat\WorkermanBundle\Utils;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -29,7 +30,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
     public function __construct(
         private readonly SymfonyController         $controller,
-        private readonly RebootStrategyInterface   $rebootStrategy,
+        private RebootStrategyInterface            $rebootStrategy,
         private readonly ?LoggerInterface          $logger = null,
     ) {
     }
@@ -52,6 +53,17 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         $this->pipeline = null;
 
         return $this;
+    }
+
+    /**
+     * @internal
+     */
+    public function overrideRebootStrategy(string $id, RebootStrategyInterface $strategy): void
+    {
+        $stack = $this->rebootStrategy instanceof StackRebootStrategy
+            ? $this->rebootStrategy
+            : new StackRebootStrategy([$this->rebootStrategy]);
+        $this->rebootStrategy = $stack->with($id, $strategy);
     }
 
     public function withStaticFileConfig(array $staticFileConfig): self

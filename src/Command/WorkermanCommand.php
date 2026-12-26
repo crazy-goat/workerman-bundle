@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Command;
 
+use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
+use CrazyGoat\WorkermanBundle\RunOverrides;
 use CrazyGoat\WorkermanBundle\ServerManager;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -36,6 +38,10 @@ final class WorkermanCommand extends Command
         )
             ->addOption('daemon', 'd', InputOption::VALUE_NONE, 'Run in daemon mode')
             ->addOption('grace', 'g', InputOption::VALUE_NONE, 'Gracefully operate')
+            ->addOption('listen', null, InputOption::VALUE_REQUIRED, 'Listen address of one server for this run (start, restart)')
+            ->addOption('processes', null, InputOption::VALUE_REQUIRED, 'Number of worker processes of one server for this run (start, restart)')
+            ->addOption('max-requests', null, InputOption::VALUE_REQUIRED, 'Reload a worker after this many requests, for this run (start, restart)')
+            ->addOption('server', null, InputOption::VALUE_REQUIRED, 'Name of the server that --listen and --processes change')
         ;
     }
 
@@ -61,28 +67,53 @@ final class WorkermanCommand extends Command
 
         $daemon = (bool) $input->getOption('daemon');
         $graceful = (bool) $input->getOption('grace');
+        $overrides = $this->createRunOverrides($input);
+
+        if ($overrides instanceof RunOverrides && !\in_array($serverAction, [ServerAction::START, ServerAction::RESTART], true)) {
+            $io->error(\sprintf('The options --listen, --processes, --max-requests and --server work only with start and restart, not with %s.', $serverAction->value));
+
+            return Command::FAILURE;
+        }
 
         try {
             return match ($serverAction) {
-                ServerAction::START => $this->handleStart($io, $daemon, $graceful),
+                ServerAction::START => $this->handleStart($io, $daemon, $graceful, $overrides),
                 ServerAction::STOP => $this->handleStop($io, $graceful),
-                ServerAction::RESTART => $this->handleRestart($io, $daemon, $graceful),
+                ServerAction::RESTART => $this->handleRestart($io, $daemon, $graceful, $overrides),
                 ServerAction::RELOAD => $this->handleReload($io, $graceful),
                 ServerAction::STATUS => $this->handleOutput($io, $this->serverManager->getStatus(), 'No status data available.'),
                 ServerAction::CONNECTIONS => $this->handleOutput($io, $this->serverManager->getConnections(), 'No connection data available.'),
             };
-        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException $e) {
+        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidRunOverrideException $e) {
             $io->error($e->getMessage());
 
             return Command::FAILURE;
         }
     }
 
-    private function handleStart(SymfonyStyle $io, bool $daemon, bool $graceful): int
+    private function createRunOverrides(InputInterface $input): ?RunOverrides
+    {
+        [$listen, $processes, $maxRequests, $server] = array_map(
+            static function (string $name) use ($input): ?string {
+                $value = $input->getOption($name);
+
+                return \is_string($value) ? $value : null;
+            },
+            ['listen', 'processes', 'max-requests', 'server'],
+        );
+
+        if ($listen === null && $processes === null && $maxRequests === null && $server === null) {
+            return null;
+        }
+
+        return new RunOverrides($listen, $processes, $maxRequests, $server);
+    }
+
+    private function handleStart(SymfonyStyle $io, bool $daemon, bool $graceful, ?RunOverrides $overrides): int
     {
         $io->text('Workerman is starting...');
 
-        return $this->serverManager->start($daemon, $graceful);
+        return $this->serverManager->start($daemon, $graceful, $overrides);
     }
 
     private function handleStop(SymfonyStyle $io, bool $graceful): int
@@ -98,13 +129,17 @@ final class WorkermanCommand extends Command
         return Command::SUCCESS;
     }
 
-    private function handleRestart(SymfonyStyle $io, bool $daemon, bool $graceful): int
+    private function handleRestart(SymfonyStyle $io, bool $daemon, bool $graceful, ?RunOverrides $overrides): int
     {
+        if ($overrides instanceof RunOverrides) {
+            $this->serverManager->assertValidOverrides($overrides);
+        }
+
         if ($this->serverManager->isRunning()) {
             $io->text(\sprintf('Workerman is %s...', $graceful ? 'gracefully stopping' : 'stopping'));
         }
 
-        $result = $this->serverManager->restart($daemon, $graceful);
+        $result = $this->serverManager->restart($daemon, $graceful, $overrides);
 
         $io->text('Workerman restarted.');
 

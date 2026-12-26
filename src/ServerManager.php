@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle;
 
 use CrazyGoat\WorkermanBundle\Command\ServerAction;
+use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
+use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Workerman\Worker;
 
@@ -26,17 +29,22 @@ final readonly class ServerManager
 
     /**
      * @throws ServerAlreadyRunningException
+     * @throws InvalidRunOverrideException
      */
-    public function start(bool $daemon = false, bool $graceful = false): int
+    public function start(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null): int
     {
         if ($this->isRunning()) {
             throw new ServerAlreadyRunningException();
         }
 
+        if ($overrides instanceof RunOverrides) {
+            $this->assertValidOverrides($overrides);
+        }
+
         $this->writeMasterFingerprint($daemon);
         $this->prepareWorkerStart(ServerAction::START, $daemon, $graceful);
 
-        return (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger))->run();
+        return (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger, $overrides))->run();
     }
 
     /**
@@ -68,9 +76,14 @@ final readonly class ServerManager
 
     /**
      * @throws ServerStopFailedException
+     * @throws InvalidRunOverrideException
      */
-    public function restart(bool $daemon = false, bool $graceful = false): int
+    public function restart(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null): int
     {
+        if ($overrides instanceof RunOverrides) {
+            $this->assertValidOverrides($overrides);
+        }
+
         if ($this->isRunning()) {
             try {
                 if (!$this->stop($graceful)) {
@@ -83,7 +96,7 @@ final readonly class ServerManager
         $this->writeMasterFingerprint($daemon);
         $this->prepareWorkerStart(ServerAction::RESTART, $daemon, $graceful);
 
-        return (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger))->run();
+        return (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger, $overrides))->run();
     }
 
     /**
@@ -147,6 +160,16 @@ final readonly class ServerManager
         $content = $this->consumeFile($connectionsFile);
 
         return \is_string($content) && $content !== '' ? $content : null;
+    }
+
+    /**
+     * @throws InvalidRunOverrideException
+     * @throws InvalidConfigurationException
+     * @throws UnsupportedListenSchemeException
+     */
+    public function assertValidOverrides(RunOverrides $overrides): void
+    {
+        $overrides->applyTo($this->configLoader->getWorkermanConfig());
     }
 
     public function isRunning(): bool
