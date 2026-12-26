@@ -34,10 +34,16 @@ final class PharHelper
         $projectDir = rtrim($projectDir, '/');
         $runtimeDir = self::getRuntimeDir($projectDir);
 
-        if ($runtimeDir !== $projectDir && ($path === $projectDir || str_starts_with($path, $projectDir . '/'))) {
+        $moved = str_starts_with($runtimeDir, $projectDir . '/') && self::isWithin($path, $runtimeDir);
+        if ($runtimeDir !== $projectDir && !$moved && self::isWithin($path, $projectDir)) {
             return $runtimeDir . substr($path, strlen($projectDir));
         }
 
         return $path;
+    }
+
+    private static function isWithin(string $path, string $directory): bool
+    {
+        return $path === $directory || str_starts_with($path, $directory . '/');
     }
 }

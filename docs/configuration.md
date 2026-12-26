@@ -538,20 +538,20 @@ Only `WORKERMAN_CACHE_WARMUP_TIMEOUT` and `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` 
 
 | Name | Default | What it does | Read from |
 |------|---------|--------------|-----------|
-| `WORKERMAN_RUNTIME_DIR` | not set | A writable directory in PHAR or BIN mode. It overrides `runtime_dir`. | `$_SERVER` |
+| `WORKERMAN_RUNTIME_DIR` | not set | A writable directory for the runtime files, mainly in PHAR or BIN mode. It overrides `runtime_dir`. Use the same value for each command. | `$_SERVER` |
 | `WORKERMAN_CACHE_WARMUP_TIMEOUT` | not set | Seconds to wait for the cache warmup. It must be a whole number of 1 or more. It overrides `cache_warmup_timeout`. | `$_SERVER`, `$_ENV`, `getenv()` |
 | `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` | not set | `1`, `true`, `on` or `yes` turns the owner check of the config cache into a warning. This lowers security. Any other value keeps the strict check. See [security.md](security.md). | `$_SERVER`, `$_ENV`, `getenv()` |
 | `GRPC_ENABLE_FORK_SUPPORT` | not set | It must be `1` or `true` when `ext-grpc` is loaded. Otherwise the server logs a warning. See [troubleshooting.md](troubleshooting.md). | `$_ENV`, `getenv()` |
 | `SYMFONY_DOTENV_VARS` | not set | Symfony sets it to the names of the variables that came from the `.env` files. In debug mode, a worker reads the files again only when it is set. See [reload strategies](reload-strategies.md#changes-in-env-files). | `$_SERVER`, `getenv()` |
 | `SYMFONY_DOTENV_PATH` | not set | Newer Symfony versions set it to the path of the main `.env` file. The workers use it after a start without the bundle runtime. | `$_SERVER` |
-| `APP_CACHE_DIR` | not set | The base cache directory. The bundle adds the environment name to it. The PHAR stub sets it to `<runtime dir>/var/cache` if you did not set it. | `$_SERVER` |
+| `APP_CACHE_DIR` | not set | The base cache directory. The bundle adds the environment name to it. The PHAR stub sets it to `<runtime dir>/var/cache/build-<id>` if you did not set it. | `$_SERVER` |
 | `APP_LOG_DIR` | not set | The log directory of Symfony. The PHAR stub sets it to `<runtime dir>/var/log` if you did not set it. | `$_SERVER` |
 | `APP_RUNTIME` | not set | Set it to `CrazyGoat\WorkermanBundle\Runtime` to start the server through `public/index.php`. The PHAR stub sets it for you. | Symfony Runtime |
 | `APP_RUNTIME_MODE` | `web=1&worker=1` in HTTP workers | The runtime mode of Symfony. The bundle sets this value only in an HTTP worker, and only if you did not set the variable. | `$_SERVER`, `$_ENV`, `getenv()` |
 | `APP_ENV` | the environment of the build (PHAR) | The Symfony environment. | `$_SERVER` |
-| `APP_DEBUG` | `false` (PHAR) | The Symfony debug mode. In PHAR mode use `1` or `0`: the text `false` turns debug on. | `$_SERVER` |
+| `APP_DEBUG` | `false` (PHAR) | The Symfony debug mode. In PHAR mode `1`, `true`, `on` and `yes` turn debug on. Other values turn it off. | `$_SERVER` |
 
-In PHAR and BIN mode, the server reads no `.env` file. See [Runtime environment](build-packaging.md#runtime-environment).
+In PHAR and BIN mode, the server reads the `.env` files of the runtime directory. See [Runtime environment](build-packaging.md#runtime-environment).
 
 ## Full examples
 

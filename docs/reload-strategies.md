@@ -193,6 +193,7 @@ Add the `.env` files to your list if you want to watch them.
 ### Changes in `.env` files
 
 In debug mode, each worker reads the `.env` files again before it starts the kernel.
+A PHAR or BIN file does not do this. Restart it after a change.
 So a reload makes a new value visible.
 This needs `symfony/dotenv`, and the server must have loaded the `.env` files at its start.
 As in Symfony, a real environment variable wins over the `.env` files.
