@@ -28,6 +28,30 @@ final class DirectoryTrustTest extends TestCase
         self::assertSame($expected, DirectoryTrust::onlyRootWrites(['uid' => $uid, 'gid' => $gid, 'mode' => $mode]));
     }
 
+    public function testRootTrustsAStickyDirectoryButNotAnOpenOne(): void
+    {
+        if (\function_exists('posix_geteuid') === false || posix_geteuid() !== 0) {
+            self::markTestSkipped('Needs root.');
+        }
+
+        $dir = sys_get_temp_dir() . '/directory-trust-' . bin2hex(random_bytes(4));
+        mkdir($dir, 0755);
+        chmod($dir, 0755);
+        mkdir($dir . '/sticky');
+        chmod($dir . '/sticky', 01777);
+        mkdir($dir . '/open');
+        chmod($dir . '/open', 0777);
+
+        try {
+            self::assertNull(DirectoryTrust::walk($dir . '/sticky')['changeable']);
+            self::assertSame(realpath($dir . '/open'), DirectoryTrust::walk($dir . '/open')['changeable']);
+        } finally {
+            rmdir($dir . '/sticky');
+            rmdir($dir . '/open');
+            rmdir($dir);
+        }
+    }
+
     public function testWalkFollowsSymlinks(): void
     {
         $dir = sys_get_temp_dir() . '/directory-trust-' . bin2hex(random_bytes(4));

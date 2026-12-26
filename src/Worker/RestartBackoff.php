@@ -119,7 +119,7 @@ final readonly class RestartBackoff
 
         $directory = self::stateDirectory($runtimeDir);
         if ($directory === null) {
-            return null;
+            return sprintf('cannot create the directory "%s/restart"', rtrim($runtimeDir, '/'));
         }
 
         if ($user !== null && $user !== '') {
@@ -131,10 +131,14 @@ final readonly class RestartBackoff
         }
 
         if (($user !== null && $user !== '') || ($group !== null && $group !== '')) {
-            @chmod(dirname($directory), 0711);
+            RootStateDirectory::addSearchPermission(dirname($directory));
         }
 
-        return null;
+        clearstatcache(true);
+
+        return is_writable($directory) && is_executable($directory)
+            ? null
+            : sprintf('this user cannot write to "%s"', $directory);
     }
 
     public static function reset(string $runtimeDir): void

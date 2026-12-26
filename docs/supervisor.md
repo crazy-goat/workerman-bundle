@@ -115,9 +115,20 @@ When root starts the server, root uses the `restart/` directory only if no other
 
 - In a PID directory that only root can change, root creates `restart/` and gives it to `user`/`group`.
   No symlink of another user can be part of the path.
-- In a PID directory of the configured `user`, the directory is created as that user. `restart/` must
-  belong to that user.
-- In all other cases the server runs without the restart delay. The log shows a warning that says why.
+- In a PID directory that another user can change, root creates `restart/` as the configured `user`.
+  `restart/` must belong to that user.
+
+The delay works only if the workers can use `restart/`:
+
+- Workers of a `user` other than root must be able to write it.
+- Workers of root need a `restart/` that root owns and that no other user can write.
+
+In all other cases the server runs without the restart delay. `start` and `restart` write a `[WARN]` line
+to the log that says why. This also applies to a start by a user other than root that cannot write
+`restart/`.
+
+With `user` or `group` set, the bundle adds the search permission (`x`) for the group and for others to the
+PID directory. It does not remove a permission.
 
 - The first start does not wait.
 - After one fast failure the next start waits `delay` seconds.

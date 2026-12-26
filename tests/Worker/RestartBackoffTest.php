@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\Worker;
 
 use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Workerman\Worker;
 
@@ -311,7 +313,117 @@ final class RestartBackoffTest extends TestCase
 
         clearstatcache();
         $this->assertSame($this->nobody(), fileowner($this->tempDir . '/restart'));
-        $this->assertSame(0711, fileperms($this->tempDir) & 0777);
+        $this->assertSame(0755, fileperms($this->tempDir) & 0777);
+    }
+
+    #[TestWith([0700, 0711])]
+    #[TestWith([0755, 0755])]
+    #[TestWith([0750, 0751])]
+    public function testRootOnlyAddsTheSearchPermissionToTheRuntimeDirectory(int $before, int $after): void
+    {
+        $this->requireRoot();
+        chmod($this->tempDir, $before);
+
+        RestartBackoff::prepare($this->tempDir, 'nobody', null);
+
+        clearstatcache();
+        $this->assertSame($after, fileperms($this->tempDir) & 0777);
+    }
+
+    /**
+     * @return iterable<string, array{string, ?string, int, ?string, ?string, bool}>
+     */
+    public static function stateDirectoryOwners(): iterable
+    {
+        yield 'root directory, new, no user' => ['root', null, 0700, null, null, true];
+        yield 'root directory, of root, no user' => ['root', 'root', 0700, null, null, true];
+        yield 'root directory, of nobody, no user' => ['root', 'nobody', 0700, null, null, false];
+        yield 'root directory, of nobody, user root' => ['root', 'nobody', 0700, 'root', null, true];
+        yield 'root directory, of nobody, only group' => ['root', 'nobody', 0700, null, 'nogroup', false];
+        yield 'root directory, open to all, no user' => ['root', 'root', 0777, null, null, false];
+        yield 'root directory, new, nobody' => ['root', null, 0700, 'nobody', null, true];
+        yield 'root directory, of root, nobody' => ['root', 'root', 0700, 'nobody', null, true];
+        yield 'root directory, of daemon, nobody' => ['root', 'daemon', 0700, 'nobody', null, true];
+        yield 'root directory, not writable, nobody' => ['root', 'nobody', 0500, 'nobody', null, false];
+        yield 'nobody directory, new, nobody' => ['nobody', null, 0700, 'nobody', null, true];
+        yield 'nobody directory, of nobody, nobody' => ['nobody', 'nobody', 0700, 'nobody', null, true];
+        yield 'nobody directory, not writable, nobody' => ['nobody', 'nobody', 0500, 'nobody', null, false];
+        yield 'nobody directory, of root, nobody' => ['nobody', 'root', 0700, 'nobody', null, false];
+        yield 'nobody directory, of daemon, nobody' => ['nobody', 'daemon', 0700, 'nobody', null, false];
+        yield 'nobody directory, new, no user' => ['nobody', null, 0700, null, null, false];
+        yield 'nobody directory, of root, no user' => ['nobody', 'root', 0700, null, null, false];
+        yield 'nobody directory, of nobody, user root' => ['nobody', 'nobody', 0700, 'root', null, false];
+        yield 'daemon directory, new, nobody' => ['daemon', null, 0700, 'nobody', null, false];
+        yield 'daemon directory, of nobody, nobody' => ['daemon', 'nobody', 0700, 'nobody', null, true];
+    }
+
+    #[DataProvider('stateDirectoryOwners')]
+    public function testRootGetsTheRestartDelayOrAWarning(string $owner, ?string $stateOwner, int $mode, ?string $user, ?string $group, bool $works): void
+    {
+        $this->requireRoot();
+        chown($this->tempDir, $owner);
+        if ($stateOwner !== null) {
+            mkdir($this->tempDir . '/restart');
+            chmod($this->tempDir . '/restart', $mode);
+            chown($this->tempDir . '/restart', $stateOwner);
+        }
+
+        $warning = RestartBackoff::prepare($this->tempDir, $user, $group);
+
+        $this->assertSame($works, $warning === null, (string) $warning);
+        $this->assertSame($works, $this->delayWorksFor($user ?? 'root', $this->tempDir));
+    }
+
+    public function testRootWarnsWhenTheWorkerUserCannotReachTheStateDirectory(): void
+    {
+        $this->requireRoot();
+        mkdir($this->tempDir . '/closed', 0700);
+        chmod($this->tempDir . '/closed', 0700);
+        mkdir($this->tempDir . '/closed/run', 0755);
+
+        $this->assertNotNull(RestartBackoff::prepare($this->tempDir . '/closed/run', 'nobody', null));
+        $this->assertFalse($this->delayWorksFor('nobody', $this->tempDir . '/closed/run'));
+    }
+
+    public function testAStartWithoutRootWarnsWhenItCannotWriteTheStateDirectory(): void
+    {
+        if (!\function_exists('posix_geteuid') || posix_geteuid() === 0) {
+            self::markTestSkipped('Needs a user other than root.');
+        }
+
+        mkdir($this->tempDir . '/restart', 0700);
+        chmod($this->tempDir . '/restart', 0500);
+
+        try {
+            $this->assertNotNull(RestartBackoff::prepare($this->tempDir, null, null));
+        } finally {
+            chmod($this->tempDir . '/restart', 0700);
+        }
+    }
+
+    private function delayWorksFor(string $user, string $runtimeDir): bool
+    {
+        $account = posix_getpwnam($user);
+        $this->assertNotFalse($account);
+        $pid = pcntl_fork();
+        if ($pid === 0) {
+            if ($account['uid'] !== 0) {
+                posix_setgid($account['gid']);
+                posix_setuid($account['uid']);
+            }
+            $backoff = $this->backoff(delay: 1, runtimeDir: $runtimeDir);
+            $backoff->beforeStart('slot', 'Process', 'worker', self::noopLog());
+            $backoff->beforeStart('slot', 'Process', 'worker', self::noopLog());
+            pcntl_signal(\SIGTERM, \SIG_DFL);
+            posix_kill(posix_getpid(), $this->sleeps === [] ? \SIGTERM : \SIGKILL);
+            exit(1);
+        }
+
+        $status = 0;
+        pcntl_waitpid($pid, $status);
+        $this->assertTrue(pcntl_wifsignaled($status));
+
+        return pcntl_wtermsig($status) === \SIGKILL;
     }
 
     public function testRootUsesAStateDirectoryInADirectoryOfTheWorkerUser(): void

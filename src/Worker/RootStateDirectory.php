@@ -109,10 +109,42 @@ final class RootStateDirectory
             @lchgrp(self::NAME, $group);
         }
         if ($user !== '' || $group !== '') {
-            @chmod('.', 0711);
+            self::addSearchPermission('.');
         }
 
-        return null;
+        return self::refusalForWorkers($runtimeDir, $user, $group);
+    }
+
+    public static function addSearchPermission(string $directory): void
+    {
+        clearstatcache(true);
+        $permissions = @fileperms($directory);
+        if ($permissions !== false) {
+            @chmod($directory, $permissions & 07777 | 0011);
+        }
+    }
+
+    private static function refusalForWorkers(string $runtimeDir, string $user, string $group): ?string
+    {
+        $account = $user === '' ? false : posix_getpwnam($user);
+        clearstatcache(true);
+        if ($account === false || $account['uid'] === 0) {
+            $stat = stat(self::NAME);
+
+            return $stat !== false && DirectoryTrust::onlyRootWrites($stat) ? null : sprintf(
+                'the workers run as root, and another user owns or can change "%s/%s". Remove it',
+                $runtimeDir,
+                self::NAME,
+            );
+        }
+
+        $probe = getcwd() . '/' . self::NAME . '/.probe-' . (int) getmypid();
+        $written = false;
+        self::asAccount($account['uid'], self::groupId($group, $account['gid']), static function () use ($probe, &$written): void {
+            $written = @file_put_contents($probe, '') !== false && @unlink($probe);
+        });
+
+        return $written ? null : sprintf('the user "%s" cannot write to "%s/%s"', $user, $runtimeDir, self::NAME);
     }
 
     private static function prepareAsWorkerUser(string $runtimeDir, string $user, string $group): ?string
@@ -124,8 +156,9 @@ final class RootStateDirectory
 
         clearstatcache(true);
         if (!file_exists(self::NAME) && !is_link(self::NAME)) {
-            $groupInfo = $group === '' ? false : posix_getgrnam($group);
-            self::createAs($account['uid'], $groupInfo === false ? $account['gid'] : $groupInfo['gid']);
+            self::asAccount($account['uid'], self::groupId($group, $account['gid']), static function (): void {
+                @mkdir(self::NAME, 0700);
+            });
         }
 
         clearstatcache(true);
@@ -134,15 +167,25 @@ final class RootStateDirectory
             return sprintf('"%s/%s" must be a directory of the user "%s". Remove it', $runtimeDir, self::NAME, $user);
         }
 
-        return null;
+        return self::refusalForWorkers($runtimeDir, $user, $group);
     }
 
-    private static function createAs(int $uid, int $gid): void
+    private static function groupId(string $group, int $default): int
+    {
+        $info = $group === '' ? false : posix_getgrnam($group);
+
+        return $info === false ? $default : $info['gid'];
+    }
+
+    /**
+     * @param \Closure(): void $action
+     */
+    private static function asAccount(int $uid, int $gid, \Closure $action): void
     {
         $previousGid = posix_getegid();
         try {
             if (posix_setegid($gid) && posix_seteuid($uid)) {
-                @mkdir(self::NAME, 0700);
+                $action();
             }
         } finally {
             posix_seteuid(0);
