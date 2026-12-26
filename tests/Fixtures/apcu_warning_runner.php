@@ -32,7 +32,7 @@ final readonly class ApcuWarningRunner extends Runner
 }
 
 /** @var list<string> $argv */
-[, $projectDir, $command, $disabled] = $argv;
+[, $projectDir, $command, $disabled, $pool] = $argv;
 unset($_SERVER['APP_CACHE_DIR'], $_SERVER['WORKERMAN_RUNTIME_DIR']);
 
 $cacheDir = $projectDir . '/var/cache/test';
@@ -48,6 +48,9 @@ $loader->setWorkermanConfig([
     'servers' => [],
     'reload_strategy' => ['file_monitor' => ['active' => false]],
 ]);
+if ($pool === 'pool') {
+    $loader->setApcuPoolUsed();
+}
 $loader->setProcessConfig([]);
 $loader->setSchedulerConfig([]);
 $loader->setBuildConfig([]);

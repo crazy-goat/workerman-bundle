@@ -104,9 +104,13 @@ framework:
         adapter: cache.adapter.apcu
 ```
 
-If the `apcu` extension is loaded but off for CLI, `start` and `restart` write a warning to `log_file`.
-The server starts, but `cache.adapter.apcu` does not store anything.
-The default `cache.adapter.system` is not affected: without APCu it uses PHP files.
+If a cache pool uses `cache.adapter.apcu` and the loaded `apcu` extension is off for CLI, `start` and `restart` write a warning to `log_file`.
+The server starts in both cases:
+
+* With `apc.enable_cli = 0`, the pool stores nothing.
+* With `apc.enabled = 0`, the pool throws an exception when the application uses it.
+
+With `apc.enable_cli = 1`, the default `cache.adapter.system` also uses APCu. All workers share its entries.
 
 For a counter, use `apcu_inc()`. It is atomic. A read and a write through a cache pool are two steps, and two workers can lose a count.
 

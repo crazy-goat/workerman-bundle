@@ -33,7 +33,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # PHP extensions matching CI's shivammathur/setup-php `extensions:` list.
-# pcntl, posix and zip ship as bundled extensions; inotify and pcov come
+# pcntl, posix and zip ship as bundled extensions; inotify, apcu and pcov come
 # from PECL. pcov is the coverage driver CI uses on the gating leg.
 RUN docker-php-ext-install pcntl posix zip \
     && pecl install apcu inotify pcov \

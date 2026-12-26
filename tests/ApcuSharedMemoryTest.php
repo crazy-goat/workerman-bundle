@@ -17,38 +17,54 @@ final class ApcuSharedMemoryTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->dir = \sys_get_temp_dir() . '/wmb1012-' . \bin2hex(\random_bytes(4));
-        \mkdir($this->dir, 0700);
+        $this->dir = \dirname(__DIR__) . '/var/apcu-1012-' . \bin2hex(\random_bytes(4));
+        \mkdir($this->dir, 0700, true);
     }
 
     protected function tearDown(): void
     {
-        \exec('rm -rf ' . \escapeshellarg($this->dir));
+        $files = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($this->dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST,
+        );
+        foreach ($files as $file) {
+            \assert($file instanceof \SplFileInfo);
+            $file->isDir() ? \rmdir($file->getPathname()) : \unlink($file->getPathname());
+        }
+        \rmdir($this->dir);
     }
 
     /**
-     * @return iterable<string, array{string, string, string}>
+     * @return iterable<string, array{string, string, string, string}>
      */
     public static function warnings(): iterable
     {
-        yield 'start with APCu off' => ['start', 'disabled', '1'];
-        yield 'restart with APCu off' => ['restart', 'disabled', '1'];
-        yield 'stop says nothing' => ['stop', 'disabled', '0'];
-        yield 'APCu on or not loaded' => ['start', 'enabled', '0'];
+        yield 'start with APCu off' => ['start', 'disabled', 'pool', '1'];
+        yield 'restart with APCu off' => ['restart', 'disabled', 'pool', '1'];
+        yield 'stop says nothing' => ['stop', 'disabled', 'pool', '0'];
+        yield 'APCu on' => ['start', 'enabled', 'pool', '0'];
+        yield 'no APCu pool, also an older config cache' => ['start', 'disabled', 'none', '0'];
     }
 
     #[DataProvider('warnings')]
-    public function testTheWarningDependsOnTheCommandAndTheState(string $command, string $state, string $lines): void
+    public function testTheWarningDependsOnTheCommandThePoolAndTheState(string $command, string $state, string $pool, string $lines): void
     {
-        self::assertSame($lines, $this->runFixture([], $command, $state));
+        self::assertSame($lines, $this->runFixture([PHP_BINARY], $command, $state, $pool));
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testNoWarningWithoutTheApcuExtension(): void
+    {
+        self::assertSame('0', $this->runFixture(IsolatedPhp::command(), 'start', 'real', 'pool'));
     }
 
     #[RequiresPhpExtension('apcu')]
     public function testTheWarningFollowsApcEnableCli(): void
     {
-        self::assertSame('1', $this->runFixture(['-d', 'apc.enable_cli=0'], 'start', 'real'));
+        self::assertSame('1', $this->runFixture([PHP_BINARY, '-d', 'apc.enable_cli=0'], 'start', 'real', 'pool'));
         \unlink($this->dir . '/var/log/workerman.log');
-        self::assertSame('0', $this->runFixture(['-d', 'apc.enable_cli=1'], 'start', 'real'));
+        self::assertSame('0', $this->runFixture([PHP_BINARY, '-d', 'apc.enable_cli=1'], 'start', 'real', 'pool'));
     }
 
     #[RequiresPhpExtension('apcu')]
@@ -80,12 +96,12 @@ final class ApcuSharedMemoryTest extends TestCase
     }
 
     /**
-     * @param list<string> $ini
+     * @param list<string> $php
      */
-    private function runFixture(array $ini, string $command, string $state): string
+    private function runFixture(array $php, string $command, string $state, string $pool): string
     {
         $process = \proc_open(
-            [PHP_BINARY, ...$ini, __DIR__ . '/Fixtures/apcu_warning_runner.php', $this->dir, $command, $state],
+            [...$php, __DIR__ . '/Fixtures/apcu_warning_runner.php', $this->dir, $command, $state, $pool],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
         );

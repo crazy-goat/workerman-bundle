@@ -328,6 +328,11 @@ final class ConfigLoader implements CacheWarmerInterface
         $this->config[ConfigSection::WORKERMAN->value]['messenger_receivers'] = $names;
     }
 
+    public function setApcuPoolUsed(): void
+    {
+        $this->config[ConfigSection::WORKERMAN->value]['apcu_pool_used'] = true;
+    }
+
     /** @param mixed[] $config */
     public function setProcessConfig(array $config): void
     {

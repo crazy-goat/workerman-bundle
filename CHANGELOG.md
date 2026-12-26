@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The new `workerman.messenger` list runs Symfony Messenger consumers in their own processes, next to the HTTP server, also for `scheduler_default`. Each process runs `messenger:consume`, so retries, the failure transport and the service reset work. `symfony/messenger` stays optional. See [messenger.md](docs/messenger.md) (#995)
 - New command `workerman:debug:state`, only in debug mode: it lists the shared services that write their own properties after the construction and are not reset between requests. The list contains hints and is not complete. See [commands.md](docs/commands.md#workermandebugstate) (#1006)
-- `start` and `restart` now write a warning to the log when the `apcu` extension is loaded but off for CLI, because `cache.adapter.apcu` then stores nothing. The docs show how to [share data between workers](docs/troubleshooting.md#share-data-between-workers) with APCu (#1012)
+- `start` and `restart` now write a warning to the log when a cache pool uses `cache.adapter.apcu` and the loaded `apcu` extension is off for CLI. The docs show how to [share data between workers](docs/troubleshooting.md#share-data-between-workers) with APCu (#1012)
 - New option `log_file_max_size`: the size at which Workerman cuts `log_file` and deletes the older half. `0` never cuts the file, for use with logrotate. Without the option, the limit stays 10 MB. See [configuration.md](docs/configuration.md#log-file-size) (#1005)
 
 ### Fixed
