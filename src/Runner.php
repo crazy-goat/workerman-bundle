@@ -86,6 +86,7 @@ readonly class Runner implements RunnerInterface
         $this->applyLogFileMaxSize($config['log_file_max_size'] ?? null);
         $this->applyWorkermanConfig($config);
         $this->warnAboutGrpcExtension();
+        $this->warnAboutDisabledApcu($config);
         $this->logUncheckedStaticRoots($config);
         $this->logIgnoredServerOptions($config);
         $this->logProxyProtocolWarnings($config);
@@ -551,6 +552,21 @@ readonly class Runner implements RunnerInterface
     protected static function grpcLoaded(): bool
     {
         return \extension_loaded('grpc');
+    }
+
+    /**
+     * @param mixed[] $config
+     */
+    private function warnAboutDisabledApcu(#[\SensitiveParameter] array $config): void
+    {
+        if (($config['apcu_pool_used'] ?? false) === true && $this->isStartOrRestart() && $this->apcuDisabled()) {
+            $this->logStartupWarning('[WARN] APCu is loaded but off for CLI, so cache.adapter.apcu does not work. Set apc.enabled=1 and apc.enable_cli=1. See docs/troubleshooting.md "Share Data Between Workers".');
+        }
+    }
+
+    protected function apcuDisabled(): bool
+    {
+        return \function_exists('apcu_enabled') && !\apcu_enabled();
     }
 
     private function logStartupWarning(string $msg): void
