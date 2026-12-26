@@ -54,14 +54,17 @@ workerman:
 
 With `0`, the file grows with no limit.
 Use `logrotate`, or another tool, to rotate the file.
+Use `0` also if you need each log line: when several processes write at the moment of a cut, Workerman can lose new lines too.
+A small limit makes this more frequent.
 Workerman opens the file again for each line, so the tool does not need to send a signal.
 
 The value can come from `%env(int:NAME)%`.
 It must be `0` or more.
-With another value, `start` and `restart` stop with an error, and a server that runs continues to run.
+With a negative value, `start` and `restart` stop with an error, and a server that runs continues to run. `stop` and `status` still work.
+With a value that is not a number, each command stops with an error, also `stop`. Correct the variable first.
 The server reads the value at `start` and `restart`.
-A `reload` does not change the limit.
-The `stop`, `status` and `reload` commands of the front controller also write to the log, and use the value that they read.
+A `reload` does not change the limit of the running server.
+The `stop`, `status` and `reload` commands of the front controller write their own lines to the log. For these lines, they use the value that they read.
 
 The limit applies only to `log_file`, not to `stdout_file`.
 

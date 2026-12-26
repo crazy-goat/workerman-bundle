@@ -82,6 +82,16 @@ final class LogFileMaxSizeE2ETest extends TestCase
         self::assertSame($masterPid, \file_get_contents($this->dir . '/workerman.pid'));
     }
 
+    public function testAWrongValueDoesNotBlockTheStopAndKeepsTheOldLines(): void
+    {
+        $this->start('0');
+
+        $output = $this->execute('socket_options_app.php', ['stop'], '-1');
+
+        self::assertTrue(Wait::until(fn(): bool => !$this->listens(), 10), $output);
+        self::assertStringStartsWith(self::OLDEST, $this->log());
+    }
+
     private function start(string $limit): void
     {
         $output = $this->execute('socket_options_app.php', ['start', '-d'], $limit);
