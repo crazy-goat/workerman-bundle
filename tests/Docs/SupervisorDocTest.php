@@ -62,8 +62,9 @@ final class SupervisorDocTest extends TestCase
                         unset($attributes['name']);
                     }
 
-                    self::assertSame([], array_diff(array_keys($attributes), ['name', 'processes', 'method', 'restart_delay', 'max_restart_delay']));
+                    self::assertSame([], array_diff(array_keys($attributes), ['name', 'processes', 'method', 'restart_delay', 'max_restart_delay', 'async']));
                     self::assertIsInt($attributes['processes'] ?? 1);
+                    self::assertIsBool($attributes['async'] ?? false);
                 }
             }
         }

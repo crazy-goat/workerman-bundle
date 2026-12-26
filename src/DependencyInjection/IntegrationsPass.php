@@ -40,7 +40,11 @@ final readonly class IntegrationsPass implements CompilerPassInterface
         }
 
         if ($config['opentelemetry'] && class_exists($this->openTelemetryClass)) {
-            $this->addOpenTelemetry($container);
+            $container
+                ->register('workerman.opentelemetry', OpenTelemetryFlusher::class)
+                ->setArguments(['%workerman.stop_timeout%'])
+                ->setPublic(true)
+                ->addTag('kernel.event_listener', ['event' => WorkerStoppingEvent::class, 'method' => 'flush', 'priority' => -1024]);
         }
     }
 
@@ -57,15 +61,6 @@ final readonly class IntegrationsPass implements CompilerPassInterface
 
         $container->getDefinition('workerman.http_request_handler')
             ->setArgument('$doctrine', new Reference('workerman.doctrine_connection_middleware'));
-    }
-
-    private function addOpenTelemetry(ContainerBuilder $container): void
-    {
-        $container
-            ->register('workerman.opentelemetry', OpenTelemetryFlusher::class)
-            ->setArguments(['%workerman.stop_timeout%'])
-            ->setPublic(true)
-            ->addTag('kernel.event_listener', ['event' => WorkerStoppingEvent::class, 'method' => 'flush', 'priority' => -1024]);
     }
 
     private function addSentry(ContainerBuilder $container): void

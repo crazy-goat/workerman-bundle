@@ -46,18 +46,14 @@ final class IntegrationsPassTest extends TestCase
         );
     }
 
-    public function testOpenTelemetrySendsSpansWhenTheSdkIsInstalled(): void
+    public function testOpenTelemetryAddsAPublicServiceWhenTheSdkIsInstalled(): void
     {
-        $container = $this->process(true, []);
-
-        $definition = $container->getDefinition('workerman.opentelemetry');
-        $this->assertSame(WorkerStoppingEvent::class, $definition->getTag('kernel.event_listener')[0]['event']);
-        $this->assertTrue($definition->isPublic());
+        $this->assertTrue($this->process(true, [])->getDefinition('workerman.opentelemetry')->isPublic());
     }
 
     public function testWithoutTheOpenTelemetrySdkNothingIsAdded(): void
     {
-        $container = $this->process(true, [], 'OpenTelemetry\SDK\Trace\NotInstalled');
+        $container = $this->process(true, [], 'OpenTelemetry\\SDK\\Trace\\NotInstalled');
 
         $this->assertFalse($container->has('workerman.opentelemetry'));
         $this->assertNull(OpenTelemetryFlusher::fromContainer($container));

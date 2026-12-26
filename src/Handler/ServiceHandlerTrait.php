@@ -14,13 +14,15 @@ trait ServiceHandlerTrait
     /**
      * @param class-string $startEventClass
      * @param class-string $errorEventClass
+     * @param list<object> $arguments
      */
     private function dispatchAndInvoke(
         ServiceMethod $serviceMethod,
         string $name,
         string $startEventClass,
         string $errorEventClass,
-    ): void {
+        array $arguments = [],
+    ): bool {
         /** @var array<string, bool> $methodExistsCache */
         static $methodExistsCache = [];
 
@@ -43,9 +45,13 @@ trait ServiceHandlerTrait
                     \sprintf('Method "%s" does not exist on service "%s" (class "%s").', $method, $serviceMethod->serviceId, $class),
                 );
             }
-            $serviceInstance->{$method}();
+            $serviceInstance->{$method}(...$arguments);
+
+            return true;
         } catch (\Throwable $e) {
             $this->eventDispatcher->dispatch(new $errorEventClass($e, $serviceInstance::class, $name));
+
+            return false;
         }
     }
 }
