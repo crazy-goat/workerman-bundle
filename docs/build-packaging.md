@@ -56,6 +56,8 @@ The build protects itself in three steps:
 1. **Check of the structure.** The build looks for nested quantifiers.
    This is a group that has a quantifier inside and also has a quantifier after it (`+`, `*`, `?`, `{n,m}`).
    The build rejects such a pattern with `InvalidArgumentException` before it reads the source files.
+   It also checks lookbehind groups and the groups after them.
+   It does not reject alternation in a repeated group, such as `(a|aa)+`.
 2. **PCRE compile check.** The build runs each expression one time on a short text.
    If PCRE rejects a pattern, you see a clear error message.
 3. **PCRE limits.** While it builds the PHAR, `PcreLimitGuard` sets `pcre.backtrack_limit` to 1,000,000.
@@ -63,7 +65,7 @@ The build protects itself in three steps:
    It sets them one time for all files, so large projects stay fast (#568).
    Then it restores the old values, also when the build fails.
    A pattern can pass step 1 and still hit a limit.
-   Then the build does not exclude that file, and does not hang.
+   Then the build stops with a `RuntimeException` that names the pattern and the path.
 
 Recommended safe idioms:
 

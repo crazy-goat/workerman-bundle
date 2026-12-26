@@ -26,7 +26,7 @@ forward-looking view; past migrations live in the sections below.
 
 ## Upgrading to 0.37
 
-The first two changes apply to a PHAR or BIN file only. Build the file again to get them.
+The changes about `.env` files and the cache apply to a PHAR or BIN file only. Build the file again to get them.
 
 ### `.env` files next to a PHAR or BIN file are read
 
@@ -39,6 +39,12 @@ Remove the values that you do not want. See [build-packaging.md](docs/build-pack
 The command stops when other users can change one of these files.
 For a command that `root` runs, `root` must own the files and each directory above them.
 See [who can own the files](docs/build-packaging.md#who-can-own-the-files).
+
+### A PHAR or BIN file does not read `.env` files again on a reload
+
+Before, a worker of a PHAR or BIN file in debug mode read the `.env` files again on a reload.
+Now it keeps the values from the start, also in debug mode.
+Restart the server after you change a `.env` file.
 
 ### Each build of a PHAR or BIN file has its own cache
 
@@ -56,6 +62,14 @@ Now all commands use the runtime directory.
 
 Set the same value for the server and for each command, also during the upgrade.
 A command with a value that the server does not have does not find the server.
+
+### `exclude_patterns` that fail now stop the build
+
+`workerman:build:phar` now stops with an error that names the pattern and the path when PCRE cannot finish a match. Before, the build continued and put the file into the PHAR.
+
+The check for nested quantifiers now also refuses a pattern such as `(?<=x)(a+)+`.
+
+**Migration:** rewrite the pattern. See [build-packaging.md](docs/build-packaging.md#exclude_patterns-regex-defence-issue-334) ([#1110](https://github.com/crazy-goat/workerman-bundle/issues/1110)).
 
 ---
 

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking**: a PHAR or BIN file no longer reads the `.env` files again on a reload, also in debug mode. Restart the server. See [UPGRADE.md](UPGRADE.md#a-phar-or-bin-file-does-not-read-env-files-again-on-a-reload) (#1327)
+
+### Security
+
+- `StaticFilesMiddleware` now checks a cached path again before each answer, so the symlink rules also apply to a cached file (#1109)
+- With `$followSymlinks: true`, the target of a pre-compressed file that is a symlink must now pass the list of blocked files and `$allowedExtensions` (#1109)
+- **Breaking**: `workerman:build:phar` now stops when an `exclude_patterns` entry fails with a PCRE error, for example at the backtrack limit. Before, the file went into the PHAR. The check for nested quantifiers now also reads the groups after `(?<=` and `(?<!`. See [UPGRADE.md](UPGRADE.md#exclude_patterns-that-fail-now-stop-the-build) (#1110)
+
 ### Fixed
 
 - A PHAR or BIN file now reads the `.env` files in its runtime directory. Real environment variables win. The command refuses a file that other users can change, and a file cannot set the runtime paths or the safety switches. See [build-packaging.md](docs/build-packaging.md#environment-variables) and [UPGRADE.md](UPGRADE.md#env-files-next-to-a-phar-or-bin-file-are-read) (#1327)
@@ -14,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `APP_DEBUG=false` no longer turns debug on in a PHAR or BIN file (#1329)
 - A new PHAR or BIN file in the same directory no longer uses the cache of the old one. See [UPGRADE.md](UPGRADE.md#each-build-of-a-phar-or-bin-file-has-its-own-cache) (#1330)
 - With `WORKERMAN_RUNTIME_DIR` and no PHAR, `status`, `stop` and the other commands now use the same PID file as `start`. See [UPGRADE.md](UPGRADE.md#workerman_runtime_dir-applies-to-each-command) (#1328)
+- `StaticFilesMiddleware` now serves a pre-compressed file when the plain file passed `$allowedExtensions`. `br` and `gz` are not necessary in the list (#1231)
 
 ## [0.36.0] - 2026-12-26
 
