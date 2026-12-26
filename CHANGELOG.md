@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `servers[].proxy_protocol` reads the PROXY protocol header (v1 and v2) from the load balancers in `trusted_sources`, so `REMOTE_ADDR` and `REMOTE_PORT` are the address of the client behind a TCP load balancer. It is off by default and works only with `http://`. See [http-server.md](docs/http-server.md#proxy-protocol) (#1013)
 - A new option `event_loop` (`auto`, `select` or `event`) chooses the event loop of all processes. The default `auto` keeps the behaviour of Workerman. `start` and `restart` stop with an error when `event` has no `ext-event`. See [configuration.md](docs/configuration.md#event-loop) (#1015)
 - A server can set more TLS options in `ssl_options`: `passphrase`, `cafile`, `verify_peer`, `crypto_method` (the minimum TLS version), `ciphers` and `disable_compression`. See [security.md](docs/security.md#more-tls-options) (#923)
 - `restart` now checks the certificate, the key and `ssl_options` of each `https://` server before it stops the old server. Before, a bad certificate stopped the old server and the new one did not start (#923)

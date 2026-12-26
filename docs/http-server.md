@@ -195,6 +195,88 @@ Use the `event` loop, or keep all descriptor numbers below 1024.
 
 A reload or a stop does not change: a full worker stops like any other worker.
 
+## PROXY protocol
+
+A TCP load balancer passes the bytes of the client on, and cannot add `X-Forwarded-For`.
+The server then sees only the address of the load balancer.
+With the PROXY protocol, the load balancer sends the address of the client in a header before the first request.
+The bundle reads version 1 (text) and version 2 (binary) of this header, as the [specification](https://www.haproxy.org/download/2.9/doc/proxy-protocol.txt) describes them.
+An HTTP proxy such as nginx or Caddy in `http` mode does not need this option. See [reverse proxy](reverse-proxy.md).
+
+```yaml
+# config/packages/workerman.yaml
+workerman:
+  servers:
+    - name: web
+      listen: http://0.0.0.0:8080
+      proxy_protocol:
+        enabled: true
+        trusted_sources: ['10.0.0.5', '10.0.1.0/24']
+```
+
+With the option on, **each** connection must start with the header.
+A client that connects without the load balancer, such as a health check, gets no answer.
+
+`trusted_sources` lists the addresses of your load balancers, as IP addresses or CIDR ranges, IPv4 or IPv6.
+It is required: the server does not start with an empty list or with a wrong entry.
+An IPv4 entry also matches the IPv4-mapped form (`::ffff:10.0.0.5`) that a `[::]` listener sees.
+You can use `'%env(csv:PROXY_SOURCES)%'`.
+
+> **Security:** each host in `trusted_sources` can claim any client address.
+> List only your load balancers, keep the range small, and close the port for all other hosts with a firewall.
+> A range such as `0.0.0.0/0` lets each client choose its own address.
+
+### HAProxy example
+
+```
+defaults
+    mode tcp
+    timeout connect 5s
+    timeout client 60s
+    timeout server 60s
+
+frontend web
+    bind :80
+    default_backend app
+
+backend app
+    server app1 10.0.1.20:8080 send-proxy-v2 check
+```
+
+Use `send-proxy` instead of `send-proxy-v2` for version 1.
+In nginx, the `stream` module sends version 1 with `proxy_protocol on;`.
+
+To test the server without a load balancer, add the address of your machine to `trusted_sources` and run `curl --haproxy-protocol http://127.0.0.1:8080/`.
+Remove the entry after the test.
+
+### What the application sees
+
+| Value | Content |
+|-------|---------|
+| `REMOTE_ADDR`, `REMOTE_PORT`, `getClientIp()` | The client address from the header. |
+| `$request->connection->getRemoteIp()` and `getRemotePort()` in a [middleware](middlewares.md) | The same client address. |
+| `$request->connection->context->proxyPeerAddress` in a middleware | The address and port of the load balancer, for example `10.0.0.5:51234`. |
+
+`SERVER_NAME` and `SERVER_PORT` stay the address and port of the server. The bundle ignores the destination in the header.
+A header with `UNKNOWN` (version 1), or with `LOCAL`, `UNSPEC` or a Unix address (version 2), has no client address.
+The application then sees the address of the load balancer.
+
+### With Symfony `trusted_proxies`
+
+Symfony compares `trusted_proxies` with `REMOTE_ADDR`, and this is now the address of the client, not of the load balancer.
+
+- With only a TCP load balancer in front, do not set `trusted_proxies`. The address of the load balancer has no effect there.
+- With an HTTP proxy before the load balancer (for example a CDN), list the addresses of that HTTP proxy. Symfony then reads `X-Forwarded-*` only when the header gives such an address.
+- Do not use the value `REMOTE_ADDR`. It trusts each client, so each client can send its own `X-Forwarded-For`.
+
+### Rules
+
+- The option works only with `http://`. With `https://` or `http+unix://`, the server does not start. The load balancer can end TLS and send plain HTTP with the header.
+- The header is read once, before the first request. All requests of a keep-alive connection have the same address. A second header is a bad request (400).
+- The server closes a connection at once, without an HTTP answer, when the peer is not trusted or the header is wrong or missing. It writes at most one warning in 10 seconds per worker to the log, with the number of the other closed connections.
+- `connection_timeout` starts when the server accepts the connection, so it also closes a connection with an incomplete header. With `connection_timeout: 0`, such a connection stays open.
+- A version 2 header can have at most 4096 bytes after its first 16 bytes. The bundle skips the TLV fields, and does not check their checksum.
+
 ## Files and streamed responses
 
 The server sends a Symfony response in the way that fits its type.

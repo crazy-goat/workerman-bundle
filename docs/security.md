@@ -248,6 +248,14 @@ TLS does not prevent this attack.
 
 The same risk exists when a reverse proxy compresses the response.
 
+## PROXY Protocol
+
+The [`proxy_protocol`](http-server.md#proxy-protocol) option takes the client address from the bytes of the connection.
+Each host in `trusted_sources` can thus claim any client address, and the application, its rate limits and its allow lists believe it.
+List only your load balancers, and block all other hosts with a firewall too.
+The server checks the peer before it reads a byte, and reads the header only at the start of a connection.
+Do not set `trusted_proxies: REMOTE_ADDR` on such a server: `REMOTE_ADDR` is the address of the client, so this trusts the `X-Forwarded-*` headers of each client.
+
 ## Connection Timeouts (Slowloris Protection)
 
 The HTTP server exposes configurable timeouts to protect against slowloris-style denial-of-service attacks, where a small number of clients exhaust worker concurrency by sending data very slowly or keeping connections idle indefinitely.

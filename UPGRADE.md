@@ -633,7 +633,8 @@ WorkermanExceptionInterface
 │   │   ├── ServerAlreadyRunningException
 │   │   ├── ServerNotRunningException
 │   │   ├── ServerStopFailedException
-│   │   └── UnixSocketException
+│   │   ├── UnixSocketException
+│   │   └── ProxyProtocolException
 │   ├── KernelException
 │   │   ├── KernelCreationException
 │   │   ├── InvalidCacheDirectoryException
