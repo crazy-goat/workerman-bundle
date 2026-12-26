@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- New server option `max_execution_time`: a request that takes longer gets `503` (or a closed connection), one log line and a new worker. Off by default. A blocking socket read, `curl_exec()`, a SQLite lock wait or a similar call is stopped only after it returns. If it then throws, the worker stops when the request ends. An expiry counts for `restart.delay`. See [configuration.md](docs/configuration.md#max-execution-time) (#919)
-- New reload strategies `ttl` (with `jitter`) and `idle_ttl` restart HTTP workers after a time, never during a request. Both are off by default. See [reload-strategies.md](docs/reload-strategies.md#ttl) (#1008)
+- **Breaking**: on by default with `doctrine/doctrine-bundle`: HTTP workers now roll back a transaction that a request left open and close a dead database connection before a request. The new option `integrations.doctrine` sets the check interval or turns this off. See [configuration.md](docs/configuration.md#doctrine) and [UPGRADE.md](UPGRADE.md#doctrine-transactions-end-with-the-request) (#918)
+- On by default with `sentry/sentry-symfony`: each HTTP request has its own Sentry scope, also for Workerman middlewares, and a worker that stops flushes the client. The new option `integrations.sentry` turns this off. See [configuration.md](docs/configuration.md#sentry) (#1000)
 - HTTP workers now send `WorkerStartedEvent` after the kernel boots and `WorkerStoppingEvent` when they stop. A listener that throws is logged and the worker continues. See [events.md](docs/events.md#http-worker-events) (#920)
 - The `warm` option lists services that each HTTP worker builds when it starts, before the first request. Private services work too. A service that throws is logged, and an unknown ID stops the container build. See [configuration.md](docs/configuration.md#warm) (#1009)
 - The new `workerman.messenger` list runs Symfony Messenger consumers in their own processes, next to the HTTP server, also for `scheduler_default`. Each process runs `messenger:consume`, so retries, the failure transport and the service reset work. `symfony/messenger` stays optional. See [messenger.md](docs/messenger.md) (#995)
@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A task with `lock: 'shared'` runs on one replica only, with a `symfony/lock` factory from `workerman.scheduler.lock_factory`. See [scheduler.md](docs/scheduler.md#more-than-one-replica) (#998)
 - `workerman.scheduler.enabled` and `workerman.processes.enabled` turn the scheduler or the supervised processes off on a replica (#998)
 - New `async` option for `#[AsProcess]` and the `workerman.process` tag. The method gets the `Worker`, sets up timers or connections and returns, and the event loop keeps the process alive. An exception in a timer or connection callback dispatches `ProcessErrorEvent` and the process starts again (the restart delay is off by default), and a stop or reload closes the connections and removes the timers. See [supervisor.md](docs/supervisor.md#processes-on-the-event-loop) (#1003)
+- New server option `max_execution_time`: a request that takes longer gets `503` (or a closed connection), one log line and a new worker. Off by default. A blocking socket read, `curl_exec()`, a SQLite lock wait or a similar call is stopped only after it returns. If it then throws, the worker stops when the request ends. An expiry counts for `restart.delay`. See [configuration.md](docs/configuration.md#max-execution-time) (#919)
+- New reload strategies `ttl` (with `jitter`) and `idle_ttl` restart HTTP workers after a time, never during a request. Both are off by default. See [reload-strategies.md](docs/reload-strategies.md#ttl) (#1008)
 
 ### Changed
 
