@@ -708,10 +708,20 @@ When only `root` can write there, `start` and `restart` prepare the subdirectory
 The scheduler then keeps its task files in that subdirectory.
 
 - `root` makes the directory, gives it to the `user` and adds the search permission to its parent.
+- `root` sets the mode of an existing directory to `0700`. When other users could write to it, its content is removed.
 - `root` does not follow a link at that name. It writes a `[WARN]` line, and the tasks do not run.
 - `root` does not read the files in the subdirectory. It only removes the `.immediate` entries at a start, and does not follow links.
 
+Requirement: only `root` can change the directory of `pid_file` and each of its parents.
+For example, use `/run/my-app/`.
+When another user can change the directory and the `user` cannot write to it, `start` writes a `[WARN]` line, and the tasks do not run.
+
+When `workerman.scheduler` belongs to another user, `start` writes a `[WARN]` line, and the tasks do not run.
+This happens after a change of `user`. Stop the server, remove the directory and start the server.
+Servers with different users need different directories for `pid_file`.
+
 In all other layouts, the task files stay next to `pid_file`.
+The same rule for mode `0700` applies to the `restart/` directory of the restart delay.
 
 For a root start, keep `var/cache` owned by `root`, and warm up the cache as `root`.
 Give the `user` only the directories that the application writes, for example `var/log` and `var/run`.

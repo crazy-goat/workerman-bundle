@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Breaking**: with a `pid_file` without the `.pid` suffix, `status` and `connections` no longer delete the PID file. The status file is now `<pid_file>.server-status`, see [UPGRADE.md](UPGRADE.md#status-file-of-a-pid_file-without-the-pid-suffix) (#1311)
+- Scheduled tasks now run when `root` starts the server with a `user` and only `root` can write to the directory of `pid_file`. The task files are then in its subdirectory `workerman.scheduler` (#1325)
+- `root` closes an existing `workerman.scheduler` or `restart` directory to other users (mode `0700`). `start` writes a `[WARN]` line when scheduled tasks cannot run because of the rights of the directory (#1325)
+
 ## [0.36.0] - 2026-12-26
 
 ### Added
@@ -22,8 +28,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Scheduled tasks now run when `root` starts the server with a `user` and only `root` can write to the directory of `pid_file`. The task files are then in its subdirectory `workerman.scheduler` (#1325)
-- `status` and `connections` no longer delete the PID file when `pid_file` has no `.pid` suffix. The status file is then `<pid_file>.status`, see [UPGRADE.md](UPGRADE.md#status-file-of-a-pid_file-without-the-pid-suffix) (#1311)
 - The docs no longer say that a PHAR or BIN file reads a `.env` file next to it, or that `APP_CACHE_DIR` and `APP_LOG_DIR` have no effect there (#893)
 
 ### Internal

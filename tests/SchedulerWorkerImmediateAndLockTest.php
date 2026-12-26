@@ -429,11 +429,17 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
         mkdir($pidDir . '/workerman.scheduler', 0700);
         chmod($pidDir, 0500);
         $service = new ServiceMethod('test.shared.once', '__invoke');
-        $handler = $this->handler(fn(): int|false => file_put_contents($this->tmpDir . '/runs', 'x', FILE_APPEND));
+        $handler = $this->handler(fn(): int|false => file_put_contents(
+            $this->tmpDir . '/runs',
+            is_file($pidDir . '/workerman.scheduler/' . $name) ? 'x' : 'previous path',
+            FILE_APPEND,
+        ));
         $worker = $this->worker();
 
         $this->invoke($worker, 'runCallback', new PeriodicalTrigger(3600), $service, 'task', $handler);
+        $this->invoke($worker, 'runCallback', new PeriodicalTrigger(3600), $service, 'task', $handler);
         $this->reapChildren();
+        $this->assertSame(1, substr_count($this->log(), 'still holds'), 'One line, not one for each tick');
         $this->assertFileDoesNotExist($this->tmpDir . '/runs');
 
         fclose($previous);

@@ -271,7 +271,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
             \chown($this->dir . '/' . $log, 'nobody');
         }
         $this->copyProjectWhereTheUserCanReadIt();
-        $env = ['WMB_ZDT_USER' => 'nobody', ];
+        $env = ['WMB_ZDT_USER' => 'nobody'];
         $mask = \umask(0022);
         $this->warmUp('1', $env);
         $this->warmUp('2', $env);
@@ -280,10 +280,18 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         $this->waitForLog('process.log');
         self::assertTrue(Wait::until(fn(): bool => (string) \file_get_contents($this->dir . '/task.log') !== '', 15), 'A task must run');
 
-        $output = $this->console('2', self::RESTART, $env);
+        $started = \microtime(true);
+        $restart = $this->startRestart('2', [...$env, 'WMB_ZDT_BOOT' => 'slow'], '--ready-timeout=30');
+        $this->waitForSwitch($master);
+        $switched = \microtime(true);
+        self::assertTrue($this->isAlive($master), 'Both masters live at the switch');
+        self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($restart)['running'], 30));
+        $output = (string) \file_get_contents($this->dir . '/restart.log');
+        self::assertTrue(Wait::until(fn(): bool => \substr_count((string) \file_get_contents($this->dir . '/task.log'), "\n2 ") >= 2, 15));
         \umask($mask);
 
-        self::assertSame(0, $this->exitCode, $output);
+        self::assertStringContainsString('Workerman restarted', $output);
+        $this->assertOneRunForEachInterval($started, $switched);
         self::assertNotSame($master, $this->masterPid());
         self::assertFalse($this->isAlive($master));
         self::assertSame('2', $this->body());
@@ -733,6 +741,27 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         \sort($sorted);
 
         self::assertSame($sorted, $releases, $file);
+    }
+
+    private function assertOneRunForEachInterval(float $from, float $to): void
+    {
+        $runs = [];
+        foreach (\file($this->dir . '/task.log', \FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+            [$release, $time] = \explode(' ', $line);
+            $runs[] = [(int) $release, (float) $time];
+        }
+        \usort($runs, static fn(array $a, array $b): int => $a[1] <=> $b[1]);
+
+        $whileBothLive = \array_values(\array_filter($runs, static fn(array $run): bool => $run[1] > $from && $run[1] < $to));
+        self::assertGreaterThanOrEqual(3, \count($whileBothLive), 'The old server runs the task during the restart');
+        self::assertSame([1], \array_values(\array_unique(\array_column($whileBothLive, 0))));
+
+        foreach (\array_slice($runs, 1) as $i => [$release, $time]) {
+            self::assertGreaterThan(0.7, $time - $runs[$i][1], 'Two runs in one interval');
+        }
+        foreach (\array_slice($whileBothLive, 1) as $i => [$release, $time]) {
+            self::assertLessThan(1.7, $time - $whileBothLive[$i][1], 'An interval without a run');
+        }
     }
 
     private function startLoad(string $mode): void

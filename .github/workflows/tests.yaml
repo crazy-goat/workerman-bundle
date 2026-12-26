@@ -232,7 +232,7 @@ jobs:
           filter='testLoadFromCacheRefusesGroupWritableCacheDirectoryOfForeignGroup|testLoadFromCacheRefusesCacheFileOwnedByAnotherUser|testLoadFromCacheProceedsWithWarningForForeignOwnedFileWhenTrustSet'
           run_root_tests 3 --filter="$filter" tests/ConfigLoaderTest.php
           run_root_tests 4 --filter='testRoot' tests/Worker/SslContextTest.php
-          run_root_tests 29 --filter='testRoot' tests/Worker/RestartBackoffTest.php
+          run_root_tests 33 --filter='testRoot' tests/Worker/RestartBackoffTest.php
           run_root_tests 1 --filter='testRoot' tests/Util/DirectoryTrustTest.php
           run_root_tests 2 --filter='testRoot' tests/Worker/UnixSocketWorkerTest.php
           run_root_tests 11 --filter='testRoot' tests/Worker/WorkerAccountTest.php
@@ -241,7 +241,7 @@ jobs:
           run_root_tests 12 --filter='testRoot' tests/Worker/RuntimeFilesStartTest.php
           run_root_tests 3 --filter='testRoot' tests/Handover/HandoverFilesTest.php
           run_root_tests 6 --filter='testRoot' tests/ZeroDowntimeRestartE2ETest.php
-          run_root_tests 7 --filter='testRoot' tests/Worker/SchedulerRootDirectoryTest.php
+          run_root_tests 13 --filter='testRoot' tests/Worker/SchedulerRootDirectoryTest.php
 
   benchmark:
     name: Benchmark

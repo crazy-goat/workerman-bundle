@@ -31,7 +31,7 @@ final readonly class StatusFileReader
             return '';
         }
 
-        return str_ends_with($pidFile, '.pid') ? substr($pidFile, 0, -4) . '.status' : $pidFile . '.status';
+        return str_ends_with($pidFile, '.pid') ? substr($pidFile, 0, -4) . '.status' : $pidFile . '.server-status';
     }
 
     public function getStatusFilePath(): string

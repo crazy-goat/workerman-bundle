@@ -46,6 +46,9 @@ final class SchedulerWorker
 
     private ?string $runtimeDir = null;
 
+    /** @var array<string, true> */
+    private array $heldAtPreviousPath = [];
+
     /**
      * @param mixed[] $schedulerConfig
      */
@@ -112,15 +115,15 @@ final class SchedulerWorker
             return;
         }
 
-        $delete = static function (string $prefix): void {
-            foreach (glob($prefix . 'workerman.task.*.immediate') ?: [] as $file) {
+        $delete = static function (string $path): void {
+            foreach (glob(dirname($path) . '/workerman.task.*.immediate') ?: [] as $file) {
                 @unlink($file);
             }
         };
-        $delete(rtrim($runtimeDir, '/') . '/');
+        RootFile::access(rtrim($runtimeDir, '/') . '/workerman.task', $delete);
 
         if (\function_exists('posix_geteuid') && posix_geteuid() === 0) {
-            RootStateDirectory::runForScheduler(rtrim($runtimeDir, '/'), static fn() => $delete(''));
+            RootStateDirectory::runForScheduler(rtrim($runtimeDir, '/'), static fn() => $delete('./workerman.task'));
         }
     }
 
@@ -136,7 +139,7 @@ final class SchedulerWorker
         return $this->runtimeDir;
     }
 
-    private function runsUnderPreviousPath(ServiceMethod $service): bool
+    private function runsUnderPreviousPath(ServiceMethod $service, string $taskName): bool
     {
         if ($this->runtimeDir() === dirname(Worker::$pidFile)) {
             return false;
@@ -151,6 +154,13 @@ final class SchedulerWorker
 
         $free = flock($handle, LOCK_SH | LOCK_NB);
         fclose($handle);
+        $key = $service->toString();
+        if ($free) {
+            unset($this->heldAtPreviousPath[$key]);
+        } elseif (!isset($this->heldAtPreviousPath[$key])) {
+            $this->heldAtPreviousPath[$key] = true;
+            $this->worker->log(sprintf('%s [warning] Task "%s" does not start: a process of an earlier start still holds %s', $this->worker->name, $taskName, $path));
+        }
 
         return !$free;
     }
@@ -356,7 +366,7 @@ final class SchedulerWorker
 
         $this->releaseLock($fp);
 
-        if ($this->runsUnderPreviousPath($service)) {
+        if ($this->runsUnderPreviousPath($service, $taskName)) {
             $this->scheduleCallback($trigger, $service, $taskName, $handler);
 
             return;

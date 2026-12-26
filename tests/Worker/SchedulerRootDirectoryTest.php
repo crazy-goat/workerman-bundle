@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Worker;
 
+use CrazyGoat\WorkermanBundle\Worker\RootFile;
 use CrazyGoat\WorkermanBundle\Worker\SchedulerWorker;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -90,6 +91,62 @@ final class SchedulerRootDirectoryTest extends TestCase
         clearstatcache();
         self::assertFalse(is_link($marker));
         self::assertStringEqualsFile($this->dir . '/victim/workerman.task.0123.immediate', 'ORIGINAL');
+    }
+
+    #[TestWith(['nobody', 0755])]
+    #[TestWith(['root', 0777])]
+    #[TestWith(['nobody', 0777])]
+    public function testRootClosesAnExistingDirectoryToOtherUsers(string $owner, int $mode): void
+    {
+        $own = $this->run . '/workerman.scheduler';
+        mkdir($own . '/planted', 0755, true);
+        symlink($this->dir . '/victim/workerman.task.0123.immediate', $own . '/workerman.task.4567.pid');
+        posix_mkfifo($own . '/.workerman.task.89ab.pid', 0666);
+        chmod($own, $mode);
+        chown($own, $owner);
+
+        self::assertNull(SchedulerWorker::prepareRuntimeDirectory($this->run, 'nobody', null));
+
+        clearstatcache();
+        self::assertSame(0700, fileperms($own) & 07777);
+        self::assertSame($this->uid(), fileowner($own));
+        self::assertSame($mode === 0777 ? 2 : 5, \count(scandir($own) ?: []));
+        self::assertStringEqualsFile($this->dir . '/victim/workerman.task.0123.immediate', 'ORIGINAL');
+    }
+
+    public function testRootLeavesTheDirectoryOfAnotherUser(): void
+    {
+        $own = $this->run . '/workerman.scheduler';
+        mkdir($own, 0700);
+        chown($own, 'daemon');
+
+        self::assertStringContainsString('belongs to another user', (string) SchedulerWorker::prepareRuntimeDirectory($this->run, 'nobody', null));
+
+        clearstatcache();
+        self::assertSame(posix_getpwnam('daemon')['uid'] ?? null, fileowner($own));
+    }
+
+    public function testRootWarnsWhenTheUserCannotWriteAndAnotherUserCanChangeTheDirectory(): void
+    {
+        chown($this->run, 'daemon');
+
+        self::assertStringContainsString('cannot write', (string) SchedulerWorker::prepareRuntimeDirectory($this->run, 'nobody', null));
+        self::assertSame([], glob($this->run . '/*'));
+    }
+
+    public function testRootDeletesNoImmediateRunBehindALinkOfAnotherUser(): void
+    {
+        $tree = $this->dir . '/user';
+        mkdir($tree, 0755);
+        symlink($this->dir . '/victim', $tree . '/run');
+        lchown($tree . '/run', 'nobody');
+        chown($tree, 'nobody');
+        RootFile::configure('nobody', null);
+
+        SchedulerWorker::forgetImmediateRuns($tree . '/run');
+
+        RootFile::configure(null, null);
+        self::assertFileExists($this->dir . '/victim/workerman.task.0123.immediate');
     }
 
     private function uid(): int

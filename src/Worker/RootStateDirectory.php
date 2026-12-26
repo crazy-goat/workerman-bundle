@@ -46,11 +46,13 @@ final class RootStateDirectory
         try {
             clearstatcache(true);
             $held = stat('.');
-            if ($held === false || !DirectoryTrust::onlyRootWrites($held) || self::accountCanWrite($account, $group, (string) getcwd())) {
+            if ($held === false || self::accountCanWrite($account, $group, (string) getcwd())) {
                 return null;
             }
 
-            return self::prepareInRootDirectory($runtimeDir, $user, $group, self::SCHEDULER);
+            return DirectoryTrust::onlyRootWrites($held)
+                ? self::prepareInRootDirectory($runtimeDir, $user, $group, self::SCHEDULER)
+                : sprintf('the user "%s" cannot write to "%s", and root makes no directory there because another user can change it', $user, $runtimeDir);
         } finally {
             @chdir($previous);
             clearstatcache(true);
@@ -138,6 +140,14 @@ final class RootStateDirectory
             return sprintf('"%s/%s" is not a directory. Remove it', $runtimeDir, $name);
         }
 
+        $account = $user === '' ? false : posix_getpwnam($user);
+        $worker = $account !== false && $account['uid'] !== 0 ? $account : null;
+        $owner = fileowner($name);
+        $foreign = $worker !== null && $owner !== 0 && $owner !== $worker['uid'];
+        if ($foreign && $name === self::SCHEDULER) {
+            return sprintf('"%s/%s" belongs to another user. If you changed "user", stop the server and remove this directory. Servers with different users need different directories for "pid_file"', $runtimeDir, $name);
+        }
+
         if ($user !== '') {
             @lchown($name, $user);
         }
@@ -146,6 +156,9 @@ final class RootStateDirectory
         }
         if ($user !== '' || $group !== '') {
             self::addSearchPermission('.');
+        }
+        if ($worker !== null) {
+            self::closeToOthers($worker, $group, $name, $foreign);
         }
 
         return self::refusalForWorkers($runtimeDir, $user, $group, $name);
@@ -182,6 +195,27 @@ final class RootStateDirectory
     /**
      * @param array{uid: int, gid: int} $account
      */
+    private static function closeToOthers(array $account, string $group, string $name, bool $untrusted): void
+    {
+        self::asAccount($account['uid'], self::groupId($group, $account['gid']), static function () use ($name, $untrusted): void {
+            clearstatcache(true);
+            $open = ((int) @fileperms($name) & 0022) !== 0;
+            @chmod($name, 0700);
+            if (!$open && !$untrusted) {
+                return;
+            }
+
+            foreach (array_diff(@scandir($name) ?: [], ['.', '..']) as $entry) {
+                if (!@unlink($name . '/' . $entry)) {
+                    @rmdir($name . '/' . $entry);
+                }
+            }
+        });
+    }
+
+    /**
+     * @param array{uid: int, gid: int} $account
+     */
     private static function accountCanWrite(array $account, string $group, string $directory): bool
     {
         $probe = $directory . '/.probe-' . (int) getmypid();
@@ -213,6 +247,8 @@ final class RootStateDirectory
             return sprintf('"%s/%s" must be a directory of the user "%s". Remove it', $runtimeDir, self::RESTART, $user);
         }
 
+        self::closeToOthers($account, $group, self::RESTART, false);
+
         return self::refusalForWorkers($runtimeDir, $user, $group);
     }
 
@@ -229,13 +265,18 @@ final class RootStateDirectory
     private static function asAccount(int $uid, int $gid, \Closure $action): void
     {
         $previousGid = posix_getegid();
+        $self = posix_getpwuid(0);
+        $account = posix_getpwuid($uid);
         set_error_handler(null);
         try {
-            if (posix_setegid($gid) && posix_seteuid($uid)) {
+            if ($account !== false && posix_initgroups($account['name'], $gid) && posix_setegid($gid) && posix_seteuid($uid)) {
                 $action();
             }
         } finally {
             posix_seteuid(0);
+            if (!posix_initgroups($self === false ? 'root' : $self['name'], $previousGid)) {
+                error_log('[WARN] Cannot restore the groups of root.');
+            }
             posix_setegid($previousGid);
             restore_error_handler();
         }

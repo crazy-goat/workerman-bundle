@@ -263,6 +263,7 @@ Every task has a lock file.
 It is in the same directory as the Workerman PID file, and its name starts with `workerman.task.`.
 When `root` starts the server and the `user` cannot write to that directory, the files are in its subdirectory `workerman.scheduler`.
 See [Root Start and Runtime Files](security.md#root-start-and-runtime-files).
+When you change the directory of `pid_file` or its rights, do a full `stop` and then `start`.
 Before a run, the scheduler takes the lock.
 If the lock is not free, the last run is still going.
 Then the scheduler skips this run and plans the next one.
