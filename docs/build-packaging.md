@@ -177,10 +177,42 @@ The build does not put the `.env` files into the archive.
 - The order is `.env`, `.env.local`, `.env.<APP_ENV>`, `.env.<APP_ENV>.local`. A later file wins.
 - These are the rules of `loadEnv()` in the Symfony Dotenv component. So the `test` environment does not read `.env.local`.
 - `.env.local.php` is **not** read.
-- `WORKERMAN_RUNTIME_DIR` in a file has no effect.
+- Some variables come only from the real environment, see below.
+- A reload does not read the files again. Restart the server after you change them.
 - The values go to `$_SERVER` and `$_ENV`, not to `getenv()`.
 - The application needs `symfony/dotenv`. Without it, the PHAR or BIN file prints a warning and does not read the files.
 - A syntax error in a file, or a file that you cannot read, stops the command.
+
+A file cannot set these variables, because they control the runtime paths and the safety checks:
+`WORKERMAN_RUNTIME_DIR`, `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE`, `APP_CACHE_DIR`, `APP_BUILD_DIR`,
+`APP_SHARE_DIR`, `APP_LOG_DIR`, `SYMFONY_DOTENV_PATH` and `SYMFONY_DOTENV_VARS`.
+A value in a file has no effect.
+
+#### Who can own the files
+
+The command checks `.env` and each `.env.*` file in the runtime directory before it reads them.
+It checks them only when `.env` is there. If a check fails, the command stops and names the file.
+
+When `root` runs the command:
+
+- `root` owns the file and each directory above it.
+- The group and other users cannot write to them.
+- A symbolic link and its target follow the same rules.
+
+When a different user runs the command:
+
+- That user or `root` owns the file and the link to it.
+- Other users cannot write to the file or to its directory.
+- A group can write to the directory only if the user is in that group.
+
+`WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` does not change these checks.
+
+To repair the files for a server that `root` starts:
+
+```bash
+chown root:root /opt/myapp /opt/myapp/.env
+chmod go-w /opt/myapp /opt/myapp/.env
+```
 
 > **Warning:** The files control the application. A value can also run a command with the `$(...)` syntax of Symfony Dotenv.
 > Only the people that you trust can write to the runtime directory.

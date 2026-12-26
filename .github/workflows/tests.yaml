@@ -241,6 +241,7 @@ jobs:
           run_root_tests 12 --filter='testRoot' tests/Worker/RuntimeFilesStartTest.php
           run_root_tests 3 --filter='testRoot' tests/Handover/HandoverFilesTest.php
           run_root_tests 5 --filter='testRoot' tests/ZeroDowntimeRestartE2ETest.php
+          run_root_tests 7 --filter='testRoot' tests/Phar/PharRuntimeE2ETest.php
 
   benchmark:
     name: Benchmark

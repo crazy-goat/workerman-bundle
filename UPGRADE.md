@@ -24,9 +24,9 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
-## Upgrading to the next version
+## Upgrading to 0.37
 
-These changes apply to a PHAR or BIN file only. Build the file again to get them.
+The first two changes apply to a PHAR or BIN file only. Build the file again to get them.
 
 ### `.env` files next to a PHAR or BIN file are read
 
@@ -36,6 +36,10 @@ Now it reads `.env`, `.env.local`, `.env.<APP_ENV>` and `.env.<APP_ENV>.local` t
 Before you replace the file, look for these files in the runtime directory.
 Remove the values that you do not want. See [build-packaging.md](docs/build-packaging.md#environment-variables).
 
+The command stops when other users can change one of these files.
+For a command that `root` runs, `root` must own the files and each directory above them.
+See [who can own the files](docs/build-packaging.md#who-can-own-the-files).
+
 ### Each build of a PHAR or BIN file has its own cache
 
 The default cache moved from `var/cache/<environment>` to `var/cache/build-<id>/<environment>`.
@@ -43,6 +47,15 @@ You can delete the old directory when the old server does not run.
 
 A new build starts with an empty cache. This includes a cache pool of your application that stores files in the cache directory.
 A tool that uses the path `var/cache/<environment>` needs the new path.
+
+### `WORKERMAN_RUNTIME_DIR` applies to each command
+
+This change applies only when you set `WORKERMAN_RUNTIME_DIR` without a PHAR or BIN file.
+Before, `start` wrote the PID file into that directory, but `status` and `stop` looked in the project directory.
+Now all commands use the runtime directory.
+
+Set the same value for the server and for each command, also during the upgrade.
+A command with a value that the server does not have does not find the server.
 
 ---
 

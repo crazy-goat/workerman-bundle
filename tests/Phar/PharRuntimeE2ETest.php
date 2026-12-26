@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Test\Fixtures\phar_app\src\Kernel;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Dotenv\Dotenv;
 
 /**
  * @see https://github.com/crazy-goat/workerman-bundle/issues/1327
@@ -69,8 +70,9 @@ final class PharRuntimeE2ETest extends TestCase
 
     public function testReadsDotenvFilesNextToThePharAndRealVariablesWin(): void
     {
+        $this->requireDotenv();
         $this->build();
-        file_put_contents($this->dir . '/run/.env', "PROBE_A=env\nPROBE_B=env\nPROBE_C=env\nWORKERMAN_RUNTIME_DIR=/nowhere\n");
+        file_put_contents($this->dir . '/run/.env', "PROBE_A=env\nPROBE_B=env\nPROBE_C=env\n");
         file_put_contents($this->dir . '/run/.env.local', "PROBE_B=local\n");
         file_put_contents($this->dir . '/run/.env.prod', "PROBE_C=prod\n");
 
@@ -90,6 +92,109 @@ final class PharRuntimeE2ETest extends TestCase
         file_put_contents($this->dir . '/.env', "PROBE_A=cwd\n");
 
         self::assertNull($this->probe()['PROBE_A']);
+    }
+
+    public function testDotenvFileCannotSetGuardAndPathVariables(): void
+    {
+        $this->requireDotenv();
+        $this->build();
+        file_put_contents($this->dir . '/run/.env', "PROBE_A=env\nWORKERMAN_RUNTIME_DIR=/nowhere\nWORKERMAN_TRUST_UNSAFE_CONFIG_CACHE=1\nAPP_CACHE_DIR=/nowhere\nAPP_BUILD_DIR=/nowhere\nAPP_SHARE_DIR=/nowhere\nAPP_LOG_DIR=/nowhere\n");
+
+        $probe = $this->probe();
+        $run = (string) realpath($this->dir . '/run');
+
+        self::assertSame('env', $probe['PROBE_A']);
+        self::assertNull($probe['runtimeDir']);
+        self::assertNull($probe['trust']);
+        self::assertNull($probe['buildDir']);
+        self::assertNull($probe['shareDir']);
+        self::assertSame($run . '/var/log', $probe['logDir']);
+        self::assertStringStartsWith($run . '/var/cache/build-', (string) $probe['cacheDir']);
+    }
+
+    public function testWarnsWhenTheApplicationHasNoDotenv(): void
+    {
+        file_put_contents($this->dir . '/project/without_dotenv', '');
+        $this->build();
+        file_put_contents($this->dir . '/run/.env', "PROBE_A=env\n");
+
+        $output = $this->assertSucceeds(['app:probe']);
+
+        self::assertStringContainsString('is ignored: the application has no symfony/dotenv', $output);
+        self::assertStringContainsString('"PROBE_A":null', $output);
+    }
+
+    public function testRootReadsDotenvFilesThatOnlyRootCanChange(): void
+    {
+        $this->requireRoot();
+        $this->build();
+        file_put_contents($this->dir . '/run/.env', "PROBE_A=env\n");
+
+        self::assertSame('env', $this->probe()['PROBE_A']);
+    }
+
+    #[DataProvider('dotenvNames')]
+    public function testRootRefusesDotenvFileThatAnotherUserCanChange(string $name): void
+    {
+        $this->requireRoot();
+        $this->build();
+        file_put_contents($this->dir . '/run/.env', "PROBE_A=env\n");
+        file_put_contents($this->dir . '/run/' . $name, "PROBE_A=env\n");
+        chmod($this->dir . '/run/' . $name, 0666);
+
+        $this->assertRefuses($this->dir . '/run/' . $name);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function dotenvNames(): iterable
+    {
+        foreach (['.env', '.env.local', '.env.prod', '.env.prod.local'] as $name) {
+            yield $name => [$name];
+        }
+    }
+
+    public function testRootRefusesDotenvFileInDirectoryOfAnotherUser(): void
+    {
+        $this->requireRoot();
+        $this->build();
+        file_put_contents($this->dir . '/run/.env', "PROBE_A=env\n");
+        mkdir($this->dir . '/run/var', 0700);
+        chown($this->dir . '/run', 'nobody');
+
+        $this->assertRefuses($this->dir . '/run/.env');
+    }
+
+    public function testRootRefusesDotenvLinkToFileOfAnotherUser(): void
+    {
+        $this->requireRoot();
+        $this->build();
+        file_put_contents($this->dir . '/target', "PROBE_A=env\n");
+        chown($this->dir . '/target', 'nobody');
+        symlink($this->dir . '/target', $this->dir . '/run/.env');
+
+        $this->assertRefuses($this->dir . '/run/.env');
+    }
+
+    public function testServerCommandsUseTheRuntimeDirWithoutPhar(): void
+    {
+        file_put_contents($this->dir . '/project/console', sprintf(
+            '<?php require %s; require __DIR__ . "/src/Kernel.php"; require __DIR__ . "/src/ProbeCommand.php"; (new \Symfony\Bundle\FrameworkBundle\Console\Application(new %s("prod", false)))->run();',
+            var_export(\dirname(__DIR__, 2) . '/vendor/autoload.php', true),
+            Kernel::class,
+        ));
+        $env = ['WORKERMAN_RUNTIME_DIR' => $this->dir . '/run', 'APP_CACHE_DIR' => $this->dir . '/run/var/cache'];
+        $console = $this->dir . '/project/console';
+
+        try {
+            $this->assertSucceeds(['workerman:server', 'start', '-d'], $env, $console);
+            $this->assertServes();
+            self::assertStringContainsString('Probe server', $this->assertSucceeds(['workerman:server', 'status'], $env, $console));
+            $this->assertSucceeds(['workerman:server', 'stop'], $env, $console);
+        } finally {
+            $this->phar(['workerman:server', 'stop'], $env, $console);
+        }
     }
 
     #[DataProvider('debugValues')]
@@ -156,6 +261,30 @@ final class PharRuntimeE2ETest extends TestCase
         self::assertSame($own, $this->probe(['APP_CACHE_DIR' => $stale])['cacheDir']);
     }
 
+    private function requireDotenv(): void
+    {
+        if (!class_exists(Dotenv::class)) {
+            self::markTestSkipped('symfony/dotenv is not installed.');
+        }
+    }
+
+    private function requireRoot(): void
+    {
+        $this->requireDotenv();
+        if (posix_geteuid() !== 0 || posix_getpwnam('nobody') === false) {
+            self::markTestSkipped('This test requires root privileges.');
+        }
+    }
+
+    private function assertRefuses(string $file): void
+    {
+        [$code, $output] = $this->phar(['app:probe']);
+
+        self::assertSame(1, $code, $output);
+        self::assertStringContainsString('Refused to read "' . realpath(\dirname($file)) . '/' . basename($file) . '"', $output);
+        self::assertStringNotContainsString('PROBE_A', $output);
+    }
+
     private function build(): void
     {
         (new PharBuilder($this->dir . '/project', 'prod'))->build(
@@ -171,7 +300,8 @@ final class PharRuntimeE2ETest extends TestCase
     private function probe(array $env = []): array
     {
         $output = $this->assertSucceeds(['app:probe'], $env);
-        $probe = json_decode(trim($output), true);
+        $lines = explode("\n", trim($output));
+        $probe = json_decode(end($lines), true);
         self::assertIsArray($probe, $output);
 
         return $probe;
@@ -181,9 +311,9 @@ final class PharRuntimeE2ETest extends TestCase
      * @param list<string> $arguments
      * @param array<string, string> $env
      */
-    private function assertSucceeds(array $arguments, array $env = []): string
+    private function assertSucceeds(array $arguments, array $env = [], ?string $script = null): string
     {
-        [$code, $output] = $this->phar($arguments, $env);
+        [$code, $output] = $this->phar($arguments, $env, $script);
         self::assertSame(0, $code, implode(' ', $arguments) . ': ' . $output);
 
         return $output;
@@ -194,7 +324,7 @@ final class PharRuntimeE2ETest extends TestCase
      * @param array<string, string> $env
      * @return array{int, string}
      */
-    private function phar(array $arguments, array $env = []): array
+    private function phar(array $arguments, array $env = [], ?string $script = null): array
     {
         $inherited = array_filter(
             getenv(),
@@ -202,9 +332,10 @@ final class PharRuntimeE2ETest extends TestCase
             ARRAY_FILTER_USE_KEY,
         );
         $output = $this->dir . '/output';
+        @unlink($output);
         $process = proc_open(
-            [PHP_BINARY, $this->dir . '/run/app.phar', ...$arguments],
-            [1 => ['file', $output, 'w'], 2 => ['file', $output, 'a']],
+            [PHP_BINARY, $script ?? $this->dir . '/run/app.phar', ...$arguments],
+            [1 => ['file', $output, 'a'], 2 => ['file', $output, 'a']],
             $pipes,
             $this->dir,
             $env + ['PROBE_LISTEN' => 'http://127.0.0.1:' . $this->port] + $inherited,

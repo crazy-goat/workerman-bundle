@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Util;
 
+use CrazyGoat\WorkermanBundle\PharHelper;
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use Symfony\Component\Dotenv\Dotenv;
 use Symfony\Component\Dotenv\Exception\FormatException;
@@ -27,7 +28,7 @@ final class DotenvReloader
 
     public static function reload(string $projectDir): void
     {
-        if (!isset($_SERVER['SYMFONY_DOTENV_VARS']) || !class_exists(Dotenv::class)) {
+        if (PharHelper::isPhar() || !isset($_SERVER['SYMFONY_DOTENV_VARS']) || !class_exists(Dotenv::class)) {
             return;
         }
 

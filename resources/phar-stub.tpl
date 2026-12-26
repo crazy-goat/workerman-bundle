@@ -15,9 +15,15 @@ require 'phar://__PHAR_ALIAS__/vendor/autoload.php';
 
 if (is_file($runtimeDir . '/.env')) {
     if (class_exists(Symfony\Component\Dotenv\Dotenv::class)) {
-        $_SERVER['WORKERMAN_RUNTIME_DIR'] = $_ENV['WORKERMAN_RUNTIME_DIR'] = $runtimeDir;
-        (new Symfony\Component\Dotenv\Dotenv())->loadEnv($runtimeDir . '/.env', 'APP_ENV', '__APP_ENV__');
-        $_SERVER['SYMFONY_DOTENV_PATH'] = $runtimeDir . '/.env';
+        $pharDotenvRefusal = (new CrazyGoat\WorkermanBundle\Phar\DotenvGuard(posix_geteuid()))->refusal($runtimeDir);
+        if ($pharDotenvRefusal !== null) {
+            fwrite(STDERR, $pharDotenvRefusal . PHP_EOL);
+            exit(1);
+        }
+
+        CrazyGoat\WorkermanBundle\Phar\DotenvGuard::loadKeepingRealEnvironment(static function () use ($runtimeDir): void {
+            (new Symfony\Component\Dotenv\Dotenv())->loadEnv($runtimeDir . '/.env', 'APP_ENV', '__APP_ENV__');
+        });
     } else {
         fwrite(STDERR, sprintf('The file "%s/.env" is ignored: the application has no symfony/dotenv.' . PHP_EOL, $runtimeDir));
     }
