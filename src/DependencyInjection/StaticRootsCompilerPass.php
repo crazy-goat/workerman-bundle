@@ -82,7 +82,7 @@ final class StaticRootsCompilerPass implements CompilerPassInterface
     private function rootArgument(ContainerBuilder $container, string $id): ?string
     {
         $definition = $this->staticFilesDefinition($container, $id);
-        if (!$definition instanceof Definition) {
+        if (!$definition instanceof Definition || $definition->getFactory() !== null) {
             return null;
         }
 

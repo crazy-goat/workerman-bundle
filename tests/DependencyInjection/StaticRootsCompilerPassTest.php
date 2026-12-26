@@ -114,6 +114,19 @@ final class StaticRootsCompilerPassTest extends TestCase
         $this->assertSame(['env_middleware'], $this->recorded('unchecked_static_roots'));
     }
 
+    public function testFactoryBuiltMiddlewareArgumentsAreIgnored(): void
+    {
+        $this->register('factory_middleware')
+            ->setFactory([new Reference('app.static_files_factory'), 'create'])
+            ->setArguments(['shop']);
+        $this->container->register('app.static_files_factory', \stdClass::class);
+
+        $this->compile(['factory_middleware']);
+
+        $this->assertSame([], $this->recorded('static_roots'));
+        $this->assertSame([], $this->recorded('unchecked_static_roots'));
+    }
+
     private function register(string $id): Definition
     {
         return $this->container->register($id, StaticFilesMiddleware::class)->setPublic(true);
