@@ -12,13 +12,14 @@ final class IsolatedPhp
     private static ?array $loadedWithoutIni = null;
 
     /**
+     * @param list<string> $also lower-case names of more extensions that the script needs
      * @return list<string>
      */
-    public static function command(): array
+    public static function command(array $also = []): array
     {
         $extensionDir = (string) ini_get('extension_dir');
-        $loadedHere = array_values(array_filter(self::REQUIRED, extension_loaded(...)));
-        $required = self::REQUIRED;
+        $required = [...self::REQUIRED, ...$also];
+        $loadedHere = array_values(array_filter($required, extension_loaded(...)));
 
         if (getenv('WMB_SUBPROCESS_COVERAGE_DIR') !== false && extension_loaded('pcov')) {
             $required[] = 'pcov';
@@ -85,6 +86,6 @@ final class IsolatedPhp
             throw new \RuntimeException('Unable to read the extension list of `php -n`: ' . $output);
         }
 
-        return self::$loadedWithoutIni = array_values(array_map(strval(...), $loaded));
+        return self::$loadedWithoutIni = array_values(array_map(static fn(mixed $name): string => strtolower((string) $name), $loaded));
     }
 }

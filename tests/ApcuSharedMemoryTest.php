@@ -56,7 +56,7 @@ final class ApcuSharedMemoryTest extends TestCase
     #[RequiresPhpExtension('posix')]
     public function testNoWarningWithoutTheApcuExtension(): void
     {
-        self::assertSame('0', $this->runFixture(IsolatedPhp::command(), 'start', 'real', 'pool'));
+        self::assertSame('0', $this->runFixture(IsolatedPhp::command(['phar', 'ctype', 'mbstring', 'tokenizer']), 'start', 'real', 'pool'));
     }
 
     #[RequiresPhpExtension('apcu')]
