@@ -39,25 +39,32 @@ final class OpenTelemetryE2ETest extends TestCase
      */
     #[TestWith([[]])]
     #[TestWith([['-d', 'disable_functions=pcntl_exec']])]
-    public function testEveryProcessSendsItsSpansOnce(array $phpOptions): void
+    public function testEveryProcessSendsItsSpans(array $phpOptions): void
     {
         $this->command(['start', '-d'], $phpOptions);
         $this->waitForSpans('task', 'process');
         $worker = $this->requestPid();
         self::assertSame([], $this->spans("request $worker"), 'Nothing is sent before the worker stops');
+        self::assertSame([], $this->spans('async '), 'The async process sends nothing while it runs');
 
         $this->command(['stop']);
 
         self::assertSame(["request $worker $worker"], $this->spans("request $worker"), $this->log());
-        foreach (['boot', 'consumer'] as $name) {
+        foreach (['consumer', 'async'] as $name) {
             self::assertNotSame([], $this->spans("$name "), "$name: " . $this->log());
         }
 
+        self::assertSame(1, \preg_match('/pid:(\d+) \[Scheduler\] started/', $this->log(), $match));
+        $scheduler = $match[1] ?? '';
+        self::assertContains("boot $scheduler $scheduler", $this->spans("boot "), 'The scheduler sends its spans when it stops');
+
         $all = $this->spans('');
-        self::assertSame($all, \array_values(\array_unique($all)), 'No span is sent two times');
+        self::assertSame($all, \array_values(\array_unique($all)), 'No process sends a span two times');
         foreach ($all as $line) {
-            [, $creator, $sender] = \explode(' ', $line);
-            self::assertSame($creator, $sender, "A forked process sent a span of its parent: $line");
+            [$name, $creator, $sender] = \explode(' ', $line);
+            if ($creator !== $sender) {
+                self::assertSame("boot $scheduler", "$name $creator", "Only a task child sends a span of its parent: $line");
+            }
         }
     }
 
@@ -65,18 +72,28 @@ final class OpenTelemetryE2ETest extends TestCase
     {
         \touch($this->dir . '/slow');
         $this->command(['start', '-d']);
-        $this->requestPid();
+        $worker = $this->requestPid();
 
         self::assertTrue(Wait::until(
-            fn(): bool => \substr_count($this->log(), 'was killed by signal ' . \SIGALRM) >= 2,
+            fn(): bool => \substr_count($this->log(), 'sending the OpenTelemetry spans took longer') >= 2
+                && \substr_count($this->log(), 'Task "task" called') >= 4,
             40,
-        ), 'The task children did not end: ' . $this->log());
+        ), 'The scheduler does not wait for the exporter: ' . $this->log());
+        self::assertStringContainsString('task output', (string) \file_get_contents($this->dir . '/output'));
+
+        $consumer = $this->dir . '/restart/' . \hash('sha256', 'messenger:0:async:0') . '.json';
+        self::assertFileExists($consumer);
 
         $started = \microtime(true);
         $this->command(['stop', '-g']);
 
         self::assertLessThan(20, \microtime(true) - $started, $this->log());
         self::assertSame([], $this->spans(''));
+        self::assertStringContainsString(":$worker] exit with status " . \SIGALRM, $this->log());
+        $events = (string) \file_get_contents($this->dir . '/events');
+        self::assertStringContainsString("listener $worker\n", $events);
+        self::assertStringContainsString("shutdown $worker\n", $events);
+        self::assertFileDoesNotExist($consumer, 'A healthy consumer resets its backoff before the send');
     }
 
     /**
@@ -141,7 +158,15 @@ final class OpenTelemetryE2ETest extends TestCase
             [...\getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_OTEL_DIR' => $this->dir],
         );
         self::assertIsResource($process);
-        self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($process)['running'], 40), 'The command did not finish');
+        $stops = $arguments[0] === 'stop';
+        self::assertTrue(Wait::until(
+            fn(): bool => !\proc_get_status($process)['running']
+                || ($stops && \str_contains($this->log(), 'has been stopped')),
+            40,
+        ), 'The command did not finish: ' . $this->log());
+        if (\proc_get_status($process)['running']) {
+            \proc_terminate($process, \SIGKILL);
+        }
         \proc_close($process);
     }
 }

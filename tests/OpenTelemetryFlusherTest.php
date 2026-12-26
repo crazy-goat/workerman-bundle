@@ -8,6 +8,7 @@ use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
 use OpenTelemetry\API\Common\Time\Clock;
 use OpenTelemetry\API\Globals;
 use OpenTelemetry\API\Instrumentation\Configurator;
+use OpenTelemetry\SDK\Common\Future\CompletedFuture;
 use OpenTelemetry\SDK\Trace\SpanExporter\InMemoryExporter;
 use OpenTelemetry\SDK\Trace\SpanExporterInterface;
 use OpenTelemetry\SDK\Trace\SpanProcessor\BatchSpanProcessor;
@@ -26,85 +27,136 @@ final class OpenTelemetryFlusherTest extends TestCase
 
     private string $previousLog = '';
 
+    private bool $previousDaemonize = false;
+
     protected function setUp(): void
     {
         Globals::reset();
         $this->log = (string) \tempnam(\sys_get_temp_dir(), 'wmb1014');
         $this->previousLog = Worker::$logFile;
         Worker::$logFile = $this->log;
+        $this->previousDaemonize = Worker::$daemonize;
+        Worker::$daemonize = true;
     }
 
     protected function tearDown(): void
     {
         Worker::$logFile = $this->previousLog;
+        Worker::$daemonize = $this->previousDaemonize;
         \unlink($this->log);
         Globals::reset();
     }
 
-    public function testFlushSendsTheSpansOfARequestOneTime(): void
+    public function testForceFlushSendsEachSpanOneTimeAndKeepsCollecting(): void
     {
         $exporter = new InMemoryExporter();
         $this->register($exporter);
-        Globals::tracerProvider()->getTracer('test')->spanBuilder('request')->startSpan()->end();
+        $this->endSpan();
         self::assertCount(0, $exporter->getSpans());
 
         $flusher = new OpenTelemetryFlusher(5);
-        $flusher->flush();
-        $flusher->flush();
-
+        $flusher->forceFlush();
+        $flusher->forceFlush();
         self::assertCount(1, $exporter->getSpans());
+
+        $this->endSpan();
+        $flusher->forceFlush();
+        self::assertCount(2, $exporter->getSpans());
     }
 
-    public function testFlushKeepsTheAlarmOfTheProcess(): void
+    public function testShutdownSendsTheSpansAndTheProviderCollectsNoMore(): void
     {
+        $exporter = $this->createMock(SpanExporterInterface::class);
+        $exporter->expects(self::once())->method('export')->willReturn(new CompletedFuture(true));
+        $exporter->expects(self::once())->method('shutdown')->willReturn(true);
+        $this->register($exporter);
+        $this->endSpan();
+
+        $flusher = new OpenTelemetryFlusher(5);
+        $flusher->shutdown();
+        $this->endSpan();
+        $flusher->shutdown();
+    }
+
+    public function testTheSendRunsWithTheAlarmAndTheMarkerAndThenRestoresTheProcess(): void
+    {
+        $marker = $this->log . '.marker';
+        $seen = [];
+        $exporter = $this->createMock(SpanExporterInterface::class);
+        $exporter->method('forceFlush')->willReturn(true);
+        $exporter->method('shutdown')->willReturnCallback(static function () use ($marker, &$seen): bool {
+            $seen = [\pcntl_signal_get_handler(\SIGALRM), \is_file($marker)];
+
+            return true;
+        });
+        $this->register($exporter);
         $handler = static function (): void {
         };
         \pcntl_signal(\SIGALRM, $handler);
         \pcntl_alarm(100);
 
-        (new OpenTelemetryFlusher(5))->flush();
+        (new OpenTelemetryFlusher(5))->shutdown($marker);
 
+        self::assertSame([\SIG_DFL, true], $seen);
+        self::assertFileDoesNotExist($marker);
         self::assertSame($handler, \pcntl_signal_get_handler(\SIGALRM));
         self::assertGreaterThan(90, \pcntl_alarm(0));
         \pcntl_signal(\SIGALRM, \SIG_DFL);
     }
 
-    public function testFlushThatThrowsIsLoggedWithoutTheExceptionMessage(): void
+    public function testWithoutAProviderNothingChanges(): void
+    {
+        $marker = $this->log . '.marker';
+        $handler = static function (): void {
+        };
+        \pcntl_signal(\SIGALRM, $handler);
+        \pcntl_alarm(100);
+
+        (new OpenTelemetryFlusher(5))->forceFlush();
+        (new OpenTelemetryFlusher(5))->shutdown($marker);
+
+        self::assertFileDoesNotExist($marker);
+        self::assertSame($handler, \pcntl_signal_get_handler(\SIGALRM));
+        self::assertGreaterThan(90, \pcntl_alarm(0));
+        self::assertSame('', \file_get_contents($this->log));
+        \pcntl_signal(\SIGALRM, \SIG_DFL);
+    }
+
+    public function testAFlushThatThrowsIsLoggedWithoutTheExceptionMessage(): void
     {
         $exporter = $this->createMock(SpanExporterInterface::class);
         $exporter->method('forceFlush')->willThrowException(new \RuntimeException('secret span data'));
         $this->register($exporter);
 
-        (new OpenTelemetryFlusher(5))->flush();
+        (new OpenTelemetryFlusher(5))->forceFlush();
 
         $log = (string) \file_get_contents($this->log);
         self::assertStringContainsString('OpenTelemetry: cannot send the last spans: RuntimeException', $log);
         self::assertStringNotContainsString('secret', $log);
     }
 
-    public function testFlushBeforeForkDoesNotBuildAProvider(): void
-    {
-        $built = 0;
-        Globals::registerInitializer(static function (Configurator $configurator) use (&$built): Configurator {
-            ++$built;
-
-            return $configurator;
-        });
-
-        (new OpenTelemetryFlusher(5))->flushBeforeFork();
-
-        self::assertSame(0, $built);
-    }
-
-    public function testFlushBeforeForkSendsTheSpansOfTheParent(): void
+    public function testSendOnStopKeepsTheCallbackOfTheProcess(): void
     {
         $exporter = new InMemoryExporter();
         $this->register($exporter);
-        Globals::tracerProvider()->getTracer('test')->spanBuilder('parent')->startSpan()->end();
+        $this->endSpan();
+        $calls = 0;
+        $worker = (new \ReflectionClass(Worker::class))->newInstanceWithoutConstructor();
+        $worker->onWorkerStop = static function () use (&$calls): void {
+            ++$calls;
+        };
 
-        (new OpenTelemetryFlusher(5))->flushBeforeFork();
+        (new OpenTelemetryFlusher(5))->sendOnStop($worker);
+        self::assertIsCallable($worker->onWorkerStop);
+        ($worker->onWorkerStop)($worker);
 
+        self::assertSame(1, $calls);
         self::assertCount(1, $exporter->getSpans());
+    }
+
+    private function endSpan(): void
+    {
+        Globals::tracerProvider()->getTracer('test')->spanBuilder('span')->startSpan()->end();
     }
 
     private function register(SpanExporterInterface $exporter): void

@@ -19,6 +19,14 @@ pecl install opentelemetry
 composer require open-telemetry/sdk open-telemetry/exporter-otlp open-telemetry/opentelemetry-auto-symfony
 ```
 
+`open-telemetry/sdk` and its packages bring two Composer plugins. Your application must allow them.
+Without `tbachert/spi`, the SDK can fail to find a component, for example an exporter.
+
+```bash
+composer config allow-plugins.tbachert/spi true
+composer config allow-plugins.php-http/discovery true
+```
+
 Set the standard environment variables of the SDK for the server process:
 
 ```bash
@@ -33,6 +41,7 @@ Without `opentelemetry-auto-symfony`, there is no server span. You make your own
 ## Option
 
 The option is on by default. Without `open-telemetry/sdk` it does nothing.
+It also does nothing when the SDK has no tracer provider, for example without `OTEL_PHP_AUTOLOAD_ENABLED=true`.
 
 ```yaml
 workerman:
@@ -42,43 +51,46 @@ workerman:
 
 ## When the bundle sends the spans
 
-The bundle calls `forceFlush()` on the global tracer provider.
+The bundle uses the global tracer provider.
 
-| Process | When |
-|---|---|
-| HTTP worker | At stop and reload, and when a [reload strategy](reload-strategies.md) replaces the worker. |
-| Scheduler task | When the task ends, also after an exception, `exit()` or a fatal error. |
-| Supervised process | When the method returns or throws. |
-| Messenger consumer | When the consumer ends. |
-| Scheduler | Before it starts a task process, and when it stops. |
+| Process | When | Method |
+|---|---|---|
+| HTTP worker | At stop and reload, and when a [reload strategy](reload-strategies.md) replaces the worker. After the kernel shutdown. | `forceFlush()` |
+| Scheduler task | When the task ends, also after an exception, `exit()` or a fatal error. | `shutdown()` |
+| Scheduler | When it stops. | `shutdown()` |
+| Supervised process | When the method returns or throws. | `shutdown()` |
+| Supervised process with `async: true` | When it stops or reloads. | `forceFlush()` |
+| Messenger consumer | When the consumer ends. | `shutdown()` |
+
+An HTTP worker and an `async` process can still make spans after the stop begins, so they stay open.
+The SDK calls `shutdown()` itself when PHP ends.
 
 The scheduler starts each task in a copy of its own process.
-It sends its spans first, so the task does not send them a second time.
+A task also sends the spans that the scheduler has not sent at that moment.
+So the collector can get a span of the scheduler two or more times, with the same span ID.
 
 ## Time limit
 
 A slow collector must not stop a worker.
-The time limit for this work is [`stop_timeout`](configuration.md) seconds (default 2, at least 1).
+The time limit for each send of the bundle is [`stop_timeout`](configuration.md) seconds (default 2, at least 1).
+So a stop can take that much longer.
 When the limit ends, the process is killed with the signal `SIGALRM` (14).
 The spans that were not sent are lost.
 
-- The Workerman log shows `exit with status 14` for a worker.
-- It shows `was killed by signal 14` for a task.
+- For a task, the Workerman log shows `sending the OpenTelemetry spans took longer than stop_timeout`.
+- For a worker, the log shows `exit with status 14`.
 - An HTTP worker can have open connections at this moment, for example after `stop -g`. They are closed.
 
-One send has no time limit: the send of the scheduler before it starts a task.
-A kill there would stop the scheduler.
-The timeout of your exporter applies, for example `OTEL_EXPORTER_OTLP_TIMEOUT` (milliseconds).
-Set it to a small value.
-
 The limit does not apply to the sends that the SDK does itself while the process runs.
+Set the timeout of your exporter to a small value, for example `OTEL_EXPORTER_OTLP_TIMEOUT` (milliseconds).
 
 If the send throws an exception, the bundle writes an `[ERROR]` line with the exception class to the Workerman log file.
 The process then ends as usual.
 
 ## Limits
 
-- A supervised process whose method does not return is killed at stop. Its last spans are lost. Call `forceFlush()` in your loop.
+- A supervised process whose method does not return is killed at stop. Its last spans are lost.
+  Call `forceFlush()` in your loop, or use [`async: true`](supervisor.md#processes-on-the-event-loop).
 - A process that is killed from outside sends nothing.
 - The bundle sends only spans. It does not send the metrics and the logs of the SDK. A scheduler task loses them.
 - The bundle knows only the global tracer provider. A provider that you keep in your own service is not flushed.

@@ -81,6 +81,7 @@ final readonly class SupervisorWorker
                 $serviceMethod = new ServiceMethod($serviceId, $method);
                 $returned = $handler($serviceMethod, $taskName, $async ? $worker : null);
                 if ($async && $returned) {
+                    $spans?->sendOnStop($worker);
                     EventLoopProcess::attach(
                         $worker,
                         static fn(\Throwable $error) => $handler->reportError($serviceMethod, $taskName, $error),
@@ -88,7 +89,7 @@ final readonly class SupervisorWorker
 
                     return;
                 }
-                $spans?->flush();
+                $spans?->shutdown();
                 $worker->log("Process \"$taskName\" (service: $serviceId::$method) finished unexpectedly");
                 ProcessTerminator::terminate(1);
             };

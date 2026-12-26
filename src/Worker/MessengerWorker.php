@@ -62,15 +62,17 @@ final readonly class MessengerWorker
                 $worker->log(sprintf('%s failed: [%s] %s in %s:%d', $worker->name, $e::class, $e->getMessage(), $e->getFile(), $e->getLine()));
             }
 
-            $spans?->flush();
-
-            if ($healthy || $runner->isStopRequested()) {
+            $healthy = $healthy || $runner->isStopRequested();
+            if ($healthy) {
                 $backoff->forget($slot);
-                ProcessTerminator::terminate(0);
             }
 
-            sleep(1);
-            ProcessTerminator::terminate(1);
+            $spans?->shutdown();
+
+            if (!$healthy) {
+                sleep(1);
+            }
+            ProcessTerminator::terminate($healthy ? 0 : 1);
         };
     }
 }

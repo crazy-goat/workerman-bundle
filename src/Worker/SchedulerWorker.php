@@ -82,7 +82,7 @@ final class SchedulerWorker
             $this->scheduleTasks($schedulerConfig, $handler);
         };
         $this->worker->onWorkerStop = function (): void {
-            $this->spans?->flush();
+            $this->spans?->shutdown();
         };
         $this->worker->onWorkerReload = static function (): void {
             self::forgetImmediateRuns(dirname(Worker::$pidFile));
@@ -174,11 +174,23 @@ final class SchedulerWorker
                 if ($signal === \SIGKILL && self::sigkillIsNormalCompletion()) {
                     continue;
                 }
+                if ($signal === \SIGALRM && @unlink($this->spansMarker($pid))) {
+                    $this->worker->log(
+                        sprintf('%s [warning] Child process %d: sending the OpenTelemetry spans took longer than stop_timeout, so the process was stopped', $this->worker->name, $pid),
+                    );
+
+                    continue;
+                }
                 $this->worker->log(
                     sprintf('%s [warning] Child process %d was killed by signal %d', $this->worker->name, $pid, $signal),
                 );
             }
         }
+    }
+
+    private function spansMarker(int $pid): string
+    {
+        return sprintf('%s/workerman.task.spans.%d', dirname(Worker::$pidFile), $pid);
     }
 
     protected static function sigkillIsNormalCompletion(): bool
@@ -308,8 +320,6 @@ final class SchedulerWorker
         if (isset($this->immediateTasks[$key])) {
             $this->recordImmediateRun($service);
         }
-
-        $this->spans?->flushBeforeFork();
 
         $pid = \pcntl_fork();
         if ($pid === -1) {
@@ -517,10 +527,6 @@ final class SchedulerWorker
 
     private function terminateTaskChild(int $childExitCode): never
     {
-        $spans = $this->spans;
-        $this->spans = null;
-        $spans?->flush();
-
         $level = ob_get_level();
         while ($level-- > 0) {
             if (!@ob_end_flush()) {
@@ -528,17 +534,21 @@ final class SchedulerWorker
             }
         }
 
-        if (function_exists('pcntl_exec') && DIRECTORY_SEPARATOR === '/') {
-            if (is_resource(Worker::$outputStream)) {
-                @fflush(Worker::$outputStream);
-            }
-            if (defined('STDOUT') && is_resource(STDOUT)) {
-                @fflush(STDOUT);
-            }
-            if (defined('STDERR') && is_resource(STDERR)) {
-                @fflush(STDERR);
-            }
+        if (is_resource(Worker::$outputStream)) {
+            @fflush(Worker::$outputStream);
+        }
+        if (defined('STDOUT') && is_resource(STDOUT)) {
+            @fflush(STDOUT);
+        }
+        if (defined('STDERR') && is_resource(STDERR)) {
+            @fflush(STDERR);
+        }
 
+        $spans = $this->spans;
+        $this->spans = null;
+        $spans?->shutdown($this->spansMarker(posix_getpid()));
+
+        if (function_exists('pcntl_exec') && DIRECTORY_SEPARATOR === '/') {
             @pcntl_exec(PHP_BINARY, ['-n', '-r', sprintf('exit(%d);', $childExitCode)]);
             $error = error_get_last();
             $this->worker->log(sprintf(

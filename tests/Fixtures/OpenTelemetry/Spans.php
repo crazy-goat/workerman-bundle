@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Test\Fixtures\OpenTelemetry;
 
 use OpenTelemetry\API\Globals;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
+use Workerman\Timer;
 
 final class Spans
 {
@@ -28,7 +29,30 @@ final class Spans
 
     public function task(): void
     {
+        ob_start(static function (string $output): string {
+            file_put_contents(getenv('WMB_OTEL_DIR') . '/output', $output, FILE_APPEND);
+
+            return '';
+        });
+        echo "task output\n";
         self::make('task');
+    }
+
+    public function onWorkerStopping(): void
+    {
+        self::record('listener');
+    }
+
+    public static function record(string $what): void
+    {
+        file_put_contents(getenv('WMB_OTEL_DIR') . '/events', sprintf("%s %d\n", $what, getmypid()), FILE_APPEND);
+    }
+
+    public function async(): void
+    {
+        Timer::add(60, static function (): void {
+        });
+        self::make('async');
     }
 
     public function process(): void

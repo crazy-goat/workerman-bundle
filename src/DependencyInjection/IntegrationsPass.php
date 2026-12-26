@@ -43,8 +43,7 @@ final readonly class IntegrationsPass implements CompilerPassInterface
             $container
                 ->register('workerman.opentelemetry', OpenTelemetryFlusher::class)
                 ->setArguments(['%workerman.stop_timeout%'])
-                ->setPublic(true)
-                ->addTag('kernel.event_listener', ['event' => WorkerStoppingEvent::class, 'method' => 'flush', 'priority' => -1024]);
+                ->setPublic(true);
         }
     }
 

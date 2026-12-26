@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Fixtures\OpenTelemetry;
 
+use CrazyGoat\WorkermanBundle\Event\WorkerStoppingEvent;
 use CrazyGoat\WorkermanBundle\WorkermanBundle;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
@@ -48,9 +49,18 @@ final class OpenTelemetryKernel extends Kernel
         $booted = $this->booted;
         parent::boot();
 
-        if (!$booted && !is_file($this->dir . '/slow')) {
+        if (!$booted) {
             Spans::make('boot');
         }
+    }
+
+    public function shutdown(): void
+    {
+        if ($this->booted) {
+            Spans::record('shutdown');
+        }
+
+        parent::shutdown();
     }
 
     public function pid(): Response
@@ -65,6 +75,7 @@ final class OpenTelemetryKernel extends Kernel
             'pid_file' => $this->dir . '/workerman.pid',
             'log_file' => $this->dir . '/workerman.log',
             'stdout_file' => $this->dir . '/stdout.log',
+            'runtime_dir' => $this->dir,
             'stop_timeout' => 3,
             'servers' => [['name' => 'main', 'listen' => 'http+unix://' . $this->dir . '/app.sock', 'processes' => 1]],
             'messenger' => [['transports' => ['async']]],
@@ -75,8 +86,11 @@ final class OpenTelemetryKernel extends Kernel
         $services->set(Spans::class)
             ->tag('kernel.event_listener', ['event' => 'kernel.request', 'method' => 'onRequest'])
             ->tag('kernel.event_listener', ['event' => WorkerStartedEvent::class, 'method' => 'onConsumerStarted'])
+            ->tag('kernel.event_listener', ['event' => WorkerStoppingEvent::class, 'method' => 'onWorkerStopping'])
             ->tag('workerman.task', ['name' => 'task', 'schedule' => '1 second', 'method' => 'task'])
             ->tag('workerman.process', ['name' => 'process', 'processes' => 1, 'method' => 'process']);
+        $services->set('spans.async', Spans::class)
+            ->tag('workerman.process', ['name' => 'async', 'processes' => 1, 'method' => 'async', 'async' => true]);
     }
 
     private function configureRoutes(RoutingConfigurator $routes): void
