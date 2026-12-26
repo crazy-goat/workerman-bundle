@@ -27,6 +27,8 @@ final class EventLoopE2ETest extends TestCase
 
     private int $port = 0;
 
+    private int $exitCode = 0;
+
     protected function setUp(): void
     {
         if (!\extension_loaded('pcntl') || !\extension_loaded('posix')) {
@@ -109,6 +111,7 @@ final class EventLoopE2ETest extends TestCase
         $message = 'needs the PHP extension "event"';
 
         self::assertStringContainsString($message, $this->flatten($this->execute($app, ['start', '-d'], 'event')));
+        self::assertNotSame(0, $this->exitCode);
         self::assertNull($this->request());
         self::assertFileDoesNotExist($this->dir . '/workerman.pid');
 
@@ -118,7 +121,13 @@ final class EventLoopE2ETest extends TestCase
 
         $refused = $this->flatten($this->execute($app, ['restart', '-d'], 'event'));
         self::assertStringContainsString($message, $refused);
+        self::assertNotSame(0, $this->exitCode);
         self::assertStringNotContainsString('stopping', $refused);
+        if ($app === self::CONSOLE) {
+            self::assertStringContainsString('[ERROR] ', $refused);
+            self::assertStringContainsString('The running server was not stopped.', $refused);
+            self::assertStringNotContainsString('InvalidEventLoopException', $refused);
+        }
         self::assertSame($masterPid, \file_get_contents($this->dir . '/workerman.pid'));
         self::assertNotNull($this->request());
     }
@@ -155,7 +164,7 @@ final class EventLoopE2ETest extends TestCase
         );
         self::assertIsResource($process);
         self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($process)['running'], 40), 'The command did not finish');
-        \proc_close($process);
+        $this->exitCode = \proc_close($process);
 
         return (string) \file_get_contents($output);
     }

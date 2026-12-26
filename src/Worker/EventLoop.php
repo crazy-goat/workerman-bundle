@@ -23,7 +23,7 @@ enum EventLoop: string
      */
     public static function fromConfig(mixed $value): self
     {
-        if ($value === null) {
+        if ($value === null || $value === '') {
             return self::Auto;
         }
 

@@ -73,6 +73,7 @@ final class EventLoopTest extends TestCase
     public function testClassOfEachValue(): void
     {
         self::assertNull(EventLoop::fromConfig(null)->workermanClass(true));
+        self::assertNull(EventLoop::fromConfig('')->workermanClass(true), 'An empty env variable means auto');
         self::assertNull(EventLoop::fromConfig('auto')->workermanClass(true));
         self::assertSame(Select::class, EventLoop::fromConfig('select')->workermanClass(true));
         self::assertSame(Event::class, EventLoop::fromConfig('event')->workermanClass(true));

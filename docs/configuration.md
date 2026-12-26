@@ -39,7 +39,7 @@ bin/console config:dump-reference workerman
 ## Event loop
 
 The event loop waits for sockets, timers and signals.
-Each process of the server uses the loop that `event_loop` names.
+Each process of the server uses the loop that `event_loop` names, unless your code sets `$worker->eventLoop`.
 
 ```yaml
 workerman:
@@ -51,7 +51,7 @@ workerman:
 - `event`: the loop of `ext-event`. Without the extension, `start` and `restart` stop with an error, and a server that runs continues to run.
 
 Write the value in lower case.
-An empty value (`null`) means `auto`.
+An empty value (`null` or an empty string) means `auto`.
 The value can come from `%env()%`.
 The server reads it at `start` and `restart`.
 A `reload` does not change the loop.
