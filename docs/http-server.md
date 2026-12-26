@@ -129,11 +129,19 @@ If the send buffer of the connection is full (about 1 MB), the server stops the 
 The client then sees a broken chunked body.
 The server writes a warning to the log.
 
-The server also stops your callback at the refused chunk.
-To do this, it throws an error from the output buffer, at your `echo` or `ob_flush()` call.
+The server also stops your callback.
+To do this, it throws an error from the output buffer.
+The error starts at your `echo`, `print`, `printf()`, `ob_flush()`, `fwrite()` or `fputcsv()` call.
 Your `finally` blocks run.
 Do not catch this error.
 A `catch (\Throwable)` block that continues lets the callback run to the end, and the server drops the output.
+
+The server cannot safely stop all output.
+A function such as `fpassthru()`, `readfile()`, `passthru()`, `stream_copy_to_stream()` or `curl_exec()` first runs to its end.
+The server drops its output.
+Your callback then stops at its next `echo`.
+The same applies to output from a function that a PHP function calls, for example an `array_map()` callback.
+If all the output of your callback is of these kinds, the callback runs to its end.
 A single chunk of 4 MB or more (or of two times `response_chunk_size`, if that is more) does not stop the callback.
 A later, smaller chunk stops it.
 

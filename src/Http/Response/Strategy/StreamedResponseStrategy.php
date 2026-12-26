@@ -19,6 +19,8 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
 
     private const ABORT_GUARD_SIZE = 4194304;
 
+    private const SINGLE_WRITE_FUNCTIONS = ['ob_flush', 'ob_end_flush', 'ob_get_flush', 'printf', 'vprintf', 'fwrite', 'fputs', 'fputcsv'];
+
     public function __construct(
         private int $chunkSize = self::MIN_CHUNK_SIZE,
         private LoggerInterface $logger = new NullLogger(),
@@ -108,7 +110,7 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
             $isCut = $sendChunk($chunk);
             $isLastCall = ($phase & (PHP_OUTPUT_HANDLER_CLEAN | PHP_OUTPUT_HANDLER_FINAL)) !== 0;
 
-            if ($isCut && !$isLastCall && strlen($chunk) < $guardSize) {
+            if ($isCut && !$isLastCall && strlen($chunk) < $guardSize && self::isCalledOnlyByPhpCode()) {
                 throw new StreamAbortedException();
             }
 
@@ -118,6 +120,26 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
         if (!ob_start(static fn(): string => '', 1) || !ob_start(null, $guardSize) || !ob_start($handler, $sendChunkSize)) {
             throw new \RuntimeException('Failed to start output buffering');
         }
+    }
+
+    private static function isCalledOnlyByPhpCode(): bool
+    {
+        $trace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS);
+
+        for ($i = 1; isset($trace[$i]); ++$i) {
+            if (($trace[$i]['class'] ?? '') === self::class && $trace[$i]['function'] === 'convert') {
+                return true;
+            }
+            if (isset($trace[$i]['file'])) {
+                continue;
+            }
+            $caller = $trace[$i + 1] ?? null;
+            if ($caller === null || isset($caller['class']) || !in_array($caller['function'], self::SINGLE_WRITE_FUNCTIONS, true)) {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     private function rethrowUnlessAbort(\Throwable $e): void

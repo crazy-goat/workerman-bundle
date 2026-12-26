@@ -68,6 +68,28 @@ final class StreamedResponseAbortTest extends TestCase
             }
         }), '1.1'];
 
+        yield 'CSV export with fputcsv' => [static fn(self $test): StreamedResponse => new StreamedResponse(static function () use ($test): void {
+            $output = fopen('php://output', 'w');
+            assert($output !== false);
+            foreach ($test->items() as $item) {
+                fputcsv($output, [$item], ',', '"', '');
+            }
+        }), '1.1'];
+
+        yield 'fwrite to php://output' => [static fn(self $test): StreamedResponse => new StreamedResponse(static function () use ($test): void {
+            $output = fopen('php://output', 'w');
+            assert($output !== false);
+            foreach ($test->items() as $item) {
+                fwrite($output, $item);
+            }
+        }), '1.1'];
+
+        yield 'printf' => [static fn(self $test): StreamedResponse => new StreamedResponse(static function () use ($test): void {
+            foreach ($test->items() as $item) {
+                printf('<%s>', $item);
+            }
+        }), '1.1'];
+
         if (class_exists(StreamedJsonResponse::class)) {
             yield 'StreamedJsonResponse' => [static fn(self $test): StreamedResponse => new StreamedJsonResponse(['rows' => $test->items()]), '1.1'];
         }
@@ -91,6 +113,86 @@ final class StreamedResponseAbortTest extends TestCase
 
         $this->assertLessThan(10, $this->produced);
         $this->assertCutAndQuiet();
+    }
+
+    /**
+     * @return iterable<string, array{\Closure(resource): void}>
+     */
+    public static function multiWriteFunctions(): iterable
+    {
+        yield 'fpassthru' => [static function ($source): void {
+            fpassthru($source);
+        }];
+
+        yield 'stream_copy_to_stream' => [static function ($source): void {
+            $output = fopen('php://output', 'w');
+            assert($output !== false);
+            stream_copy_to_stream($source, $output);
+        }];
+
+        yield 'file_put_contents from a stream' => [static function ($source): void {
+            file_put_contents('php://output', $source);
+        }];
+
+        yield 'SplFileObject::fpassthru' => [static function ($source): void {
+            $file = new \SplTempFileObject(-1);
+            $file->fwrite((string) stream_get_contents($source));
+            $file->rewind();
+            $file->fpassthru();
+        }];
+
+        yield 'output from a callback that a PHP function calls' => [static function ($source): void {
+            array_map(static function () use ($source): void {
+                while (!feof($source)) {
+                    echo fread($source, 65536);
+                }
+            }, [null]);
+        }];
+    }
+
+    /**
+     * @param \Closure(resource): void $write
+     */
+    #[DataProvider('multiWriteFunctions')]
+    public function testMultiWriteFunctionRunsToItsEndAndTheNextEchoStops(\Closure $write): void
+    {
+        $source = tmpfile();
+        $this->assertNotFalse($source);
+        fwrite($source, str_repeat('x', 20 * 1024 * 1024));
+        rewind($source);
+        stream_filter_append($source, 'string.rot13', STREAM_FILTER_READ);
+
+        $finished = false;
+        $output = $this->convert(new StreamedResponse(function () use ($write, $source, &$finished): void {
+            $write($source);
+            $finished = true;
+
+            foreach ($this->items() as $item) {
+                echo $item;
+            }
+        }));
+
+        $this->assertSame('', substr($output, 0, 100), strlen($output) . ' bytes escaped');
+        $this->assertTrue($finished);
+        $this->assertLessThan(10, $this->produced);
+        $this->assertCutAndQuiet();
+    }
+
+    public function testCutResponseWritesNothingToStdout(): void
+    {
+        $process = proc_open(
+            [PHP_BINARY, __DIR__ . '/../Fixtures/streamed_abort_stdout.php'],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+        );
+        $this->assertIsResource($process);
+
+        $stdout = (string) stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+
+        $this->assertSame(0, proc_close($process), $stderr);
+        $this->assertSame(0, strlen($stdout), 'Bytes of the response body on stdout');
+        $this->assertSame('done', $stderr);
     }
 
     public function testFinallyBlocksRunAndTheirOutputIsDropped(): void
