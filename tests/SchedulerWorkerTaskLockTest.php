@@ -30,7 +30,7 @@ final class SchedulerWorkerTaskLockTest extends TestCase
         @\rmdir($this->dir);
     }
 
-    public function testARunThatDeletesItsPidFileDoesNotLetTwoOthersRunTogether(): void
+    public function testRunThatDeletesItsPidFileDoesNotLetTwoOthersRunTogether(): void
     {
         $processes = [];
         for ($i = 0; $i < self::CONTENDERS; ++$i) {

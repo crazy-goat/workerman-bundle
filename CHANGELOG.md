@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A scheduled task no longer starts while its previous run is still active, in the rare case that a third run ends at the same moment (#1230)
+- Two runs of a scheduled task could overlap when a run that ended deleted the task PID file at the same moment (#1230)
+- The scheduler could block the first run of a task with its own lock, and the run was skipped (#1230)
 
 ## [0.34.0] - 2026-12-26
 
