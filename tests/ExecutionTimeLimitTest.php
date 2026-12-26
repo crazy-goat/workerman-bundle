@@ -14,11 +14,18 @@ use Workerman\Worker;
 
 final class ExecutionTimeLimitTest extends TestCase
 {
+    private mixed $reloadHandler = null;
+
+    protected function setUp(): void
+    {
+        $this->reloadHandler = \pcntl_signal_get_handler(SIGUSR1);
+    }
+
     protected function tearDown(): void
     {
         \pcntl_alarm(0);
         \pcntl_signal(SIGALRM, SIG_DFL);
-        \pcntl_signal(SIGUSR1, SIG_DFL);
+        \pcntl_signal(SIGUSR1, $this->reloadHandler);
     }
 
     #[TestWith([null])]
