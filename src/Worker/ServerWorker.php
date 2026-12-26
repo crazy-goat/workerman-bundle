@@ -31,6 +31,7 @@ use Workerman\Worker;
  *     socket_user?: mixed,
  *     socket_group?: mixed,
  *     body_size_cap?: int|null,
+ *     max_connections?: mixed,
  *     early_hints?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
  *     serve_files?: bool,
@@ -77,12 +78,15 @@ final readonly class ServerWorker
         $worker->transport = $scheme->transport();
         $worker->reusePort = (bool) ($serverConfig['reuse_port'] ?? false);
 
-        $worker->onClose = function (TcpConnection $connection): void {
+        $limit = ConnectionLimit::fromConfig($worker, $serverConfig['max_connections'] ?? null, $serverConfig['name']);
+
+        $worker->onClose = function (TcpConnection $connection) use ($limit): void {
             $connection->context = null;
+            $limit?->connectionClosed($connection);
         };
-        $worker->onConnect = $this->connectHandler($serverConfig['body_size_cap'] ?? null);
+        $worker->onConnect = $this->connectHandler($serverConfig['body_size_cap'] ?? null, $limit);
         $worker->onWorkerReload = $this->workerReloadHandler($serverConfig);
-        $worker->onWorkerStart = $this->workerStartHandler($kernelFactory, $serverConfig, $connectionTimeout, $keepaliveTimeout);
+        $worker->onWorkerStart = $this->workerStartHandler($kernelFactory, $serverConfig, $connectionTimeout, $keepaliveTimeout, $limit);
     }
 
     /**
@@ -111,9 +115,9 @@ final readonly class ServerWorker
         return $worker;
     }
 
-    private function connectHandler(?int $bodySizeCap): \Closure
+    private function connectHandler(?int $bodySizeCap, ?ConnectionLimit $limit): \Closure
     {
-        return function (TcpConnection $connection) use ($bodySizeCap): void {
+        return function (TcpConnection $connection) use ($bodySizeCap, $limit): void {
             if ($bodySizeCap !== null) {
                 $connection->maxPackageSize = $bodySizeCap;
             }
@@ -123,6 +127,7 @@ final readonly class ServerWorker
             $connection->context->requestCompleted = false;
 
             $connection->errorHandler = $this->connectionErrorHandler($connection);
+            $limit?->connectionOpened();
         };
     }
 
@@ -153,9 +158,9 @@ final readonly class ServerWorker
     /**
      * @param ServerConfig $serverConfig
      */
-    private function workerStartHandler(KernelFactory $kernelFactory, array $serverConfig, int $connectionTimeout, int $keepaliveTimeout): \Closure
+    private function workerStartHandler(KernelFactory $kernelFactory, array $serverConfig, int $connectionTimeout, int $keepaliveTimeout, ?ConnectionLimit $limit): \Closure
     {
-        return function (Worker $worker) use ($connectionTimeout, $kernelFactory, $keepaliveTimeout, $serverConfig): void {
+        return function (Worker $worker) use ($connectionTimeout, $kernelFactory, $keepaliveTimeout, $serverConfig, $limit): void {
             Http::requestClass(Request::class);
             EarlyHints::configure($serverConfig['early_hints'] ?? false);
 
@@ -178,6 +183,10 @@ final readonly class ServerWorker
             $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
 
             $worker->onMessage = $this->messageHandler($handler);
+
+            if ($limit instanceof ConnectionLimit) {
+                Timer::add(ConnectionLimit::RECHECK_INTERVAL, $limit->recheck(...));
+            }
         };
     }
 

@@ -22,6 +22,8 @@ use Symfony\Component\HttpKernel\Profiler\Profile;
 #[CoversNothing]
 final class ProfilerE2ETest extends TestCase
 {
+    use CleansUpOnSignal;
+
     private const RUNNER = __DIR__ . '/Fixtures/profiler_e2e_runner.php';
 
     private string $workDir = '';
@@ -33,11 +35,6 @@ final class ProfilerE2ETest extends TestCase
 
     /** @var resource|null */
     private $connection;
-
-    /** @var list<int> */
-    private array $handledSignals = [];
-
-    private bool $asyncSignals = false;
 
     protected function setUp(): void
     {
@@ -56,30 +53,7 @@ final class ProfilerE2ETest extends TestCase
     {
         $this->cleanUp();
 
-        foreach ($this->handledSignals as $signal) {
-            \pcntl_signal($signal, SIG_DFL);
-        }
-        $this->handledSignals = [];
-
-        if (\extension_loaded('pcntl')) {
-            \pcntl_async_signals($this->asyncSignals);
-        }
-    }
-
-    private function cleanUpOnSignal(): void
-    {
-        $this->asyncSignals = \pcntl_async_signals(true);
-        foreach ([SIGINT, SIGTERM] as $signal) {
-            if (\pcntl_signal_get_handler($signal) !== SIG_DFL) {
-                continue;
-            }
-            \pcntl_signal($signal, function (int $signal): void {
-                $this->cleanUp();
-                \pcntl_signal($signal, SIG_DFL);
-                \posix_kill((int) \getmypid(), $signal);
-            });
-            $this->handledSignals[] = $signal;
-        }
+        $this->restoreSignalHandlers();
     }
 
     private function cleanUp(): void

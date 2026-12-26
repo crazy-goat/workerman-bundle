@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- New option `servers[].max_connections`: a worker with that many open connections accepts no new one until a connection closes. The default is `null` (no limit). With `reuse_port: true`, a client can wait for a full worker while other workers are free. See [http-server.md](docs/http-server.md#connection-limit) (#1002)
 - A server can listen on a Unix socket: `listen: 'http+unix:///run/app/app.sock'`, with the new server options `socket_mode` (default `0660`), `socket_user` and `socket_group`. The server removes an old socket file at start, but never a socket that another server uses. See [reverse-proxy.md](docs/reverse-proxy.md#unix-socket) (#991)
 - `CompressionMiddleware` compresses responses with gzip. It is opt-in and needs `ext-zlib`. Read the BREACH note before you enable it. See [middlewares.md](docs/middlewares.md#compression-middleware) (#999)
 - `StaticFilesMiddleware` can serve pre-compressed `.br` and `.gz` files with the `$precompressed` argument. Thanks @rootsiemen (#1007)
