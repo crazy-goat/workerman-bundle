@@ -147,7 +147,7 @@ See [security.md](security.md#static-files-protection).
 | Key | Type | Default | What it does |
 |-----|------|---------|--------------|
 | `servers[].serve_files` | bool | `false` | Serves files from `root_dir`. |
-| `servers[].root_dir` | string or null | `null` | The directory that `serve_files` serves. |
+| `servers[].root_dir` | string or null | `null` | The directory that `serve_files` serves. It [must exist](middlewares.md#the-check-of-the-root-directory). |
 | `servers[].static_files.allowed_extensions` | list of strings | `[]` | The allowed file extensions, without a dot. It works only with `serve_files` and `root_dir`. A `StaticFilesMiddleware` that you register as a service does not read it. It uses its constructor argument `$allowedExtensions`. |
 
 ## `%env()%` in `workerman.yaml`

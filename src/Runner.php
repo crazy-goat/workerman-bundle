@@ -70,6 +70,7 @@ readonly class Runner implements RunnerInterface
         $this->checkStaticRoots($config);
         $this->applyWorkermanConfig($config);
         $this->warnAboutGrpcExtension();
+        $this->logUncheckedStaticRoots($config);
         $this->createWorkers($config, $schedulerConfig, $processConfig);
         $this->configureMasterWorker($config);
 
@@ -94,6 +95,7 @@ readonly class Runner implements RunnerInterface
         assert(is_int($gracefulStopTimeout));
 
         MasterWorker::configureGracefulSigterm($gracefulSigterm, $gracefulStopTimeout);
+        MasterWorker::configureStaticRoots($this->staticRoots($config));
     }
 
     private function createConfigLoader(): ConfigLoader
@@ -238,7 +240,11 @@ readonly class Runner implements RunnerInterface
     {
         $missing = $this->firstMissingStaticRoot($config);
         if ($missing !== null) {
-            throw new InvalidStaticRootException(\sprintf('The root directory "%s" of the static files middleware does not exist.', $missing));
+            throw new InvalidStaticRootException(\sprintf(
+                'The root directory "%s" of the static files middleware does not exist.%s',
+                $missing,
+                $this->kernelFactory->isDebug() ? '' : ' If you changed the path, run "cache:clear".',
+            ));
         }
     }
 
@@ -247,18 +253,43 @@ readonly class Runner implements RunnerInterface
      */
     private function firstMissingStaticRoot(array $config): ?string
     {
-        if ($this->isPhar() || !$this->isStartOrRestart()) {
-            return null;
-        }
+        return $this->isStartOrRestart() ? MasterWorker::firstMissingPath($this->staticRoots($config)) : null;
+    }
 
-        $roots = $config['static_roots'] ?? [];
-        foreach (\is_array($roots) ? $roots : [] as $root) {
-            if (\is_string($root) && !\is_dir($root)) {
-                return $root;
+    /**
+     * @param mixed[] $config
+     * @return list<string>
+     */
+    private function staticRoots(array $config): array
+    {
+        $roots = \is_array($config['static_roots'] ?? null) ? $config['static_roots'] : [];
+        foreach (\is_array($config['servers'] ?? null) ? $config['servers'] : [] as $server) {
+            if (\is_array($server) && ($server['serve_files'] ?? false) && \is_string($server['root_dir'] ?? null)) {
+                $roots[] = \rtrim($server['root_dir'], '/');
             }
         }
 
-        return null;
+        return \array_values(\array_filter(
+            $roots,
+            static fn(mixed $root): bool => \is_string($root) && $root !== '' && !\str_starts_with($root, 'phar://'),
+        ));
+    }
+
+    /**
+     * @param mixed[] $config
+     */
+    private function logUncheckedStaticRoots(array $config): void
+    {
+        if (!$this->isStartOrRestart()) {
+            return;
+        }
+
+        $services = $config['unchecked_static_roots'] ?? [];
+        foreach (\is_array($services) ? $services : [] as $service) {
+            if (\is_string($service)) {
+                $this->logStartupWarning(\sprintf('[WARN] The root directory of the static files middleware "%s" uses an env var, so it is not checked before the workers start.', $service));
+            }
+        }
     }
 
     private function isStartOrRestart(): bool

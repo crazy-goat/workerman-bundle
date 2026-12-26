@@ -771,6 +771,81 @@ final class RunnerTest extends TestCase
         }
     }
 
+    public function testMissingRootDirOfServeFilesServerStopsTheStart(): void
+    {
+        $this->expectException(InvalidStaticRootException::class);
+        $this->expectExceptionMessage('"/does/not/exist/public"');
+
+        $this->checkStaticRootsOnStart(['servers' => [['serve_files' => true, 'root_dir' => '/does/not/exist/public/']]]);
+    }
+
+    public function testRootDirThatIsNotServedFromDiskIsAccepted(): void
+    {
+        $this->checkStaticRootsOnStart(['servers' => [
+            ['serve_files' => false, 'root_dir' => '/does/not/exist/public'],
+            ['serve_files' => true, 'root_dir' => 'phar:///does/not/exist.phar/public'],
+            ['serve_files' => true, 'root_dir' => null],
+            ['serve_files' => true, 'root_dir' => '/'],
+            ['serve_files' => true, 'root_dir' => __DIR__ . '/'],
+        ]]);
+
+        $this->addToAssertionCount(1);
+    }
+
+    public function testPharModeChecksARootOutsideOfTheArchive(): void
+    {
+        $this->expectException(InvalidStaticRootException::class);
+
+        $this->checkStaticRootsOnStart(['static_roots' => ['/does/not/exist/uploads']], phar: true);
+    }
+
+    public function testErrorInProdTellsToClearTheCache(): void
+    {
+        $this->expectExceptionMessage('cache:clear');
+
+        $this->checkStaticRootsOnStart(['static_roots' => ['/does/not/exist/public']]);
+    }
+
+    public function testRootFromEnvVarIsLoggedAsNotChecked(): void
+    {
+        $command = Worker::$command;
+        $logFile = Worker::$logFile;
+        Worker::$command = 'start';
+        Worker::$logFile = $this->tempLogPath();
+        try {
+            $kernel = $this->createMock(KernelInterface::class);
+            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+
+            $this->invokeRunnerMethod($runner, 'logUncheckedStaticRoots', ['unchecked_static_roots' => ['app.static_files']]);
+
+            $log = (string) file_get_contents(Worker::$logFile);
+            self::assertStringContainsString('"app.static_files"', $log);
+            self::assertStringContainsString('not checked', $log);
+        } finally {
+            @unlink(Worker::$logFile);
+            Worker::$command = $command;
+            Worker::$logFile = $logFile;
+        }
+    }
+
+    /**
+     * @param mixed[] $config
+     */
+    private function checkStaticRootsOnStart(array $config, bool $phar = false): void
+    {
+        $command = Worker::$command;
+        Worker::$command = 'start';
+        try {
+            $kernel = $this->createMock(KernelInterface::class);
+            $factory = new KernelFactory(fn(): KernelInterface => $kernel, []);
+            $runner = $phar ? new PharModeRunner($factory) : new Runner($factory);
+
+            $this->invokeRunnerMethod($runner, 'checkStaticRoots', $config);
+        } finally {
+            Worker::$command = $command;
+        }
+    }
+
     public function testApplyWorkermanConfigThrowsOnMkdirFailure(): void
     {
         $saved = $this->saveWorkerState();

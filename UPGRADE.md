@@ -26,6 +26,17 @@ forward-looking view; past migrations live in the sections below.
 
 ## Unreleased
 
+### A missing static files root stops the start
+
+`start` and `restart` now stop with a non-zero exit code in these cases:
+
+- A server has `serve_files: true`, and its `root_dir` does not exist.
+- A `StaticFilesMiddleware` gets its root from `_defaults.bind` or from a parent definition, and the directory does not exist.
+
+Before, `start` continued, and the workers of that server restarted again and again. Other servers in the same configuration continued to work.
+
+Before you upgrade, create each directory, or remove the server or the middleware that uses it ([#977](https://github.com/crazy-goat/workerman-bundle/issues/977)).
+
 ### `max_requests` values are validated
 
 `reload_strategy.max_requests.requests` must be at least 1. `dispersion` must be from 0 to 100 ([#1123](https://github.com/crazy-goat/workerman-bundle/issues/1123)). Other values now fail with a configuration error at boot. `MaxJobsRebootStrategy` throws `\InvalidArgumentException` for the same values.

@@ -6,7 +6,6 @@ namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\Response\ResponseConverter;
-use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
 use CrazyGoat\WorkermanBundle\Middleware\SymfonyController;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\StackRebootStrategy;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
@@ -184,13 +183,10 @@ final class WorkermanCompilerPass implements CompilerPassInterface
 
     private function prepareMiddlewares(ContainerBuilder $container, Definition $configLoader): void
     {
-        $calls = $configLoader->getMethodCalls();
-        foreach ($calls as $index => [$method, $arguments]) {
+        foreach ($configLoader->getMethodCalls() as [$method, $arguments]) {
             if ($method !== 'setWorkermanConfig' || !is_array($arguments[0] ?? null)) {
                 continue;
             }
-
-            $staticRoots = [];
 
             $servers = $arguments[0]['servers'] ?? [];
             foreach (is_array($servers) ? $servers : [] as $server) {
@@ -202,21 +198,14 @@ final class WorkermanCompilerPass implements CompilerPassInterface
 
                     if ($container->hasAlias($id)) {
                         $container->getAlias($id)->setPublic(true);
-                        $staticRoots[] = $this->staticRoot($container, (string) $container->getAlias($id));
                     } elseif ($container->hasDefinition($id)) {
                         $container->getDefinition($id)->setPublic(true);
-                        $staticRoots[] = $this->staticRoot($container, $id);
                     } else {
                         throw new InvalidArgumentException(sprintf('The middleware service "%s" from "workerman.servers[].middlewares" does not exist.', $id));
                     }
                 }
             }
-
-            $arguments[0]['static_roots'] = array_values(array_unique(array_filter($staticRoots)));
-            $calls[$index] = [$method, $arguments];
         }
-
-        $configLoader->setMethodCalls($calls);
     }
 
     private function recordUsedEnvs(ContainerBuilder $container, Definition $configLoader): void
@@ -232,34 +221,6 @@ final class WorkermanCompilerPass implements CompilerPassInterface
         }
 
         $configLoader->addMethodCall('setWorkermanEnvVarNames', [array_values(array_unique($usedEnvs ?? []))]);
-    }
-
-    private function staticRoot(ContainerBuilder $container, string $id): ?string
-    {
-        if (!$container->hasDefinition($id)) {
-            return null;
-        }
-
-        $definition = $container->getDefinition($id);
-        if ($definition->getClass() !== StaticFilesMiddleware::class) {
-            return null;
-        }
-
-        $arguments = $definition->getArguments();
-        $root = $arguments['$rootDirectory'] ?? $arguments[0] ?? null;
-        if (!is_string($root)) {
-            return null;
-        }
-
-        $root = $container->getParameterBag()->resolveValue($root);
-        if (!is_string($root)) {
-            return null;
-        }
-
-        $usedEnvs = [];
-        $container->resolveEnvPlaceholders($root, null, $usedEnvs);
-
-        return $usedEnvs === [] && !str_starts_with($root, 'phar://') ? $root : null;
     }
 
     /**

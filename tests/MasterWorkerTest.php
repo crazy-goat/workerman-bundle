@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Workerman\Worker;
 
@@ -22,6 +23,77 @@ final class MasterWorkerTest extends TestCase
     protected function tearDown(): void
     {
         $this->removeDir($this->tmpDir);
+    }
+
+    /**
+     * @return iterable<string, array{int}>
+     */
+    public static function reloadSignalProvider(): iterable
+    {
+        yield 'reload' => [\SIGUSR1];
+        yield 'graceful reload' => [\SIGUSR2];
+    }
+
+    #[DataProvider('reloadSignalProvider')]
+    public function testReloadWithMissingStaticRootKeepsTheWorkers(int $signal): void
+    {
+        $root = $this->tmpDir . '/public';
+        mkdir($root);
+
+        $reloads = $this->reloadAsMaster($signal, [__DIR__, $root], static fn(): bool => rmdir($root));
+
+        self::assertSame(0, $reloads);
+        self::assertStringContainsString($root, (string) file_get_contents($this->tmpDir . '/master.log'));
+    }
+
+    #[DataProvider('reloadSignalProvider')]
+    public function testReloadWithExistingStaticRootReloads(int $signal): void
+    {
+        self::assertSame(1, $this->reloadAsMaster($signal, [__DIR__], static fn(): bool => true));
+    }
+
+    /**
+     * @param list<string> $roots
+     */
+    private function reloadAsMaster(int $signal, array $roots, \Closure $beforeSignal): int
+    {
+        $properties = ['masterPid', 'status', 'logFile', 'onMasterReload', 'pidsToRestart', 'gracefulStop', 'daemonize', 'workers', 'pidMap'];
+        $saved = [];
+        foreach ($properties as $name) {
+            $saved[$name] = (new \ReflectionProperty(Worker::class, $name))->getValue();
+        }
+
+        $reloads = 0;
+        try {
+            $values = [
+                'masterPid' => posix_getpid(),
+                'status' => Worker::STATUS_RUNNING,
+                'logFile' => $this->tmpDir . '/master.log',
+                'onMasterReload' => static function () use (&$reloads): void {
+                    ++$reloads;
+                },
+                'daemonize' => false,
+                'workers' => [],
+                'pidMap' => [],
+            ];
+            foreach ($values as $name => $value) {
+                (new \ReflectionProperty(Worker::class, $name))->setValue(null, $value);
+            }
+
+            MasterWorker::configureStaticRoots($roots);
+            $beforeSignal();
+
+            ob_start();
+            MasterWorker::signalHandler($signal);
+            ob_end_clean();
+        } finally {
+            MasterWorker::configureStaticRoots([]);
+            foreach ($saved as $name => $value) {
+                (new \ReflectionProperty(Worker::class, $name))->setValue(null, $value);
+            }
+        }
+
+        return $reloads;
     }
 
     public function testResetStdKeepsFd2OnStdoutFile(): void
