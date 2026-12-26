@@ -68,6 +68,54 @@ final class WorkermanCompilerPassTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function invalidTaskOptions(): iterable
+    {
+        yield 'immediate string' => [['schedule' => 60, 'immediate' => 'true'], 'must be a boolean'];
+        yield 'immediate with cron' => [['schedule' => '*/5 * * * *', 'immediate' => true], 'only an interval schedule'];
+        yield 'immediate with a date' => [['schedule' => '2030-01-01T00:00:00+00:00', 'immediate' => true], 'only an interval schedule'];
+        yield 'unknown lock' => [['schedule' => 60, 'lock' => 'global'], 'must be "shared" or not set'];
+        yield 'local lock' => [['schedule' => 60, 'lock' => 'local'], 'must be "shared" or not set'];
+        yield 'shared lock without factory' => [['schedule' => 60, 'lock' => 'shared'], '"workerman.scheduler.lock_factory" must be set'];
+    }
+
+    /**
+     * @param array<string, mixed> $tag
+     */
+    #[DataProvider('invalidTaskOptions')]
+    public function testInvalidTaskOptionStopsTheBuild(array $tag, string $message): void
+    {
+        $this->registerConfigLoaderWithConfig([]);
+        $this->container->register('test.task', \stdClass::class)->addTag('workerman.task', $tag);
+
+        $this->expectExceptionMessage($message);
+
+        $this->compilerPass->process($this->container);
+    }
+
+    public function testImmediateWithAnIntervalAndSharedLockWithFactoryBuild(): void
+    {
+        $this->registerConfigLoaderWithConfig(['scheduler' => ['lock_factory' => 'app.lock_factory']]);
+        $this->container->register('app.lock_factory', \stdClass::class);
+        $this->container->register('test.task', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => '1 hour', 'immediate' => true, 'lock' => 'shared']);
+
+        $this->compilerPass->process($this->container);
+
+        $this->assertTrue($this->container->getAlias('workerman.scheduler_lock_factory')->isPublic());
+    }
+
+    public function testMissingLockFactoryServiceStopsTheBuild(): void
+    {
+        $this->registerConfigLoaderWithConfig(['scheduler' => ['lock_factory' => 'app.missing']]);
+
+        $this->expectExceptionMessage('"app.missing" from "workerman.scheduler.lock_factory" does not exist');
+
+        $this->compilerPass->process($this->container);
+    }
+
+    /**
      * @param array<string, mixed> $config
      */
     private function registerConfigLoaderWithConfig(array $config): void
