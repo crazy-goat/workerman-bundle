@@ -135,7 +135,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         }
 
         [$servePath, $serveMtime, $contentEncoding] = $this->resolveRepresentation($request, $filePath, $fileMtime);
-        $etag = $this->generateEtag($path, $servePath, $serveMtime, $contentEncoding);
+        $etag = $this->generateEtag($servePath, $serveMtime, $contentEncoding);
         $vary = $this->precompressed === [] ? [] : ['Vary' => 'Accept-Encoding'];
 
         $headers = [
@@ -271,6 +271,10 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
 
     private function parseHttpDate(string $value): ?int
     {
+        if (str_contains($value, "\0")) {
+            return null;
+        }
+
         $value = str_replace('  ', ' ', $value);
         foreach (self::HTTP_DATE_FORMATS as $format) {
             $date = \DateTimeImmutable::createFromFormat('!' . $format, $value, new \DateTimeZone('UTC'));
@@ -282,9 +286,9 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         return null;
     }
 
-    private function generateEtag(string $urlPath, string $filePath, int $fileMtime, ?string $contentEncoding = null): string
+    private function generateEtag(string $filePath, int $fileMtime, ?string $contentEncoding = null): string
     {
-        $validator = sprintf('%x-%x-%x', $fileMtime, (int) filesize($filePath), crc32($urlPath));
+        $validator = sprintf('%x-%x-%x', $fileMtime, (int) filesize($filePath), crc32($filePath));
 
         return $contentEncoding === null ? "\"{$validator}\"" : "\"{$validator}-{$contentEncoding}\"";
     }

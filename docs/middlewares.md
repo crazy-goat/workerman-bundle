@@ -195,7 +195,7 @@ A 200 answer has these headers:
 | Header | Value |
 |--------|-------|
 | `Last-Modified` | The time of the last change of the file, in GMT. |
-| `ETag` | A quoted value made from the change time, the size and a hash of the URL path. |
+| `ETag` | A quoted value made from the change time, the size and a hash of the path of the file. |
 | `Cache-Control` | `public, max-age=3600, must-revalidate` |
 | `Vary` | `Accept-Encoding`, only when `$precompressed` is not empty. |
 | `Content-Encoding` | `br` or `gzip`, only for a pre-compressed file. |
@@ -217,7 +217,7 @@ A 304 answer has the same `ETag`, `Last-Modified`, `Cache-Control` and `Vary` as
 It has no `Content-Type` and no `Content-Length`.
 Each pre-compressed file has its own `ETag`.
 
-The `ETag` does not use the inode. Two servers with the same URL path, size and change time give the same `ETag`.
+The `ETag` does not use the inode. Two servers with the same file, path, size and change time give the same `ETag`.
 A file with new content, but with the same size and the same change time, keeps its `ETag`.
 
 The middleware does not support `Range` or `If-Range`. It sends the whole file.
