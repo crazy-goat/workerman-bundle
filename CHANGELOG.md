@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `APP_DEBUG=false` no longer turns debug on in a PHAR or BIN file (#1329)
 - A new PHAR or BIN file in the same directory no longer uses the cache of the old one. See [UPGRADE.md](UPGRADE.md#each-build-of-a-phar-or-bin-file-has-its-own-cache) (#1330)
 - With `WORKERMAN_RUNTIME_DIR` and no PHAR, `status`, `stop` and the other commands now use the same PID file as `start`. See [UPGRADE.md](UPGRADE.md#workerman_runtime_dir-applies-to-each-command) (#1328)
+- The server now starts when the kernel overrides `getCacheDir()` and `APP_CACHE_DIR` is not set. The config cache is read from the cache directory of the kernel. See [UPGRADE.md](UPGRADE.md#the-config-cache-is-in-the-cache-directory-of-the-kernel) (#1264)
+- In debug mode, the first `start` after a change in a PHP config file, an imported file or an `#[AsTask]` attribute now uses the new configuration. See [UPGRADE.md](UPGRADE.md#in-debug-mode-each-start-boots-the-kernel-to-build-the-config-cache) (#1257)
+- In debug mode, a change of a task, a process or a Messenger transport outside `workerman.yaml` now applies at the next `start` (#1295)
 
 ### Security
 
