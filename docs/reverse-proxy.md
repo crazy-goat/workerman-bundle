@@ -41,6 +41,9 @@ In Docker, do not publish the port of the app.
 Only the proxy needs to reach it.
 See [Docker](deployment.md#docker).
 
+A TCP load balancer (for example HAProxy in `mode tcp`) cannot set these headers.
+Use the [PROXY protocol](http-server.md#proxy-protocol) there.
+
 ## Trusted proxies
 
 Behind a proxy, the server sees the address of the proxy as the client.

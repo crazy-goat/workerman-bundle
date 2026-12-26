@@ -36,6 +36,7 @@ use Workerman\Worker;
  *     socket_group?: mixed,
  *     body_size_cap?: int|null,
  *     max_connections?: mixed,
+ *     proxy_protocol?: mixed,
  *     early_hints?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
  *     serve_files?: bool,
@@ -75,6 +76,7 @@ final readonly class ServerWorker
         assert(is_string($listen));
 
         $scheme = ListenScheme::fromListen($listen);
+        $proxyProtocol = ProxyProtocol::fromConfig($serverConfig['proxy_protocol'] ?? null, $scheme, $serverConfig['name']);
         $worker = $scheme === ListenScheme::HttpUnix
             ? $this->createUnixSocketWorker($kernelFactory, $listen, $serverConfig)
             : $this->createNetworkWorker($scheme, $listen, $serverConfig, $user, $group);
@@ -92,7 +94,7 @@ final readonly class ServerWorker
             $connection->context = null;
             $limit?->connectionClosed($connection);
         };
-        $worker->onConnect = $this->connectHandler($serverConfig['body_size_cap'] ?? null, $limit);
+        $worker->onConnect = $this->connectHandler($serverConfig['body_size_cap'] ?? null, $limit, $proxyProtocol);
         $worker->onWorkerReload = $this->workerReloadHandler($serverConfig);
         $worker->onWorkerStart = $this->workerStartHandler($kernelFactory, $serverConfig, $connectionTimeout, $keepaliveTimeout, $limit);
     }
@@ -129,9 +131,9 @@ final readonly class ServerWorker
         return $worker;
     }
 
-    private function connectHandler(?int $bodySizeCap, ?ConnectionLimit $limit): \Closure
+    private function connectHandler(?int $bodySizeCap, ?ConnectionLimit $limit, ?ProxyProtocol $proxyProtocol): \Closure
     {
-        return function (TcpConnection $connection) use ($bodySizeCap, $limit): void {
+        return function (TcpConnection $connection) use ($bodySizeCap, $limit, $proxyProtocol): void {
             if ($bodySizeCap !== null) {
                 $connection->maxPackageSize = $bodySizeCap;
             }
@@ -142,6 +144,7 @@ final readonly class ServerWorker
 
             $connection->errorHandler = $this->connectionErrorHandler($connection);
             $limit?->connectionOpened();
+            $proxyProtocol?->accept($connection);
         };
     }
 

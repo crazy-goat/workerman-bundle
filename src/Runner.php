@@ -17,6 +17,7 @@ use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\FileMonitorWorker;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
+use CrazyGoat\WorkermanBundle\Worker\ProxyProtocol;
 use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
 use CrazyGoat\WorkermanBundle\Worker\SchedulerWorker;
 use CrazyGoat\WorkermanBundle\Worker\ServerWorker;
@@ -81,6 +82,7 @@ readonly class Runner implements RunnerInterface
         $this->warnAboutGrpcExtension();
         $this->logUncheckedStaticRoots($config);
         $this->logIgnoredServerOptions($config);
+        $this->logProxyProtocolWarnings($config);
         $this->createWorkers($config, $schedulerConfig, $processConfig);
         $this->configureMasterWorker($config);
 
@@ -156,6 +158,23 @@ readonly class Runner implements RunnerInterface
         $host = \parse_url(\is_string($server['listen'] ?? null) ? $server['listen'] : '', \PHP_URL_HOST);
 
         return \filter_var($host, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4) !== false;
+    }
+
+    /**
+     * @param mixed[] $config
+     */
+    private function logProxyProtocolWarnings(#[\SensitiveParameter] array $config): void
+    {
+        if (!$this->isStartOrRestart()) {
+            return;
+        }
+
+        foreach ($this->servers($config) as $server) {
+            $name = \is_string($server['name'] ?? null) ? $server['name'] : '';
+            foreach (ProxyProtocol::startWarnings($server['proxy_protocol'] ?? null, $config['connection_timeout'] ?? null, $name) as $warning) {
+                $this->logStartupWarning($warning);
+            }
+        }
     }
 
     protected function runWorkers(): void
