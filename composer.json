@@ -45,6 +45,8 @@
         "workerman/workerman": "^5.2"
     },
     "require-dev": {
+        "doctrine/dbal": "^3.8 || ^4.0",
+        "doctrine/persistence": "^3.3 || ^4.0",
         "dragonmantank/cron-expression": "^3.4",
         "guzzlehttp/guzzle": "^8.2",
         "php-cs-fixer/shim": "^3.75",
@@ -52,6 +54,7 @@
         "phpstan/phpstan": "2.3.1",
         "phpunit/phpunit": "^10.4",
         "rector/rector": "2.6.2",
+        "sentry/sentry": "^4.6 || ^5.0",
         "symfony/dotenv": "^6.4|^7.0|^8.0",
         "symfony/framework-bundle": "^6.4|^7.0|^8.0",
         "symfony/lock": "^6.4|^7.0|^8.0",
@@ -70,6 +73,8 @@
         "dragonmantank/cron-expression": "For parse cron expressions",
         "ext-zip": "For workerman:build:bin (unpacking the downloaded SFX archive)",
         "ext-zlib": "For CompressionMiddleware (gzip responses)",
+        "doctrine/doctrine-bundle": "For the per-request handling of Doctrine connections",
+        "sentry/sentry-symfony": "For a Sentry scope for each request",
         "symfony/lock": "For scheduled tasks with a lock that several replicas share",
         "symfony/messenger": "For the Messenger consumers of the workerman.messenger block",
         "symfony/mime": "For MIME type auto-detection in binary file responses"
