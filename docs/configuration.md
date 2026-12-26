@@ -202,6 +202,16 @@ See [supervisor.md](supervisor.md#restart-delay) for how it works and for the pe
 | `restart.max_failures` | int, minimum 0 | `10` | After this many fast failures, write one "unhealthy" log line per worker slot. `0` turns the line off. |
 | `restart.healthy_after` | int, seconds, minimum 0 | `30` | A run at least this long resets the failure counter. `0` treats every start as healthy and disables the backoff. |
 
+## scheduler and processes
+
+These keys help when the application runs on more than one host.
+
+| Key | Type | Default | What it does |
+|-----|------|---------|--------------|
+| `scheduler.enabled` | bool | `true` | `false` starts no scheduler process. See [scheduler.md](scheduler.md#turn-the-scheduler-off-on-a-replica). |
+| `scheduler.lock_factory` | string or null | `null` | The service ID of a `LockFactory` for tasks with `lock: 'shared'`. See [scheduler.md](scheduler.md#shared-lock). |
+| `processes.enabled` | bool | `true` | `false` starts no supervised process. See [supervisor.md](supervisor.md#turn-the-processes-off-on-a-replica). |
+
 ## x_sendfile
 
 The server can send a file for a response with an `X-Sendfile` or `X-Accel-Redirect` header.
