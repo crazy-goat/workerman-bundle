@@ -121,8 +121,8 @@ final class RunOverridesE2ETest extends TestCase
         self::assertSame(2, $this->countServerProcesses());
         $this->assertWorkersAreReplaced();
         $cache = $this->readCache();
-        self::assertStringContainsString((string) $this->yamlPort, $cache);
-        self::assertStringNotContainsString((string) $this->port, $cache);
+        self::assertStringContainsString(':' . $this->yamlPort, $cache);
+        self::assertStringNotContainsString(':' . $this->port, $cache);
 
         $pid = $this->requestPid($this->port);
         $this->console(['reload']);
@@ -141,8 +141,8 @@ final class RunOverridesE2ETest extends TestCase
         $output = $this->console(['start', '-d', $listen]);
         $this->waitForServer($this->port, $output);
         $cache = $this->readCache();
-        self::assertStringContainsString((string) $this->yamlPort, $cache, 'The changed env var must re-warm the cache');
-        self::assertStringNotContainsString((string) $this->port, $cache);
+        self::assertStringContainsString(':' . $this->yamlPort, $cache, 'The changed env var must re-warm the cache');
+        self::assertStringNotContainsString(':' . $this->port, $cache);
     }
 
     private function cleanUpOnSignal(): void
