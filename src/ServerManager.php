@@ -13,6 +13,10 @@ use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
+use CrazyGoat\WorkermanBundle\Exception\ZeroDowntimeRestartException;
+use CrazyGoat\WorkermanBundle\Handover\HandoverState;
+use CrazyGoat\WorkermanBundle\Handover\Predecessor;
+use CrazyGoat\WorkermanBundle\Handover\ZeroDowntimeRestart;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Status\StatusCollector;
 use CrazyGoat\WorkermanBundle\Status\StatusReport;
@@ -45,6 +49,7 @@ final readonly class ServerManager
      */
     public function start(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null): int
     {
+        $this->assertNoSwitchRuns();
         if ($this->isRunning()) {
             throw new ServerAlreadyRunningException();
         }
@@ -64,6 +69,7 @@ final readonly class ServerManager
      */
     public function stop(bool $graceful = false): bool
     {
+        $this->assertNoSwitchRuns();
         $masterPid = $this->getRunningMasterPid();
         $parentPid = $this->processInspector->getParentPid($masterPid);
         $fingerprint = $this->loadMasterFingerprint();
@@ -93,6 +99,7 @@ final readonly class ServerManager
      */
     public function restart(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null): int
     {
+        $this->assertNoSwitchRuns();
         if ($overrides instanceof RunOverrides) {
             $this->assertValidOverrides($overrides);
         }
@@ -118,6 +125,80 @@ final readonly class ServerManager
         $this->prepareWorkerStart(ServerAction::RESTART, $daemon, $graceful);
 
         return (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger, $overrides))->run();
+    }
+
+    /**
+     * @param \Closure(string): void $warn
+     * @throws ZeroDowntimeRestartException
+     */
+    public function restartWithoutDowntime(bool $daemon, ?RunOverrides $overrides, int $readyTimeout, \Closure $warn): void
+    {
+        $restart = $this->prepareZeroDowntimeRestart($daemon, $overrides, $readyTimeout);
+
+        if (trim((string) @file_get_contents('/proc/sys/net/ipv4/tcp_migrate_req')) !== '1') {
+            $warn('net.ipv4.tcp_migrate_req is not 1: a connection that arrives at the moment an old worker closes its port can be reset. See docs/deployment.md.');
+        }
+
+        $restart->run(function () use ($overrides): void {
+            $this->prepareWorkerStart(ServerAction::START, true, false);
+            (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger, $overrides))->run();
+        });
+    }
+
+    /**
+     * @throws ZeroDowntimeRestartException
+     */
+    private function prepareZeroDowntimeRestart(bool $daemon, ?RunOverrides $overrides, int $readyTimeout): ZeroDowntimeRestart
+    {
+        $kept = ' The running server was not changed.';
+        if (PHP_OS_FAMILY !== 'Linux') {
+            throw new ZeroDowntimeRestartException('"--zero-downtime" works on Linux only.' . $kept);
+        }
+
+        if (!$daemon) {
+            throw new ZeroDowntimeRestartException('"--zero-downtime" needs "-d": both the old and the new server must run as daemons.' . $kept);
+        }
+
+        try {
+            $pid = $this->getRunningMasterPid();
+            if ($overrides instanceof RunOverrides) {
+                $this->assertValidOverrides($overrides);
+            }
+            $this->assertCanStart($overrides);
+            $config = $this->configLoader->getWorkermanConfig();
+            $config = $overrides instanceof RunOverrides ? $overrides->applyTo($config) : $config;
+            $blocker = HandoverState::serverBlocker($config);
+        } catch (ServerNotRunningException $e) {
+            throw new ZeroDowntimeRestartException($e->getMessage() . ' "--zero-downtime" needs a running server: use "start".', 0, $e);
+        } catch (\Exception $e) {
+            throw new ZeroDowntimeRestartException($e->getMessage() . $kept, 0, $e);
+        }
+
+        if ($blocker !== null) {
+            throw new ZeroDowntimeRestartException(sprintf('"--zero-downtime" is not possible with the new config: %s.', $blocker) . $kept);
+        }
+
+        $pidFile = $this->getConfiguredPidFile();
+        $state = HandoverState::of($pidFile, $pid);
+        if (!$state instanceof HandoverState) {
+            throw new ZeroDowntimeRestartException('The running server was started by a version without "--zero-downtime". Restart it once without this option.' . $kept);
+        }
+
+        $blocker = $state->blocker ?? HandoverState::systemdBlocker($pid);
+        if ($blocker !== null) {
+            throw new ZeroDowntimeRestartException(sprintf('"--zero-downtime" is not possible with the running server: %s.', $blocker) . $kept);
+        }
+
+        $listens = HandoverState::listens($config);
+        if ($listens !== $state->listens) {
+            throw new ZeroDowntimeRestartException(sprintf(
+                '"--zero-downtime" needs the same listen addresses as the running server (running: %s, new: %s).',
+                implode(', ', $state->listens),
+                implode(', ', $listens),
+            ) . $kept);
+        }
+
+        return new ZeroDowntimeRestart($this->processInspector, $pidFile, new Predecessor($state), $readyTimeout);
     }
 
     /**
@@ -152,7 +233,18 @@ final readonly class ServerManager
      */
     public function reload(bool $graceful = false): void
     {
+        $this->assertNoSwitchRuns();
         posix_kill($this->getRunningMasterPid(), $graceful ? \SIGUSR2 : \SIGUSR1);
+    }
+
+    /**
+     * @throws ZeroDowntimeRestartException
+     */
+    private function assertNoSwitchRuns(): void
+    {
+        if (ZeroDowntimeRestart::isRunning($this->getConfiguredPidFile())) {
+            throw new ZeroDowntimeRestartException('A zero-downtime restart is running. Try again when it ends.');
+        }
     }
 
     /**

@@ -10,6 +10,7 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidCacheWarmupTimeoutException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidMessengerConfigException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
+use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
@@ -92,6 +93,9 @@ readonly class Runner implements RunnerInterface
         $this->logProxyProtocolWarnings($config);
         $this->createWorkers($config, $schedulerConfig, $processConfig, $consumers);
         $this->configureMasterWorker($config);
+        if (Handover::isSuccessor()) {
+            Handover::holdBackgroundWorkers();
+        }
 
         $this->runWorkers();
 
@@ -201,6 +205,7 @@ readonly class Runner implements RunnerInterface
 
         MasterWorker::configureGracefulSigterm($gracefulSigterm, $gracefulStopTimeout);
         MasterWorker::configureStaticRoots($this->staticRoots($config));
+        MasterWorker::configureHandover($config);
     }
 
     private function createConfigLoader(): ConfigLoader

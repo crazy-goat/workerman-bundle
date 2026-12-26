@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Http;
 
 use CrazyGoat\WorkermanBundle\Exception\ClientInputExceptionInterface;
+use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\FileCleanupState;
 use CrazyGoat\WorkermanBundle\Integration\SentryRequestScope;
 use CrazyGoat\WorkermanBundle\Middleware\DoctrineConnectionMiddleware;
@@ -158,7 +159,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
     private function shouldCloseConnection(Request $request): bool
     {
-        return ConnectionIntent::shouldClose($request);
+        return Handover::isDraining() || ConnectionIntent::shouldClose($request);
     }
 
     private function isClientError(\Throwable $e): bool
@@ -214,7 +215,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
             $connection->close();
         }
 
-        if ($this->rebootStrategy->shouldReboot()) {
+        if (!Handover::isDraining() && $this->rebootStrategy->shouldReboot()) {
             Utils::reload();
         }
     }

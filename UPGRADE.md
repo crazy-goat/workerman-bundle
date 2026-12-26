@@ -703,7 +703,8 @@ WorkermanExceptionInterface
 │   │   ├── ServerNotRunningException
 │   │   ├── ServerStopFailedException
 │   │   ├── UnixSocketException
-│   │   └── ProxyProtocolException
+│   │   ├── ProxyProtocolException
+│   │   └── ZeroDowntimeRestartException
 │   ├── KernelException
 │   │   ├── KernelCreationException
 │   │   ├── InvalidCacheDirectoryException

@@ -41,6 +41,8 @@ These are the options:
 | `-g`, `--grace` | `stop`, `restart`, `reload` | Makes the action graceful. Workers finish their current work first. |
 | `--listen=ADDRESS` | `start`, `restart` | Replaces `listen` of one server for this run. |
 | `--processes=N` | `start`, `restart` | Replaces `processes` of one server for this run. |
+| `--zero-downtime` | `restart` | Keeps the server answering while it restarts. Needs `-d`, Linux and `reuse_port`. See [Restart without downtime](deployment.md#restart-without-downtime). |
+| `--ready-timeout=N` | `restart` | Seconds that `--zero-downtime` waits for the new HTTP workers. Default: 30. |
 | `--max-requests=N` | `start`, `restart` | Turns on the `max_requests` reload strategy with `requests: N` for this run. |
 | `--server=NAME` | `start`, `restart` | Selects the server that `--listen` and `--processes` change. |
 | `--format=FORMAT` | `status` | `text` (default) or `json`. See [status as JSON](#status-as-json). |
