@@ -273,11 +273,12 @@ final class XSendfileTest extends TestCase
 
             public function log($level, \Stringable|string $message, array $context = []): void
             {
-                $this->records[] = $context;
+                $this->records[] = ['level' => $level] + $context;
             }
         };
         $xSendfile = new XSendfile(true, 'X-Sendfile', [$this->dir . '/later'], $logger);
         self::assertSame($this->dir . '/later', $logger->records[0]['root'] ?? null);
+        self::assertSame('error', $logger->records[0]['level'] ?? null, 'The default logger of Symfony drops a warning');
 
         mkdir($this->dir . '/later');
         file_put_contents($this->dir . '/later/file', 'x');

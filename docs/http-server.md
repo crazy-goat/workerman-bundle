@@ -250,8 +250,8 @@ A `BinaryFileResponse` always sends its own file. The server only removes the tw
 
 Each worker resolves the `roots` when it starts.
 If a root is a symlink (for example `current` in a deployment), move the symlink and then run `reload`.
-Until the reload, the server sends files only from the old target.
-If a root does not exist when a worker starts, the server writes a warning and answers `404` for its files.
+Until the reload, a worker sends files only from the old target. A worker that starts again for another reason, for example after an exception, uses the new target at once.
+If a root does not exist when a worker starts, the server writes an error to the log and answers `404` for its files.
 
 The server answers `404` if the value does not name one readable regular file in one of the `roots`.
 It writes a warning with the value to the log. The client does not get the path.

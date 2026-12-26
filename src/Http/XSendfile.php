@@ -120,7 +120,7 @@ final readonly class XSendfile
         foreach ($roots as $root) {
             $error = self::rootError($root);
             if ($error !== null) {
-                $this->logger->warning('x_sendfile: no file is sent from a root that is not usable', [
+                $this->logger->error('x_sendfile: no file is sent from a root that is not usable', [
                     'root' => $root,
                     'reason' => $error,
                 ]);
