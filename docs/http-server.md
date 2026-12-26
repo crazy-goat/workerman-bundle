@@ -103,6 +103,7 @@ If the server can send no bytes for the timeout, it closes the connection.
 A closed connection first sends the rest of its data.
 If the server can send no bytes for one more timeout window, it destroys the connection.
 This frees the socket, the data and the open file.
+When both `connection_timeout` and `keepalive_timeout` are `0`, there is no timer, so this never happens and a client that stops reading can hold the socket, send buffer, and open file until the worker stops.
 
 The server can send more bytes only when the operating system has free space in the socket buffer.
 A very slow client can thus lose the end of a large response.

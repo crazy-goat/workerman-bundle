@@ -241,7 +241,7 @@ The HTTP server exposes configurable timeouts to protect against slowloris-style
 
 The maximum time (in seconds) to wait for a complete request (headers + body) on a newly established connection. The same limit applies to the second and later requests on a keep-alive connection: the time counts from the moment the sweeper sees the first bytes of the new request. If the client does not send the complete request within this window, the connection is closed. This prevents slow-read attacks where an attacker sends headers or body data byte-by-byte.
 
-Default: `120` seconds. Timeout checks run from a shared worker-level sweeper, so a connection may remain open until the next sweep (at most approximately one quarter of the smallest configured timeout, with a minimum one-second interval). Because activity is tracked at whole-second granularity, a connection may also be closed up to about one second *before* its exact timeout. Set to `0` to disable the timeout entirely: the sweeper is not armed and incomplete requests are never closed by the bundle (not recommended — removes slowloris protection).
+Default: `120` seconds. Timeout checks run from a shared worker-level sweeper, so a connection may remain open until the next sweep (at most approximately one quarter of the smallest configured timeout, with a minimum one-second interval). Because activity is tracked at whole-second granularity, a connection may also be closed up to about one second *before* its exact timeout. Set to `0` to disable the timeout entirely: incomplete requests are never closed by the bundle, and when `keepalive_timeout` is also `0` the sweeper is not armed (not recommended — removes slowloris protection).
 
 ### keepalive_timeout
 
@@ -249,7 +249,7 @@ The maximum idle time (in seconds) to keep a keep-alive connection open after th
 
 While a response is still being sent (for example a big file to a slow client), the timeout counts the time in which the server could send no bytes, not the total time. The server can send more bytes only when the operating system has free space in the socket buffer. A client that reads slowly can thus leave a long gap between two writes, although it reads without a pause.
 
-A connection that the server closed can still have data to send. If the server can send no bytes for one more timeout window, it destroys the connection. This frees the socket, the send buffer and the open file. If the applicable timeout is `0`, the other timeout sets the window. A very slow client can lose the end of a large response. A higher `keepalive_timeout` prevents this.
+A connection that the server closed can still have data to send. If the server can send no bytes for one more timeout window, it destroys the connection. This frees the socket, the send buffer and the open file. If the applicable timeout is `0`, the other timeout sets the window. If both `connection_timeout` and `keepalive_timeout` are `0`, the sweeper is not armed, so this never happens and a client that stops reading can hold the socket, send buffer, and open file until the worker stops. A very slow client can lose the end of a large response. A higher `keepalive_timeout` prevents this.
 
 Default: `30` seconds. As with `connection_timeout`, enforcement uses the shared sweeper's interval rather than a dedicated timer for each connection. Set to `0` to disable the timeout: idle keep-alive connections are then never closed by the bundle.
 
