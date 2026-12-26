@@ -98,7 +98,7 @@ final class SchedulerDocTest extends TestCase
         foreach ($blocks[1] as $block) {
             $parsed = Yaml::parse($block);
             self::assertIsArray($parsed);
-            foreach ($parsed['services'] as $definition) {
+            foreach ($parsed['services'] ?? [] as $definition) {
                 foreach ($definition['tags'] as $tag) {
                     $attributes = $tag['workerman.task'] ?? $tag;
                     self::assertTrue(isset($tag['workerman.task']) || ($tag['name'] ?? null) === 'workerman.task');
@@ -107,7 +107,7 @@ final class SchedulerDocTest extends TestCase
                         self::assertContains('name', array_keys($tag['workerman.task']));
                     }
 
-                    self::assertSame([], array_diff(array_keys($attributes), ['schedule', 'method', 'jitter', 'immediate']));
+                    self::assertSame([], array_diff(array_keys($attributes), ['schedule', 'method', 'jitter', 'immediate', 'lock']));
                     self::assertTrue(is_int($attributes['schedule']) || is_string($attributes['schedule']));
                     self::assertIsInt($attributes['jitter'] ?? 0);
                     self::assertIsBool($attributes['immediate'] ?? false);

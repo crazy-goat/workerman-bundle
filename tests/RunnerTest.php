@@ -1310,6 +1310,37 @@ final class RunnerTest extends TestCase
         }
     }
 
+    public function testDisabledSchedulerAndProcessesCreateNoWorker(): void
+    {
+        $saved = $this->saveWorkerState();
+
+        try {
+            $kernel = $this->createMock(KernelInterface::class);
+            $kernel->method('isDebug')->willReturn(true);
+            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+            $config = [
+                'servers' => [],
+                'user' => null,
+                'group' => null,
+                'reload_strategy' => [
+                    'file_monitor' => ['active' => false, 'source_dir' => [], 'file_pattern' => []],
+                ],
+                'scheduler' => ['enabled' => false],
+                'processes' => ['enabled' => false],
+            ];
+
+            $beforeCount = count($this->getWorkersProperty());
+            $this->invokeRunnerMethod($runner, 'createWorkers', $config, ['task' => ['schedule' => '1 second']], ['process' => ['processes' => 1]]);
+            $this->assertCount($beforeCount, $this->getWorkersProperty());
+
+            $config['processes']['enabled'] = true;
+            $this->invokeRunnerMethod($runner, 'createWorkers', $config, ['task' => ['schedule' => '1 second']], ['process' => ['processes' => 1]]);
+            $this->assertCount($beforeCount + 1, $this->getWorkersProperty());
+        } finally {
+            $this->restoreWorkerState($saved);
+        }
+    }
+
     public function testCreateWorkersWithoutSchedulerDoesNotCreateSchedulerWorker(): void
     {
         $saved = $this->saveWorkerState();

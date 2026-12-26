@@ -5,12 +5,20 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\KernelFactory;
+use CrazyGoat\WorkermanBundle\Scheduler\SharedTaskLocks;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
+use CrazyGoat\WorkermanBundle\Scheduler\Trigger\PeriodicalTrigger;
+use CrazyGoat\WorkermanBundle\Util\ServiceMethod;
+use CrazyGoat\WorkermanBundle\Util\Wait;
 use CrazyGoat\WorkermanBundle\Worker\SchedulerWorker;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\HttpKernel\KernelInterface;
+use Symfony\Component\Lock\Exception\LockConflictedException;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\PersistingStoreInterface;
+use Symfony\Component\Lock\Store\InMemoryStore;
 use Workerman\Events\EventInterface;
 use Workerman\Events\Select;
 use Workerman\Worker;
@@ -121,6 +129,100 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
         $this->assertLessThan(1.0, $delays[0]);
     }
 
+    public function testTwoSchedulersWithTheSameSharedLockRunATaskOnlyOneTime(): void
+    {
+        $factory = new LockFactory(new InMemoryStore());
+        $service = new ServiceMethod('test.shared.once', '__invoke');
+        $marker = $this->tmpDir . '/marker';
+        $handler = $this->handler(static fn(): int|false => file_put_contents($marker, 'x', FILE_APPEND));
+
+        foreach (['a', 'b'] as $host) {
+            Worker::$pidFile = $this->tmpDir . '/' . $host . '/workerman.pid';
+            $worker = $this->sharedWorker($service, $factory);
+            $this->invoke($worker, 'runCallback', new PeriodicalTrigger(3600), $service, 'task', $handler);
+            while (pcntl_waitpid(-1, $status) > 0) {
+            }
+        }
+
+        $this->assertTrue(Wait::until(static fn(): bool => is_file($marker), 5));
+        $this->assertSame('x', file_get_contents($marker));
+        $this->assertStringContainsString('Another scheduler holds its shared lock', $this->log());
+    }
+
+    public function testUnreachableLockStoreSkipsTheRunAndTheFactoryIsBuiltAgain(): void
+    {
+        $service = new ServiceMethod('test.shared.down', '__invoke');
+        $marker = $this->tmpDir . '/marker';
+        $built = 0;
+        $worker = $this->worker();
+        (new \ReflectionProperty($worker, 'sharedTasks'))->setValue($worker, [$service->toString() => true]);
+        (new \ReflectionProperty($worker, 'sharedLocks'))->setValue($worker, new SharedTaskLocks(
+            static function () use (&$built): LockFactory {
+                ++$built;
+
+                throw new \RuntimeException('store down');
+            },
+            null,
+            static fn(): null => null,
+        ));
+        $handler = $this->handler(static fn(): int|false => file_put_contents($marker, 'x'));
+
+        $this->invoke($worker, 'runCallback', new PeriodicalTrigger(3600), $service, 'task', $handler);
+        $this->invoke($worker, 'runCallback', new PeriodicalTrigger(3600), $service, 'task', $handler);
+
+        $this->assertSame(2, $built);
+        $this->assertFileDoesNotExist($marker);
+        $this->assertStringContainsString('Shared lock is not available: store down', $this->log());
+    }
+
+    public function testLockIsRefreshedWhileTheTaskRunsAndHeldUntilTheNextRun(): void
+    {
+        $factory = new LockFactory(new InMemoryStore());
+        $locks = new SharedTaskLocks(static fn(): LockFactory => $factory, $loop = new Select(), static fn(): null => null, 0.3);
+        $lock = $locks->acquire('resource');
+        $this->assertNotNull($lock);
+        $locks->watch(1, $lock, microtime(true) + 1.2, 'task');
+        $taken = [];
+        $loop->delay(0.6, static function () use ($locks, $factory, &$taken): void {
+            $taken['running'] = !$factory->createLock('resource')->acquire();
+            $locks->finished(1);
+        });
+        $loop->delay(0.9, static function () use ($factory, &$taken): void {
+            $taken['in window'] = !$factory->createLock('resource')->acquire();
+        });
+        $loop->delay(2.4, static function () use ($factory, &$taken, $loop): void {
+            $taken['after window'] = !$factory->createLock('resource')->acquire();
+            $loop->stop();
+        });
+        $loop->run();
+
+        $this->assertSame(['running' => true, 'in window' => true, 'after window' => false], $taken);
+    }
+
+    public function testLostLockIsLoggedOnce(): void
+    {
+        $store = $this->createMock(PersistingStoreInterface::class);
+        $calls = 0;
+        $store->method('putOffExpiration')->willReturnCallback(static function () use (&$calls): void {
+            if (++$calls > 1) {
+                throw new LockConflictedException();
+            }
+        });
+        $factory = new LockFactory($store);
+        $messages = [];
+        $locks = new SharedTaskLocks(static fn(): LockFactory => $factory, null, static function (string $message) use (&$messages): void {
+            $messages[] = $message;
+        });
+        $lock = $locks->acquire('resource');
+        $this->assertNotNull($lock);
+        $locks->watch(1, $lock, null, 'task');
+        $locks->refresh(1);
+        $locks->refresh(1);
+
+        $this->assertCount(1, $messages);
+        $this->assertStringContainsString('lost its shared lock', $messages[0]);
+    }
+
     private function writeLastRun(string $serviceId, string $when): void
     {
         file_put_contents(
@@ -156,6 +258,19 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
         return new SchedulerWorker(new KernelFactory(static fn(): KernelInterface => $kernel, []), null, null, []);
     }
 
+    private function sharedWorker(ServiceMethod $service, LockFactory $factory): SchedulerWorker
+    {
+        $worker = $this->worker();
+        (new \ReflectionProperty($worker, 'sharedTasks'))->setValue($worker, [$service->toString() => true]);
+        (new \ReflectionProperty($worker, 'sharedLocks'))->setValue($worker, new SharedTaskLocks(
+            static fn(): LockFactory => $factory,
+            null,
+            static fn(): null => null,
+        ));
+
+        return $worker;
+    }
+
     private function handler(\Closure $task): TaskHandler
     {
         $locator = new ContainerBuilder();
@@ -169,7 +284,9 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
                 ($this->task)();
             }
         };
-        $locator->set('test.immediate.loop', $service);
+        foreach (['test.immediate.loop', 'test.shared.once', 'test.shared.down'] as $id) {
+            $locator->set($id, $service);
+        }
 
         return new TaskHandler($locator, new EventDispatcher());
     }
@@ -177,5 +294,10 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
     private function invoke(SchedulerWorker $worker, string $method, mixed ...$args): void
     {
         (new \ReflectionMethod($worker, $method))->invoke($worker, ...$args);
+    }
+
+    private function log(): string
+    {
+        return (string) file_get_contents($this->tmpDir . '/workerman.log');
     }
 }

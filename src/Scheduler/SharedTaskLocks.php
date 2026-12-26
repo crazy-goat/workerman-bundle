@@ -1,0 +1,124 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CrazyGoat\WorkermanBundle\Scheduler;
+
+use Symfony\Component\Lock\Exception\LockConflictedException;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\LockInterface;
+use Workerman\Events\EventInterface;
+
+/**
+ * @internal
+ */
+final class SharedTaskLocks
+{
+    private ?LockFactory $factory = null;
+
+    /** @var array<int, array{lock: LockInterface, holdUntil: ?float, task: string, timer: ?int}> */
+    private array $running = [];
+
+    /**
+     * @param \Closure(): LockFactory $createFactory
+     * @param \Closure(string): void  $log
+     */
+    public function __construct(
+        private readonly \Closure $createFactory,
+        private readonly ?EventInterface $loop,
+        private readonly \Closure $log,
+        private readonly float $ttl = 60.0,
+    ) {
+    }
+
+    /**
+     * @throws \Throwable
+     */
+    public function acquire(string $resource): ?LockInterface
+    {
+        try {
+            $this->factory ??= ($this->createFactory)();
+            $lock = $this->factory->createLock($resource, $this->ttl, false);
+
+            return $lock->acquire() ? $lock : null;
+        } catch (\Throwable $e) {
+            $this->factory = null;
+
+            throw $e;
+        }
+    }
+
+    public function watch(int $pid, LockInterface $lock, ?float $holdUntil, string $taskName): void
+    {
+        $this->running[$pid] = [
+            'lock' => $lock,
+            'holdUntil' => $holdUntil,
+            'task' => $taskName,
+            'timer' => $this->loop?->repeat($this->ttl / 3, function () use ($pid): void {
+                $this->refresh($pid);
+            }),
+        ];
+    }
+
+    public function refresh(int $pid): void
+    {
+        $run = $this->running[$pid] ?? null;
+        if ($run === null) {
+            return;
+        }
+
+        try {
+            $run['lock']->refresh();
+        } catch (LockConflictedException) {
+            $this->forget($pid);
+            ($this->log)(sprintf('Task "%s" lost its shared lock. The run continues, and another scheduler can start the task too', $run['task']));
+        } catch (\Throwable $e) {
+            ($this->log)(sprintf('Task "%s" cannot refresh its shared lock: %s', $run['task'], $e->getMessage()));
+        }
+    }
+
+    public function finished(int $pid): void
+    {
+        $run = $this->running[$pid] ?? null;
+        if ($run === null) {
+            return;
+        }
+
+        $this->forget($pid);
+        $remaining = $run['holdUntil'] === null ? $this->ttl : $run['holdUntil'] - microtime(true);
+        if ($remaining <= 0) {
+            $this->release($run['lock'], $run['task']);
+
+            return;
+        }
+
+        try {
+            $run['lock']->refresh(max(1.0, $remaining));
+        } catch (\Throwable $e) {
+            ($this->log)(sprintf('Task "%s" cannot keep its shared lock after the run: %s', $run['task'], $e->getMessage()));
+        }
+
+        $this->loop?->delay($remaining, function () use ($run): void {
+            $this->release($run['lock'], $run['task']);
+        });
+    }
+
+    public function release(LockInterface $lock, string $taskName): void
+    {
+        try {
+            $lock->release();
+        } catch (\Throwable $e) {
+            ($this->log)(sprintf('Task "%s" cannot release its shared lock: %s', $taskName, $e->getMessage()));
+        }
+    }
+
+    private function forget(int $pid): void
+    {
+        $timer = $this->running[$pid]['timer'] ?? null;
+        if ($timer !== null) {
+            $this->loop?->offRepeat($timer);
+        }
+
+        unset($this->running[$pid]);
+    }
+}

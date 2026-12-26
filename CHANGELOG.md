@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - An interval task can run one time right after the scheduler starts, with `immediate: true` in `#[AsTask]` or in the `workerman.task` tag. A crash of the scheduler does not repeat the run before one interval is over. See [scheduler.md](docs/scheduler.md#run-right-after-the-start) (#1001)
+- A task with `lock: 'shared'` runs on one replica only, with a `symfony/lock` factory from `workerman.scheduler.lock_factory`. See [scheduler.md](docs/scheduler.md#more-than-one-replica) (#998)
+- `workerman.scheduler.enabled` and `workerman.processes.enabled` turn the scheduler or the supervised processes off on a replica (#998)
 
 ## [0.34.0] - 2026-12-26
 

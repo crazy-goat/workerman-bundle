@@ -125,6 +125,7 @@ final readonly class ServicesConfigurator
                 'method' => $attribute->method,
                 'jitter' => $attribute->jitter,
                 'immediate' => $attribute->immediate,
+                'lock' => $attribute->lock,
             ]);
         });
     }

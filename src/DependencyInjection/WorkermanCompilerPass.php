@@ -12,6 +12,7 @@ use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\PeriodicalTrigger;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerFactory;
 use CrazyGoat\WorkermanBundle\Supervisor\ProcessHandler;
+use Symfony\Component\DependencyInjection\Alias;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -51,6 +52,7 @@ final class WorkermanCompilerPass implements CompilerPassInterface
             ->addMethodCall('setSchedulerConfig', [$tasks]);
 
         $this->prepareMiddlewares($container, $configLoader);
+        $this->prepareSchedulerLock($container, $configLoader, $tasks);
         $this->recordUsedEnvs($container, $configLoader);
 
         $container
@@ -140,6 +142,7 @@ final class WorkermanCompilerPass implements CompilerPassInterface
         }
 
         $this->assertValidImmediate($id, $tag);
+        $this->assertValidLock($id, $tag['lock'] ?? null);
 
         $jitter = $tag['jitter'] ?? null;
         if ($jitter === null) {
@@ -190,6 +193,42 @@ final class WorkermanCompilerPass implements CompilerPassInterface
 
         if (!$trigger instanceof PeriodicalTrigger) {
             throw new InvalidArgumentException(sprintf('The task "%s" cannot use "immediate": only an interval schedule supports it, not a cron expression or a date.', $id));
+        }
+    }
+
+    private function assertValidLock(string $id, mixed $lock): void
+    {
+        if (!in_array($lock, [null, 'local', 'shared'], true)) {
+            throw new InvalidArgumentException(sprintf('The "lock" of the task "%s" must be "local" or "shared", got %s.', $id, get_debug_type($lock) . ' ' . var_export($lock, true)));
+        }
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $tasks
+     */
+    private function prepareSchedulerLock(ContainerBuilder $container, Definition $configLoader, array $tasks): void
+    {
+        $factoryId = null;
+        foreach ($configLoader->getMethodCalls() as [$method, $arguments]) {
+            if ($method === 'setWorkermanConfig') {
+                $factoryId = $arguments[0]['scheduler']['lock_factory'] ?? null;
+            }
+        }
+
+        if (is_string($factoryId) && $factoryId !== '') {
+            if (!$container->has($factoryId)) {
+                throw new InvalidArgumentException(sprintf('The service "%s" from "workerman.scheduler.lock_factory" does not exist.', $factoryId));
+            }
+
+            $container->setAlias('workerman.scheduler_lock_factory', new Alias($factoryId, true));
+
+            return;
+        }
+
+        foreach ($tasks as $id => $tag) {
+            if (($tag['lock'] ?? null) === 'shared') {
+                throw new InvalidArgumentException(sprintf('The task "%s" uses the lock "shared", so "workerman.scheduler.lock_factory" must be set.', $id));
+            }
         }
     }
 

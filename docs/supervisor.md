@@ -70,6 +70,23 @@ Then the process name is the service ID.
 
 Write `processes` as a number, not as a string.
 
+## Turn the processes off on a replica
+
+A replica can serve only HTTP:
+
+```yaml
+workerman:
+    processes:
+        enabled: false
+```
+
+With `false`, the server starts no supervised process.
+The value is a boolean. The default is `true`.
+It can come from the environment: `enabled: '%env(bool:WORKERMAN_PROCESSES)%'`.
+The server reads it at `start` and `restart`, and writes an `[INFO]` line to the log when it does not start the processes.
+The `bool` processor reads a text that it does not know as `false`.
+The same switch for tasks is [`scheduler.enabled`](scheduler.md#turn-the-scheduler-off-on-a-replica).
+
 ## What happens when the method ends
 
 Every process runs your method one time, in the worker.

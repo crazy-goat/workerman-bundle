@@ -16,6 +16,7 @@ final class AsTask
         public ?string $method = null,
         public ?int $jitter = null,
         public bool $immediate = false,
+        public ?string $lock = null,
     ) {
     }
 }

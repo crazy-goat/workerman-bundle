@@ -37,6 +37,7 @@ The attribute has these parameters. All of them are optional.
 | `method` | The method to call. The default is `__invoke`. |
 | `jitter` | A random delay in seconds. See [Jitter](#jitter). |
 | `immediate` | `true` runs an interval task one time right after the start. The default is `false`. See [Run right after the start](#run-right-after-the-start). |
+| `lock` | `shared` runs the task on one replica only. The default is `local`. See [More than one replica](#more-than-one-replica). |
 
 A task without a `schedule` is skipped. See [Bad or missing schedule](#bad-or-missing-schedule).
 
@@ -47,7 +48,7 @@ Ask for what you need in the constructor of the service.
 
 `#[AsTask]` adds the tag `workerman.task` for you.
 You can add the same tag in a service file instead.
-The tag has the attributes `schedule`, `method`, `jitter` and `immediate`.
+The tag has the attributes `schedule`, `method`, `jitter`, `immediate` and `lock`.
 
 ```yaml
 services:
@@ -140,6 +141,79 @@ services:
 - `start`, `restart` and `reload` run the task again at once.
 - A scheduler that crashed is started again by the master. It does not run the task again if the task ran less than one interval ago. It waits for the rest of the interval. So a crash loop cannot run the task in a fast loop. The scheduler keeps the time of the last run in a `workerman.task.*.immediate` file next to the PID file.
 
+## More than one replica
+
+The lock of a task is a local file.
+It does not work across hosts: with 3 replicas, every task runs 3 times.
+
+### Shared lock
+
+A task with `lock: 'shared'` also takes a lock in a store that all replicas share.
+Only one replica runs it.
+It needs the package `symfony/lock` (`composer require symfony/lock`).
+
+```yaml
+# config/packages/framework.yaml
+framework:
+    lock: '%env(LOCK_DSN)%'     # for example redis://redis:6379
+
+# config/packages/workerman.yaml
+workerman:
+    scheduler:
+        lock_factory: lock.default.factory
+```
+
+```php
+#[AsTask(schedule: '0 0 * * *', lock: 'shared')]
+final class DailyReport
+{
+    public function __invoke(): void
+    {
+        // ...
+    }
+}
+```
+
+`lock_factory` is the service ID of a `Symfony\Component\Lock\LockFactory`.
+The build stops with an error if the service does not exist, or if a task uses `shared` without `lock_factory`.
+Use a store that all replicas can reach, for example Redis or a database.
+`flock` and `semaphore` work on one host only.
+The key of the lock comes from the service ID and the method.
+So two applications must not use the same store without a separate prefix.
+
+How it works:
+
+- The scheduler process takes the lock before the run. It boots a second kernel for this, so the task does not use the same store connection.
+- While the task runs, the scheduler refreshes the lock. The lock lives 60 seconds after the last refresh.
+- After the run, the replica keeps the lock until just before its next planned time (at most 1 second before). So a replica with another start time or a clock that is a little different does not run the task again. For a date, the lock stays 60 seconds.
+- A replica that does not get the lock writes `Task "<name>" skipped. Another scheduler holds its shared lock` and waits for its next planned time.
+- With an interval schedule, the replica that holds the lock keeps running the task. The guarantee is about one run per interval, not a run at a fixed second.
+- With `immediate: true`, a new start does not run the task while the lock of the last run is still held.
+
+Limits:
+
+- If the store cannot be reached, the scheduler does not run the task. It writes `Shared lock is not available` to the log and tries again at the next planned time, with a new connection.
+- If the lock is lost during a run (the store lost the key, or the refresh came too late), the scheduler writes `lost its shared lock` to the log. It does not stop the task. Another replica can then start it.
+- If the scheduler stops or reloads while a task runs, nothing refreshes the lock. A task that runs more than 60 seconds longer can then start on another replica.
+- If a replica dies during a run, another replica can run the task after 60 seconds, at its next planned time.
+- The clocks of the replicas must be nearly equal for cron and date schedules.
+- A store call blocks the scheduler. Set short timeouts in the store connection.
+
+### Turn the scheduler off on a replica
+
+```yaml
+workerman:
+    scheduler:
+        enabled: false
+```
+
+With `false`, the server starts no scheduler process.
+The value is a boolean. The default is `true`.
+It can come from the environment: `enabled: '%env(bool:WORKERMAN_SCHEDULER)%'`.
+The server reads it at `start` and `restart`, and writes an `[INFO]` line to the log when it does not start the scheduler.
+The `bool` processor reads a text that it does not know as `false`.
+The same switch for supervised processes is [`processes.enabled`](supervisor.md#turn-the-processes-off-on-a-replica).
+
 ## Jitter
 
 `jitter` is the largest random delay in seconds.
@@ -169,6 +243,7 @@ Before a run, the scheduler takes the lock.
 If the lock is not free, the last run is still going.
 Then the scheduler skips this run and plans the next one.
 So two runs of the same task never work at the same time on one host.
+For more than one host, see [More than one replica](#more-than-one-replica).
 A scheduler reload keeps a running task's lock file: the new scheduler leaves a task PID file
 in place, so a locked file blocks the new run until the old child ends, while a stale file the
 process can open and owns is reused by the next run. A file it cannot open or does not own is

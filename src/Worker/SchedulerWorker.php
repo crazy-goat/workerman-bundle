@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\KernelFactory;
+use CrazyGoat\WorkermanBundle\Scheduler\SharedTaskLocks;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\JitterTrigger;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\PeriodicalTrigger;
@@ -12,6 +13,8 @@ use CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerFactory;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerInterface;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
 use CrazyGoat\WorkermanBundle\Util\ServiceMethod;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\LockInterface;
 use Workerman\Worker;
 
 final class SchedulerWorker
@@ -28,6 +31,11 @@ final class SchedulerWorker
 
     /** @var array<string, true> */
     private array $immediateTasks = [];
+
+    /** @var array<string, true> */
+    private array $sharedTasks = [];
+
+    private ?SharedTaskLocks $sharedLocks = null;
 
     /**
      * @param mixed[] $schedulerConfig
@@ -49,6 +57,19 @@ final class SchedulerWorker
             $kernel = $kernelFactory->bootKernel();
             $handler = $kernel->getContainer()->get('workerman.task_handler');
             assert($handler instanceof TaskHandler);
+
+            $this->sharedLocks = new SharedTaskLocks(
+                static function () use ($kernel): LockFactory {
+                    $lockKernel = clone $kernel;
+                    $lockKernel->boot();
+                    $factory = $lockKernel->getContainer()->get('workerman.scheduler_lock_factory');
+                    assert($factory instanceof LockFactory);
+
+                    return $factory;
+                },
+                $this->worker::$globalEvent,
+                fn(string $message) => $this->worker->log($this->worker->name . ' ' . $message),
+            );
 
             $this->scheduleTasks($schedulerConfig, $handler);
         };
@@ -114,6 +135,9 @@ final class SchedulerWorker
         if (($serviceConfig['immediate'] ?? false) === true) {
             $this->immediateTasks[$service->toString()] = true;
         }
+        if (($serviceConfig['lock'] ?? null) === 'shared') {
+            $this->sharedTasks[$service->toString()] = true;
+        }
         $this->scheduleCallback($trigger, $service, $taskName, $handler);
     }
 
@@ -125,6 +149,8 @@ final class SchedulerWorker
     private function handleSigchld(): void
     {
         while (($pid = pcntl_waitpid(-1, $status, WNOHANG)) > 0) {
+            $this->sharedLocks?->finished($pid);
+
             if (pcntl_wifexited($status)) {
                 $exitCode = pcntl_wexitstatus($status);
                 if ($exitCode !== 0) {
@@ -253,18 +279,77 @@ final class SchedulerWorker
             return;
         }
 
-        if (isset($this->immediateTasks[$service->toString()])) {
+        $key = $service->toString();
+        $lock = null;
+        $holdUntil = null;
+        if (isset($this->sharedTasks[$key])) {
+            $holdUntil = $this->holdSharedLockUntil($trigger, $key);
+            $lock = $this->acquireSharedLock($service, $taskName);
+            if (!$lock instanceof LockInterface) {
+                $this->releaseLock($fp);
+                $this->scheduleCallback($trigger, $service, $taskName, $handler);
+
+                return;
+            }
+        }
+
+        if (isset($this->immediateTasks[$key])) {
             $this->recordImmediateRun($service);
         }
 
         $pid = \pcntl_fork();
         if ($pid === -1) {
+            if ($lock instanceof LockInterface) {
+                $this->sharedLocks?->release($lock, $taskName);
+            }
             $this->handleForkError($fp, $trigger, $service, $taskName, $handler);
         } elseif ($pid > 0) {
+            if ($lock instanceof LockInterface) {
+                $this->sharedLocks?->watch($pid, $lock, $holdUntil, $taskName);
+            }
             $this->handleParent($fp, $trigger, $service, $taskName, $handler);
         } else {
             $this->handleChild($pidFile, $service, $taskName, $handler);
         }
+    }
+
+    private function acquireSharedLock(ServiceMethod $service, string $taskName): ?LockInterface
+    {
+        assert($this->sharedLocks instanceof SharedTaskLocks);
+
+        try {
+            $lock = $this->sharedLocks->acquire('workerman.task.' . hash('xxh64', $service->toString()));
+        } catch (\Throwable $e) {
+            $this->worker->log(sprintf('%s Task "%s" skipped. Shared lock is not available: %s', $this->worker->name, $taskName, $e->getMessage()));
+
+            return null;
+        }
+
+        if (!$lock instanceof LockInterface) {
+            $this->worker->log(sprintf('%s Task "%s" skipped. Another scheduler holds its shared lock', $this->worker->name, $taskName));
+        }
+
+        return $lock;
+    }
+
+    private function holdSharedLockUntil(TriggerInterface $trigger, string $key): ?float
+    {
+        while ($trigger instanceof JitterTrigger) {
+            $trigger = $trigger->innerTrigger();
+        }
+
+        $now = new \DateTimeImmutable();
+        $next = $trigger instanceof PeriodicalTrigger
+            ? $trigger->getNextRunDate($this->nextRunDates[$key] ?? $now)
+            : $trigger->getNextRunDate($now->modify('+1 second'));
+        if (!$next instanceof \DateTimeImmutable) {
+            return null;
+        }
+
+        $current = (float) $now->format('U.u');
+        $window = max(0.0, (float) $next->format('U.u') - $current);
+
+        return $current + $window - min(1.0, $window / 10);
     }
 
     /**

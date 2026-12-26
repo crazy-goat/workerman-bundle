@@ -56,6 +56,8 @@ final class WorkermanBundle extends AbstractBundle
      *     response_chunk_size?: int,
      *     trusted_hosts?: list<string>,
      *     x_sendfile: array{enabled: bool, header: string, roots: list<string>},
+     *     scheduler?: array{enabled?: bool, lock_factory?: string|null},
+     *     processes?: array{enabled?: bool},
      *     restart?: array{
      *         delay?: int,
      *         max_delay?: int,
