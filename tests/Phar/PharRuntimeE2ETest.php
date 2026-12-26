@@ -112,6 +112,45 @@ final class PharRuntimeE2ETest extends TestCase
         self::assertStringStartsWith($run . '/var/cache/build-', (string) $probe['cacheDir']);
     }
 
+    public function testWarnsOnceAboutEachIgnoredVariableWithoutItsValue(): void
+    {
+        $this->requireDotenv();
+        $this->build();
+        file_put_contents($this->dir . '/run/.env', "APP_RUNTIME_OPTIONS=secret-value\nexport APP_LOG_DIR=secret-value\n");
+
+        $output = $this->assertSucceeds(['app:probe']);
+        $file = realpath($this->dir . '/run') . '/.env';
+
+        self::assertSame(1, substr_count($output, 'Ignored "APP_RUNTIME_OPTIONS" in "' . $file . '"'), $output);
+        self::assertSame(1, substr_count($output, 'Ignored "APP_LOG_DIR" in "' . $file . '"'), $output);
+        self::assertStringNotContainsString('secret-value', $output);
+    }
+
+    public function testAppEnvFromDotenvFileWithPathIsRefused(): void
+    {
+        $this->requireDotenv();
+        $this->build();
+        file_put_contents($this->dir . '/run/.env', "APP_ENV=../x\n");
+
+        [$code, $output] = $this->phar(['app:probe']);
+
+        self::assertSame(1, $code, $output);
+        self::assertStringContainsString('APP_ENV has invalid characters', $output);
+    }
+
+    public function testTwoCopiesOfOneBuildDoNotShareTheCache(): void
+    {
+        $this->build();
+        $env = ['WORKERMAN_RUNTIME_DIR' => $this->dir . '/run'];
+        $first = $this->probe($env)['cacheDir'];
+        mkdir($this->dir . '/copy', 0700);
+        copy($this->dir . '/run/app.phar', $this->dir . '/copy/app.phar');
+
+        $output = $this->assertSucceeds(['app:probe'], $env, $this->dir . '/copy/app.phar');
+
+        self::assertStringNotContainsString((string) $first, $output);
+    }
+
     public function testWarnsWhenTheApplicationHasNoDotenv(): void
     {
         file_put_contents($this->dir . '/project/without_dotenv', '');

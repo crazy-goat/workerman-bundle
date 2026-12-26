@@ -21,9 +21,17 @@ if (is_file($runtimeDir . '/.env')) {
             exit(1);
         }
 
-        CrazyGoat\WorkermanBundle\Phar\DotenvGuard::loadKeepingRealEnvironment(static function () use ($runtimeDir): void {
+        $pharDotenvWarnings = CrazyGoat\WorkermanBundle\Phar\DotenvGuard::loadKeepingRealEnvironment($runtimeDir, static function () use ($runtimeDir): void {
             (new Symfony\Component\Dotenv\Dotenv())->loadEnv($runtimeDir . '/.env', 'APP_ENV', '__APP_ENV__');
         });
+        foreach ($pharDotenvWarnings as $pharDotenvWarning) {
+            fwrite(STDERR, $pharDotenvWarning . PHP_EOL);
+        }
+
+        if (preg_match('/^[a-zA-Z0-9_\x80-\xff]*$/', (string) ($_SERVER['APP_ENV'] ?? '')) !== 1) {
+            fwrite(STDERR, sprintf('APP_ENV has invalid characters. Use letters, digits and "_". Look at the environment and at the .env files in "%s".' . PHP_EOL, $runtimeDir));
+            exit(1);
+        }
     } else {
         fwrite(STDERR, sprintf('The file "%s/.env" is ignored: the application has no symfony/dotenv.' . PHP_EOL, $runtimeDir));
     }
@@ -35,7 +43,7 @@ $pharBuildCachePrefix = $runtimeDir . '/var/cache/build-';
 // consumers may read $_ENV or getenv(). Mirror a user-provided value to all
 // three, and fall back to the runtime directory when none is set.
 $pharRuntimeDefaults = [
-    'APP_CACHE_DIR' => $pharBuildCachePrefix . '__BUILD_ID__',
+    'APP_CACHE_DIR' => $pharBuildCachePrefix . '__BUILD_ID__-' . hash('xxh64', __FILE__),
     'APP_LOG_DIR' => $runtimeDir . '/var/log',
 ];
 

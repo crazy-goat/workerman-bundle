@@ -187,8 +187,11 @@ The build does not put the `.env` files into the archive.
 
 A file cannot set these variables, because they control the runtime paths and the safety checks:
 `WORKERMAN_RUNTIME_DIR`, `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE`, `APP_CACHE_DIR`, `APP_BUILD_DIR`,
-`APP_SHARE_DIR`, `APP_LOG_DIR`, `SYMFONY_DOTENV_PATH` and `SYMFONY_DOTENV_VARS`.
-A value in a file has no effect.
+`APP_SHARE_DIR`, `APP_LOG_DIR`, `APP_RUNTIME`, `APP_RUNTIME_OPTIONS`, `SYMFONY_DOTENV_PATH` and `SYMFONY_DOTENV_VARS`.
+A value in a file has no effect. The command prints a warning with the name of the variable and of the file.
+
+`APP_ENV` can have only letters, digits and `_`.
+The runtime directory must not have a directory with a name that starts with `.env.`.
 
 #### Who can own the files
 
@@ -206,6 +209,9 @@ When a different user runs the command:
 - That user or `root` owns the file and the link to it.
 - Other users cannot write to the file or to its directory.
 - A group can write to the directory only if the user is in that group.
+
+A directory with the sticky bit, for example with mode 1777, is also refused.
+Other users cannot replace your files there, but they can add a missing `.env.local`.
 
 `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` does not change these checks.
 
@@ -234,9 +240,10 @@ The other variables are in [configuration.md](configuration.md#environment-varia
 The archive has no cache. The server makes it in the runtime directory at the first start.
 
 Each build has a build ID, which is a hash of the content of the archive.
-The cache is in `var/cache/build-<id>/<environment>`.
+The directory name also has a hash of the path of the file.
+The cache is in `var/cache/build-<id>/<environment>`, where `<id>` holds both hashes.
 So a new archive makes a new cache, and you do not run `cache:clear`.
-The same content gives the same ID.
+The same content at the same path gives the same directory.
 
 Replace the file, then restart the server:
 

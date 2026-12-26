@@ -67,6 +67,25 @@ final class DotenvGuardTest extends TestCase
         yield 'world-writable file' => [0700, 0666];
     }
 
+    public function testUserRefusesDirectoryThatLetsAppEnvLeaveTheRuntimeDir(): void
+    {
+        mkdir($this->dir . '/.env.', 0700);
+
+        $refusal = (new DotenvGuard(posix_geteuid()))->refusal($this->dir);
+        rmdir($this->dir . '/.env.');
+
+        self::assertStringContainsString('is a directory', (string) $refusal);
+    }
+
+    public function testRefusalOfStickyDirectoryGivesTheReason(): void
+    {
+        chmod($this->dir, 01777);
+
+        $refusal = (new DotenvGuard(posix_geteuid()))->refusal($this->dir);
+
+        self::assertStringContainsString('The sticky bit does not stop this', (string) $refusal);
+    }
+
     public function testUserRefusesDanglingLink(): void
     {
         symlink($this->dir . '/missing', $this->dir . '/.env.local');
