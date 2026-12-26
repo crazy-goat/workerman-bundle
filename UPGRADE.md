@@ -42,6 +42,24 @@ A worker that cannot switch after the start stops the whole server and writes an
 
 A start as a user other than root does not change.
 
+A `group` without a `user` works as before: root workers get that group.
+
+### The restart delay needs a state directory that is safe to use
+
+This applies when the restart delay is on. When the workers cannot use `restart/` next to the PID file,
+the server runs without the delay, and `start` and `restart` write a `[WARN]` line to the log.
+For example, this happens when root runs the workers and `restart/` belongs to another user. Remove the
+directory, and the next start creates it again. See [supervisor.md](docs/supervisor.md#restart-delay).
+
+With `user` or `group` set, the bundle no longer removes permissions from the PID directory. It only adds
+the search permission.
+
+### New warning for a Unix socket directory
+
+When root starts the server, it can write a `[WARN]` line about the directory of a Unix socket. You do
+not need to do anything: the server starts and works as before. See
+[security.md](docs/security.md#unix-socket-directory) to remove the warning.
+
 ### HTTP workers run in web mode
 
 The HTTP workers now have `APP_RUNTIME_MODE=web=1&worker=1`. Before, Symfony saw them as CLI processes.
