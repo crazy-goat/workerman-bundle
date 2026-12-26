@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidCacheDirectoryException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheWarmupTimeoutException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
+use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Util\Wait;
@@ -69,6 +70,7 @@ readonly class Runner implements RunnerInterface
         $processConfig = $configLoader->getProcessConfig();
 
         $this->checkStaticRoots($config);
+        $this->checkXSendfileRoots($config);
         $this->applyEventLoop($config);
         $this->applyWorkermanConfig($config);
         $this->warnAboutGrpcExtension();
@@ -299,6 +301,31 @@ readonly class Runner implements RunnerInterface
                 $missing,
                 $this->kernelFactory->isDebug() ? '' : ' If you changed the path, run "cache:clear".',
             ));
+        }
+    }
+
+    /**
+     * @param mixed[] $config
+     * @throws InvalidStaticRootException
+     */
+    private function checkXSendfileRoots(array $config): void
+    {
+        $options = $config['x_sendfile'] ?? null;
+        if (!\is_array($options) || !($options['enabled'] ?? false) || !$this->isStartOrRestart()) {
+            return;
+        }
+
+        clearstatcache(true);
+        foreach ((array) ($options['roots'] ?? []) as $root) {
+            $error = XSendfile::rootError((string) $root);
+            if ($error !== null) {
+                throw new InvalidStaticRootException(\sprintf(
+                    'The "x_sendfile" root "%s" %s.%s',
+                    $root,
+                    $error,
+                    $this->kernelFactory->isDebug() ? '' : ' If you changed the path, run "cache:clear".',
+                ));
+            }
         }
     }
 

@@ -25,6 +25,7 @@ final readonly class ConfigurationTreeBuilder
         $this->configureRestartNode($children);
         $this->configureServersNode($children);
         $this->configureReloadStrategyNode($children);
+        $this->configureXSendfileNode($children);
         $this->configureBuildNode($children);
 
         $children->end();
@@ -120,6 +121,34 @@ final readonly class ConfigurationTreeBuilder
                 ->prototype('scalar')->end()
                 ->defaultValue([])
                 ->end();
+    }
+
+    private function configureXSendfileNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('x_sendfile')
+                ->info('Send a file for a response with an X-Sendfile or X-Accel-Redirect header. Read the security note in docs/security.md first.')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->booleanNode('enabled')
+                        ->defaultFalse()
+                        ->end()
+                    ->enumNode('header')
+                        ->info('The response header. For both names the value is an absolute file system path.')
+                        ->values(['X-Sendfile', 'X-Accel-Redirect'])
+                        ->defaultValue('X-Sendfile')
+                        ->end()
+                    ->arrayNode('roots')
+                        ->info('Absolute directories. The server sends only files under them.')
+                        ->prototype('scalar')->end()
+                        ->defaultValue([])
+                        ->end()
+                ->end()
+                ->validate()
+                    ->ifTrue(static fn(array $options): bool => $options['enabled'] === true && $options['roots'] === [])
+                    ->thenInvalid('The "x_sendfile.roots" option must not be empty when "x_sendfile.enabled" is true.')
+                ->end()
+            ->end();
     }
 
     private function configureRestartNode(NodeBuilder $node): void
