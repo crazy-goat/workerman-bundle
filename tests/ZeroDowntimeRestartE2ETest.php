@@ -1,0 +1,321 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CrazyGoat\WorkermanBundle\Test;
+
+use CrazyGoat\WorkermanBundle\Util\Wait;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * @see https://github.com/crazy-goat/workerman-bundle/issues/997
+ */
+#[Group('e2e')]
+final class ZeroDowntimeRestartE2ETest extends TestCase
+{
+    private const CONSOLE = __DIR__ . '/Fixtures/zero_downtime_console.php';
+
+    private const LOAD = __DIR__ . '/Fixtures/zero_downtime_load.php';
+
+    private const RESTART = ['restart', '-d', '--zero-downtime'];
+
+    private string $dir = '';
+
+    private int $port = 0;
+
+    private int $exitCode = 0;
+
+    /** @var list<resource> */
+    private array $loads = [];
+
+    protected function setUp(): void
+    {
+        if (!\extension_loaded('pcntl') || !\extension_loaded('posix')) {
+            self::markTestSkipped('pcntl and posix extensions are required.');
+        }
+
+        $this->dir = \sys_get_temp_dir() . '/wmb997-' . \bin2hex(\random_bytes(4));
+        \mkdir($this->dir, 0700);
+        $socket = \stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($socket);
+        $name = (string) \stream_socket_get_name($socket, false);
+        \fclose($socket);
+        $this->port = (int) \substr($name, (int) \strrpos($name, ':') + 1);
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->dir === '') {
+            return;
+        }
+
+        \touch($this->dir . '/stop-load');
+        foreach ($this->loads as $load) {
+            Wait::until(static fn(): bool => !\proc_get_status($load)['running'], 20);
+        }
+        if (\is_file($this->dir . '/workerman.pid')) {
+            $this->console('1', ['stop']);
+        }
+        \exec('rm -rf ' . \escapeshellarg($this->dir));
+    }
+
+    public function testRefusesWithoutDaemonModeAndWithAnotherAction(): void
+    {
+        self::assertStringContainsString('works only with restart', $this->console('1', ['stop', '--zero-downtime']));
+        self::assertSame(1, $this->exitCode);
+
+        $expected = PHP_OS_FAMILY === 'Linux' ? 'needs "-d"' : 'works on Linux only';
+        self::assertStringContainsString($expected, $this->console('1', ['restart', '--zero-downtime']));
+        self::assertSame(1, $this->exitCode);
+    }
+
+    public function testNoRequestFailsAndTheNewReleaseTakesOver(): void
+    {
+        $this->requireLinux();
+        $this->startServer();
+        $first = $this->masterPid();
+        $this->waitForLog('task.log');
+        $this->waitForLog('process.log');
+
+        $this->startLoad('new');
+        $this->startLoad('keepalive');
+        \usleep(500_000);
+
+        foreach (['2', '3'] as $release) {
+            $previous = $this->masterPid();
+            $running = \stream_socket_client('tcp://127.0.0.1:' . $this->port);
+            self::assertIsResource($running);
+            \fwrite($running, "GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            \usleep(100_000);
+            $output = $this->console($release, self::RESTART);
+            self::assertSame(0, $this->exitCode, $output);
+            self::assertStringContainsString('Workerman restarted', $output);
+            self::assertNotSame($previous, $this->masterPid());
+            self::assertFalse($this->isAlive($previous), 'The old master must be gone');
+            self::assertSame($release, $this->body());
+            self::assertStringEndsWith((string) ((int) $release - 1), (string) \stream_get_contents($running), 'A running request ends');
+        }
+
+        foreach ($this->stopLoads() as $result) {
+            self::assertGreaterThan(100, $result['total']);
+            if ($this->migratesAcceptQueue()) {
+                self::assertSame(0, $result['failed'], (string) \json_encode($result['errors']));
+            } else {
+                self::assertLessThanOrEqual(\max(2, \intdiv($result['total'], 5000)), $result['failed'], (string) \json_encode($result['errors']));
+            }
+        }
+
+        self::assertFalse($this->isAlive($first));
+        self::assertSame(2, \substr_count((string) \file_get_contents($this->dir . '/workerman.log'), 'has been stopped'), 'Both old masters end by themselves');
+        $status = '';
+        self::assertTrue(Wait::until(function () use (&$status): bool {
+            $status = $this->console('3', ['status']);
+
+            return \preg_match_all('/^\d+\s.*\[Server\]/m', $status) === 2;
+        }, 10), $status);
+        $this->assertNoOverlap('task.log');
+        $this->assertNoOverlap('process.log');
+
+        $this->console('3', ['reload']);
+        self::assertSame('3', $this->body());
+        $this->console('3', ['stop']);
+        self::assertSame(0, $this->exitCode);
+        self::assertFalse(Wait::until(fn(): bool => $this->body() !== null, 1));
+    }
+
+    public function testAReleaseThatDoesNotGetReadyLeavesTheOldServer(): void
+    {
+        $this->requireLinux();
+        $this->startServer();
+        $master = $this->masterPid();
+        $processes = $this->countProcesses();
+        $this->startLoad('new');
+
+        foreach (['fail' => 'this release cannot boot', 'hang' => 'was not ready after 3 seconds'] as $boot => $message) {
+            $output = $this->console('2', [...self::RESTART, '--ready-timeout=3'], ['WMB_ZDT_BOOT' => $boot]);
+
+            self::assertSame(1, $this->exitCode, $output);
+            self::assertStringContainsString($message, (string) \preg_replace('/\s+/', ' ', $output));
+            self::assertSame($master, $this->masterPid());
+            self::assertSame('1', $this->body());
+            self::assertTrue(Wait::until(fn(): bool => $this->countProcesses() === $processes, 10), 'Nothing of the new server may stay');
+        }
+
+        foreach ($this->stopLoads() as $result) {
+            self::assertSame(0, $result['failed'], (string) \json_encode($result['errors']));
+        }
+    }
+
+    public function testRefusesWhenTheNewOrTheRunningServerCannotHandOver(): void
+    {
+        $this->requireLinux();
+        $this->assertRefused('needs a running server', '2');
+
+        $this->startServer();
+        $this->assertRefused('does not have "reuse_port: true"', '3', ['WMB_ZDT_REUSE_PORT' => '0']);
+        $this->assertRefused('Unix socket', '4', ['WMB_ZDT_UNIX' => '1']);
+        $this->console('1', ['stop']);
+
+        \exec('rm -rf ' . \escapeshellarg($this->dir . '/release-1'));
+        $this->startServer(['WMB_ZDT_REUSE_PORT' => '0']);
+        $this->assertRefused('not possible with the running server', '2');
+    }
+
+    /**
+     * @param array<string, string> $env
+     */
+    private function assertRefused(string $message, string $release, array $env = []): void
+    {
+        $pid = \is_file($this->dir . '/workerman.pid') ? $this->masterPid() : null;
+        $output = $this->console($release, self::RESTART, $env);
+
+        self::assertSame(1, $this->exitCode, $output);
+        self::assertStringContainsString($message, (string) \preg_replace('/\s+/', ' ', $output));
+        if ($pid !== null) {
+            self::assertSame($pid, $this->masterPid());
+            self::assertTrue($this->isAlive($pid));
+        }
+    }
+
+    private function requireLinux(): void
+    {
+        if (PHP_OS_FAMILY !== 'Linux') {
+            self::markTestSkipped('"--zero-downtime" works on Linux only.');
+        }
+    }
+
+    private function migratesAcceptQueue(): bool
+    {
+        return \trim((string) @\file_get_contents('/proc/sys/net/ipv4/tcp_migrate_req')) === '1';
+    }
+
+    /**
+     * @param array<string, string> $env
+     */
+    private function startServer(array $env = []): void
+    {
+        $output = $this->console('1', ['start', '-d'], $env);
+        self::assertTrue(Wait::until(fn(): bool => $this->body() === '1', 15), $output);
+    }
+
+    private function masterPid(): int
+    {
+        return (int) \file_get_contents($this->dir . '/workerman.pid');
+    }
+
+    private function isAlive(int $pid): bool
+    {
+        $stat = @\file_get_contents('/proc/' . $pid . '/stat');
+
+        return \is_string($stat) && !\str_contains($stat, ') Z ');
+    }
+
+    private function countProcesses(): int
+    {
+        $count = 0;
+        foreach (\glob('/proc/[0-9]*/environ') ?: [] as $environ) {
+            if (\str_contains((string) @\file_get_contents($environ), 'WMB_ZDT_DIR=' . $this->dir . "\0")
+                && $this->isAlive((int) \basename(\dirname($environ)))
+            ) {
+                ++$count;
+            }
+        }
+
+        return $count;
+    }
+
+    private function body(): ?string
+    {
+        $context = \stream_context_create(['http' => ['timeout' => 2, 'header' => 'Connection: close']]);
+        $body = @\file_get_contents('http://127.0.0.1:' . $this->port . '/release', false, $context);
+
+        return \is_string($body) ? $body : null;
+    }
+
+    private function waitForLog(string $file): void
+    {
+        self::assertTrue(Wait::until(fn(): bool => \is_file($this->dir . '/' . $file), 15), $file);
+    }
+
+    private function assertNoOverlap(string $file): void
+    {
+        self::assertTrue(Wait::until(
+            fn(): bool => \str_contains("\n" . \file_get_contents($this->dir . '/' . $file), "\n3 "),
+            10,
+        ), $file . ' has no entry of the last release');
+
+        $entries = [];
+        foreach (\file($this->dir . '/' . $file, \FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+            [$release, $time] = \explode(' ', $line);
+            $entries[$time] = (int) $release;
+        }
+        \ksort($entries);
+        $releases = \array_values($entries);
+        $sorted = $releases;
+        \sort($sorted);
+
+        self::assertSame($sorted, $releases, $file);
+    }
+
+    private function startLoad(string $mode): void
+    {
+        $load = \proc_open(
+            [\PHP_BINARY, self::LOAD, (string) $this->port, '4', $mode, $this->dir . '/stop-load'],
+            [1 => ['file', $this->dir . '/load-' . \count($this->loads), 'w'], 2 => ['file', '/dev/null', 'w']],
+            $pipes,
+        );
+        self::assertIsResource($load);
+        $this->loads[] = $load;
+    }
+
+    /**
+     * @return list<array{total: int, failed: int, errors: array<string, int>}>
+     */
+    private function stopLoads(): array
+    {
+        \touch($this->dir . '/stop-load');
+        $results = [];
+        foreach ($this->loads as $i => $load) {
+            self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($load)['running'], 20));
+            $result = \json_decode((string) \file_get_contents($this->dir . '/load-' . $i), true);
+            self::assertIsArray($result);
+            self::assertIsArray($result['errors']);
+            $errors = [];
+            foreach ($result['errors'] as $error => $count) {
+                $errors[(string) $error] = (int) $count;
+            }
+            $results[] = ['total' => (int) $result['total'], 'failed' => (int) $result['failed'], 'errors' => $errors];
+        }
+
+        return $results;
+    }
+
+    /**
+     * @param list<string> $arguments
+     * @param array<string, string> $env
+     */
+    private function console(string $release, array $arguments, array $env = []): string
+    {
+        $output = $this->dir . '/command.log';
+        $release = \ctype_digit($release) ? $release : '2';
+        $process = \proc_open(
+            [\PHP_BINARY, self::CONSOLE, 'workerman:server', ...$arguments],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', $output, 'w'], 2 => ['file', $output, 'a']],
+            $pipes,
+            null,
+            [...\getenv(), 'WMB_ZDT_DIR' => $this->dir, 'WMB_ZDT_PORT' => (string) $this->port, 'WMB_ZDT_RELEASE' => $release, 'APP_CACHE_DIR' => $this->dir . '/release-' . $release . '/cache', ...$env],
+        );
+        self::assertIsResource($process);
+        $status = ['running' => true, 'exitcode' => -1];
+        self::assertTrue(Wait::until(static function () use ($process, &$status): bool {
+            $status = \proc_get_status($process);
+
+            return !$status['running'];
+        }, 40), 'The command did not finish');
+        $this->exitCode = (int) $status['exitcode'];
+        \proc_close($process);
+
+        return (string) \file_get_contents($output);
+    }
+}

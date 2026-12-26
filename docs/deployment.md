@@ -151,7 +151,7 @@ So choose by what changed:
 With systemd, run them as `systemctl reload myapp` and `systemctl restart myapp`.
 `systemctl reload` only sends the signal and returns at once.
 The new workers are not up yet, so do not test the new code right after it.
-While `restart` runs, the server does not answer for a moment.
+While `restart` runs, the server does not answer for a moment (see [restart without downtime](#restart-without-downtime)).
 A request that takes longer than `stop_timeout` is cut: the client gets an empty reply (see [Stop time and graceful stop](#stop-time-and-graceful-stop)).
 See [Commands](commands.md#stop-restart-and-reload) for the signals and the wait times.
 
@@ -183,6 +183,110 @@ systemctl restart myapp
 Step 3 is the one that people forget: see the next section.
 The server also warms up the cache itself at start when the cache file is missing (in `prod`) or out of date (in debug mode).
 Then the user of the unit owns the cache, so this is safe, but the start takes longer.
+
+## Restart without downtime
+
+`restart -d --zero-downtime` starts the new server next to the old one, on the same ports.
+The old server stops only when all new HTTP workers listen.
+Use it for a new release directory, or for a change that needs `restart`.
+
+### When you can use it
+
+| Setup | Does it work? |
+|-------|---------------|
+| Linux, server started with `start -d` | Yes |
+| systemd unit in the foreground (the [unit above](#systemd-unit)), Docker or Kubernetes with the server as PID 1 | No. The watcher sees the old main process end, and stops or restarts the service or the container |
+| systemd unit with `Type=forking`, where the master is the main process of the unit | No, for the same reason |
+| macOS | No |
+| A server on a Unix socket, or a server without `reuse_port: true` | No |
+
+In each "No" case the command ends with an error, and the running server does not change.
+There is no way yet to use it with a foreground unit.
+When the running server is in a `.service` cgroup, the command asks `systemctl` for the main process of that service.
+If `systemctl` gives no answer, the command refuses.
+A running server writes what the command needs to know to `<pid_file>.handover`, next to the pid file.
+
+### What you need
+
+1. Set `reuse_port: true` on every server.
+2. Use the same `pid_file` path in all releases.
+   The default is inside the project directory, so a new release directory does not find the old server.
+   Put it in a shared directory (see the example below).
+3. Run the old and the new server as the same user. Linux lets only the same user share a port.
+4. Set `net.ipv4.tcp_migrate_req=1` (Linux 5.14 or newer, see [the limit](#the-limit-of-this-restart)):
+
+   ```bash
+   echo 'net.ipv4.tcp_migrate_req = 1' | sudo tee /etc/sysctl.d/60-workerman.conf
+   sudo sysctl --system
+   ```
+
+5. Start the server one time with `start -d`, with a version of the bundle that has this option.
+
+An example of steps 1 and 2:
+
+```yaml
+workerman:
+  pid_file: /var/www/myapp/shared/run/workerman.pid
+  servers:
+    - name: web
+      listen: http://127.0.0.1:8080
+      reuse_port: true
+```
+
+### Deploy steps
+
+Do steps 1 to 3 of the [deploy script](#deploy-script). Then switch the symlink and restart:
+
+```bash
+ln -sfn "$RELEASE" /var/www/myapp/current
+cd /var/www/myapp/current
+sudo -u www-data APP_ENV=prod php bin/console workerman:server restart -d --zero-downtime
+```
+
+Do not delete the old release before the command ends. The old workers still use it.
+
+The command does this:
+
+1. It checks the new config and the running server.
+2. It starts the new master. The new HTTP workers boot the application, but do not listen yet.
+3. When all of them are booted, they listen.
+4. The pid file now has the new master.
+5. Each old worker accepts the connections that wait in its queue, then closes its port.
+   It ends the running requests, and answers with `Connection: close`.
+6. It waits until the old master ends.
+
+If the new server does not get ready in `--ready-timeout` seconds (default 30), or if it ends,
+then the command kills it, ends with exit code 1, and the old server keeps running.
+
+### What happens to background work
+
+- Scheduled tasks, `#[AsProcess]` processes and Messenger consumers of the new server start only when the old master is gone.
+  So they do not run two times. For a short time they do not run at all, and a task that was due in that time is skipped.
+- The command does not check that these new workers can boot. Check the log after the restart.
+- A scheduled task that is still running goes on. Keep the same `pid_file` directory, so that its lock works.
+- A supervised process does not act on a graceful stop.
+  So with `#[AsProcess]` the old server ends only after `graceful_stop_timeout`.
+- A client with an open, idle keep-alive connection can also hold the old server until `keepalive_timeout` or `graceful_stop_timeout`.
+
+### The limit of this restart
+
+Linux has one queue of new connections for each worker that uses `reuse_port`.
+An old worker empties its queue before it closes its port.
+A connection that completes between these two steps is reset, unless `net.ipv4.tcp_migrate_req` is `1`.
+With `1`, Linux moves it to another worker. The command prints a warning when the value is not `1`.
+In Docker, set it with `--sysctl net.ipv4.tcp_migrate_req=1`.
+
+We measured this on Linux 6.8 in Docker, over the loopback interface, with 2 workers, 32 or 128 parallel clients, and 10 restarts in each run:
+
+| Setting | Failed requests |
+|---------|-----------------|
+| `tcp_migrate_req=0` | 4 of about 6.2 million |
+| `tcp_migrate_req=1` | 0 of about 6.4 million |
+| `tcp_migrate_req=0`, and an old worker that does not empty its queue (a test build) | about 0.2 % |
+
+This is a measurement, not a proof. A request that runs longer than `graceful_stop_timeout` is still cut.
+A client that reuses an idle keep-alive connection can meet the moment when the server closes it, as with any restart or keep-alive timeout.
+Pipelined requests after the first answer with `Connection: close` get no answer.
 
 ## Config cache and the runtime user
 

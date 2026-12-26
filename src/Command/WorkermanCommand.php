@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 use CrazyGoat\WorkermanBundle\Exception\WorkermanExceptionInterface;
+use CrazyGoat\WorkermanBundle\Exception\ZeroDowntimeRestartException;
 use CrazyGoat\WorkermanBundle\RunOverrides;
 use CrazyGoat\WorkermanBundle\ServerManager;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
@@ -44,6 +45,8 @@ final class WorkermanCommand extends Command
             ->addOption('processes', null, InputOption::VALUE_REQUIRED, 'Number of worker processes of one server for this run (start, restart)')
             ->addOption('max-requests', null, InputOption::VALUE_REQUIRED, 'Reload a worker after this many requests, for this run (start, restart)')
             ->addOption('server', null, InputOption::VALUE_REQUIRED, 'Name of the server that --listen and --processes change')
+            ->addOption('zero-downtime', null, InputOption::VALUE_NONE, 'Restart a daemon with "reuse_port" and keep answering (restart -d, Linux)')
+            ->addOption('ready-timeout', null, InputOption::VALUE_REQUIRED, 'Seconds --zero-downtime waits for the new workers', '30')
         ;
     }
 
@@ -77,6 +80,13 @@ final class WorkermanCommand extends Command
             return Command::FAILURE;
         }
 
+        $zeroDowntime = (bool) $input->getOption('zero-downtime');
+        if ($zeroDowntime && $serverAction !== ServerAction::RESTART) {
+            $io->error(\sprintf('The option --zero-downtime works only with restart, not with %s.', $serverAction->value));
+
+            return Command::FAILURE;
+        }
+
         $startsWorkers = $serverAction === ServerAction::START || $serverAction === ServerAction::RESTART;
         $error = $startsWorkers ? $this->commandWordError($serverAction) : null;
         if ($error !== null) {
@@ -86,6 +96,10 @@ final class WorkermanCommand extends Command
         }
 
         try {
+            if ($zeroDowntime) {
+                return $this->handleZeroDowntimeRestart($io, $daemon, $overrides, $input->getOption('ready-timeout'));
+            }
+
             return match ($serverAction) {
                 ServerAction::START => $this->handleStart($io, $daemon, $graceful, $overrides),
                 ServerAction::STOP => $this->handleStop($io, $graceful),
@@ -94,7 +108,7 @@ final class WorkermanCommand extends Command
                 ServerAction::STATUS => $this->handleOutput($io, $this->serverManager->getStatus(), 'No status data available.'),
                 ServerAction::CONNECTIONS => $this->handleOutput($io, $this->serverManager->getConnections(), 'No connection data available.'),
             };
-        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidEventLoopException $e) {
+        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidEventLoopException | ZeroDowntimeRestartException $e) {
             $io->error($e->getMessage());
 
             return Command::FAILURE;
@@ -175,6 +189,25 @@ final class WorkermanCommand extends Command
         $io->text('Workerman restarted.');
 
         return $result;
+    }
+
+    /**
+     * @throws ZeroDowntimeRestartException
+     */
+    private function handleZeroDowntimeRestart(SymfonyStyle $io, bool $daemon, ?RunOverrides $overrides, mixed $readyTimeout): int
+    {
+        $seconds = \filter_var($readyTimeout, \FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($seconds === false) {
+            $io->error('The option --ready-timeout must be a positive integer.');
+
+            return Command::FAILURE;
+        }
+
+        $io->text('Workerman is restarting without downtime...');
+        $this->serverManager->restartWithoutDowntime($daemon, $overrides, $seconds, $io->warning(...));
+        $io->success('Workerman restarted.');
+
+        return Command::SUCCESS;
     }
 
     private function handleReload(SymfonyStyle $io, bool $graceful): int

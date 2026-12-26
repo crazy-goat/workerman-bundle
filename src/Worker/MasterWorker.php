@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
+use CrazyGoat\WorkermanBundle\Handover\Handover;
+use CrazyGoat\WorkermanBundle\Handover\HandoverState;
+use CrazyGoat\WorkermanBundle\Handover\HandoverWorker;
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
 use Workerman\Timer;
 use Workerman\Worker;
@@ -19,6 +22,19 @@ final class MasterWorker extends Worker
 
     /** @var list<string> */
     private static array $staticRoots = [];
+
+    /** @var mixed[] */
+    private static array $handoverConfig = [];
+
+    private static ?int $orphanCheck = null;
+
+    /**
+     * @param mixed[] $config
+     */
+    public static function configureHandover(#[\SensitiveParameter] array $config): void
+    {
+        self::$handoverConfig = ['servers' => $config['servers'] ?? []];
+    }
 
     public static function configureGracefulSigterm(bool $enabled, int $timeout): void
     {
@@ -56,6 +72,12 @@ final class MasterWorker extends Worker
 
     public static function signalHandler(int $signal, mixed ...$args): void
     {
+        if ($signal === \SIGURG) {
+            self::handOver();
+
+            return;
+        }
+
         if (self::refusesReload($signal)) {
             return;
         }
@@ -69,7 +91,36 @@ final class MasterWorker extends Worker
 
         self::$gracefulStop = true;
         self::stopAll(0, $signal === \SIGQUIT ? 'received signal SIGQUIT' : 'received signal SIGTERM (graceful)');
+        self::killWorkersAfterGracefulTimeout();
+    }
 
+    private static function handOver(): void
+    {
+        if (self::$masterPid !== \posix_getpid()) {
+            Handover::drain(self::$workers);
+            self::$gracefulStop = true;
+            self::stopAll();
+
+            return;
+        }
+
+        self::log('Workerman hands over to the new master');
+        self::stopOrphanCheck();
+        self::$gracefulStop = true;
+        self::$status = self::STATUS_SHUTDOWN;
+        foreach (self::$pidMap as $workerId => $pids) {
+            $signal = self::$workers[$workerId]->getSocketName() === 'none' ? \SIGQUIT : \SIGURG;
+            foreach ($pids as $pid) {
+                \posix_kill($pid, $signal);
+            }
+        }
+
+        self::killWorkersAfterGracefulTimeout();
+        Timer::add(1, self::checkIfChildRunning(...));
+    }
+
+    private static function killWorkersAfterGracefulTimeout(): void
+    {
         Timer::add(self::$gracefulStopTimeout, static function (): void {
             foreach (self::getAllWorkerPids() as $pid) {
                 @\posix_kill($pid, \SIGKILL);
@@ -77,8 +128,51 @@ final class MasterWorker extends Worker
         }, [], false);
     }
 
+    protected static function parseCommand(): void
+    {
+        if (!Handover::isSuccessor()) {
+            parent::parseCommand();
+        }
+    }
+
+    protected static function installSignal(): void
+    {
+        parent::installSignal();
+
+        if (self::$daemonize) {
+            \pcntl_signal(\SIGURG, self::signalHandler(...), false);
+        }
+    }
+
+    protected static function reinstallSignal(): void
+    {
+        parent::reinstallSignal();
+
+        if (self::$daemonize) {
+            self::$globalEvent?->onSignal(\SIGURG, self::signalHandler(...));
+        }
+    }
+
+    protected static function exitAndClearAll(): void
+    {
+        \clearstatcache(true);
+        if (self::$pidFile !== '' && \is_file(self::$pidFile)) {
+            if ((int) \file_get_contents(self::$pidFile) === self::$masterPid) {
+                @\unlink(HandoverState::path(self::$pidFile));
+            } else {
+                self::$pidFile = '';
+            }
+        }
+
+        parent::exitAndClearAll();
+    }
+
     protected static function checkPortAvailable(): void
     {
+        if (Handover::isSuccessor()) {
+            return;
+        }
+
         $workers = self::$workers;
         $withIpv6Only = \array_filter($workers, static fn(Worker $worker): bool => self::ipv6Only($worker) !== null);
 
@@ -190,6 +284,12 @@ final class MasterWorker extends Worker
 
     protected static function saveMasterPid(): void
     {
+        if (Handover::isSuccessor()) {
+            self::announceAsSuccessor();
+
+            return;
+        }
+
         parent::saveMasterPid();
 
         $pid = self::$masterPid;
@@ -204,5 +304,49 @@ final class MasterWorker extends Worker
         } catch (\Throwable $e) {
             self::log('Unable to write master fingerprint: ' . $e->getMessage());
         }
+
+        @\file_put_contents(HandoverState::path($pidFile), self::handoverState()->toJson());
+    }
+
+    private static function announceAsSuccessor(): void
+    {
+        self::$masterPid = \posix_getpid();
+        self::$orphanCheck = Timer::add(1, self::endIfOrphaned(...));
+        Handover::report('master ' . self::handoverState()->toJson());
+    }
+
+    private static function endIfOrphaned(): void
+    {
+        \clearstatcache(true);
+        if ((int) @\file_get_contents(self::$pidFile) === self::$masterPid) {
+            self::stopOrphanCheck();
+        } elseif (!\posix_kill(Handover::coordinatorPid(), 0)) {
+            \posix_kill(-\posix_getpgrp(), \SIGKILL);
+        }
+    }
+
+    private static function stopOrphanCheck(): void
+    {
+        if (self::$orphanCheck !== null) {
+            Timer::del(self::$orphanCheck);
+            self::$orphanCheck = null;
+        }
+    }
+
+    private static function handoverState(): HandoverState
+    {
+        $slots = 0;
+        foreach (self::$workers as $worker) {
+            $slots += $worker instanceof HandoverWorker ? $worker->count : 0;
+        }
+
+        return new HandoverState(
+            self::$masterPid,
+            MasterFingerprint::readStartTimeForPid(self::$masterPid),
+            \posix_getpgrp(),
+            self::$gracefulStopTimeout,
+            $slots,
+            HandoverState::blocker(self::$handoverConfig, self::$daemonize),
+        );
     }
 }

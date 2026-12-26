@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
+use CrazyGoat\WorkermanBundle\Handover\Handover;
+use CrazyGoat\WorkermanBundle\Handover\HandoverWorker;
 use CrazyGoat\WorkermanBundle\Http\EarlyHints;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
@@ -112,7 +114,9 @@ final readonly class ServerWorker
     ): Worker {
         $listen = str_replace($scheme->value . '://', $scheme->workermanPrefix(), $listen);
 
-        return new Worker($listen, SocketContext::fromServerConfig($scheme, $serverConfig, $user, $group));
+        $context = SocketContext::fromServerConfig($scheme, $serverConfig, $user, $group);
+
+        return Handover::isSuccessor() ? new HandoverWorker($listen, $context) : new Worker($listen, $context);
     }
 
     /**
