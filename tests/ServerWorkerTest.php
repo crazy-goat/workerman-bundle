@@ -1415,6 +1415,7 @@ final class ServerWorkerTest extends TestCase
 
             $this->assertSame(TcpConnection::STATUS_ESTABLISHED, $connection->getStatus());
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
@@ -1548,6 +1549,7 @@ final class ServerWorkerTest extends TestCase
 
             $this->assertSame(TcpConnection::STATUS_ESTABLISHED, $connection->getStatus());
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
@@ -1569,6 +1571,7 @@ final class ServerWorkerTest extends TestCase
 
             $this->assertSame(TcpConnection::STATUS_CLOSED, $connection->getStatus());
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
