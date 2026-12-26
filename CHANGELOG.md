@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- New page [migration-from-php-fpm.md](docs/migration-from-php-fpm.md): what changes for an application that moves from php-fpm (#892)
+- New page [exceptions.md](docs/exceptions.md) lists every exception type of the bundle, when it is thrown and what you do (#894)
+
+### Changed
+
+- [build-packaging.md](docs/build-packaging.md#runtime-environment) has a new section about the directories, environment variables and cache of a PHAR or BIN file. The `build` keys are now in [configuration.md](docs/configuration.md#build) (#893)
+
+### Fixed
+
+- The docs no longer say that a PHAR or BIN file reads a `.env` file next to it, or that `APP_CACHE_DIR` and `APP_LOG_DIR` have no effect there (#893)
+
+### Internal
+
+- The CHANGELOG has an `### Internal` subheading for changes that users do not notice. `bin/check-changelog.php` fails when it is not the last subheading of a version (#896)
+- `ExceptionsDocTest` keeps [exceptions.md](docs/exceptions.md) in step with `src/Exception` (#894)
+
 ## [0.35.0] - 2026-12-26
 
 ### Added
