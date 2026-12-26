@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In debug mode, a change of a task, a process or a Messenger transport outside `workerman.yaml` now applies at the next `start` (#1295)
 - **Breaking**: output of the application in an HTTP worker no longer breaks later native sessions of the worker. The server catches the output and logs it instead. This does not work when code closes all output buffers and then writes text. The server then logs a warning and replaces the worker. See [UPGRADE.md](UPGRADE.md#output-of-an-http-worker-goes-to-the-log) (#1331)
 - One `echo` or PHP warning on the screen no longer switches Early Hints off for the rest of the worker life (#1297)
+- **Breaking**: a wrong host or port in `servers[].listen` now stops the start with a clear error that names the server, instead of binding a random port (a text port) or failing only at bind time. Port `0`, a trailing `/` and an IPv6 zone work as before. See [UPGRADE.md](UPGRADE.md#an-invalid-listen-host-or-port-stops-the-start) (#1271)
 
 ### Security
 

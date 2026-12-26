@@ -126,6 +126,19 @@ The task files are now in `workerman.scheduler` in that directory.
 Do a full `stop` and then `start` when you move `pid_file` to such a directory, or when you change the rights of its directory.
 Do not use `restart -d --zero-downtime` for this change. Otherwise, a task can run on the old and the new server.
 
+### An invalid listen host or port stops the start
+
+`start` and `restart` now stop with an error when `servers[].listen` has a wrong host or port:
+a port that is not a number, a port over 65535, no port, an empty host, `*` as the host, or an
+IPv6 address without brackets. Before, a text port such as `http://127.0.0.1:abc` bound a random
+port with no error, and the other values failed only when the server bound the socket.
+The error names the server and shows a correct example, and `restart` keeps the old server running.
+
+Fix the address in the config, for example `http://127.0.0.1:8080` or `http://[::1]:9000`.
+Port `0` (a free port), a trailing `/` and an IPv6 zone such as `http://[::1%lo0]:8080` work as
+before, and `http+unix://` addresses do not change. With `http://0.0.0.0:%env(PORT)%`, an empty
+`PORT` now gives this error instead of a bind failure.
+
 ---
 
 ## Upgrading to 0.35
@@ -890,6 +903,7 @@ WorkermanExceptionInterface
 │   ├── FileUploadValidationException
 │   ├── InvalidCacheWarmupTimeoutException
 │   ├── InvalidRunOverrideException
+│   ├── InvalidListenAddressException
 │   ├── InvalidMessengerConfigException
 │   └── InvalidEventLoopException
 ├── SchedulerException (extends \InvalidArgumentException)

@@ -233,7 +233,13 @@ final readonly class ServerManager
 
         foreach (\is_array($config['servers'] ?? null) ? $config['servers'] : [] as $server) {
             $listen = \is_array($server) && \is_string($server['listen'] ?? null) ? $server['listen'] : null;
-            if ($listen !== null && ListenScheme::fromListen($listen)->requiresSslContext()) {
+            if ($listen === null) {
+                continue;
+            }
+
+            $scheme = ListenScheme::fromListen($listen);
+            $scheme->assertValidAddress($listen, \is_string($server['name'] ?? null) ? $server['name'] : '');
+            if ($scheme->requiresSslContext()) {
                 SslContext::fromServerConfig($server, $config['user'] ?? null, $config['group'] ?? null);
             }
         }

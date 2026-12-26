@@ -90,6 +90,7 @@ The bundle catches it, closes the connection and writes a `[WARN]` line to the W
 | `FileUploadValidationException` | The data of an uploaded file has a wrong structure. It is a client error, so the answer is status 400. | Nothing on the server. Check the client if this happens often. |
 | `InvalidCacheWarmupTimeoutException` | The cache warmup timeout is not a positive integer. | Fix `WORKERMAN_CACHE_WARMUP_TIMEOUT`. See [Configuration](configuration.md). |
 | `InvalidRunOverrideException` | A value of `--listen`, `--processes`, `--max-requests` or `--server` is wrong, or has no effect. | Fix the options. See [Commands](commands.md). |
+| `InvalidListenAddressException` | The host or port of `servers[].listen` is wrong, for example a port that is not a number or an IPv6 address without brackets. | Fix the address in the config. See [Configuration](configuration.md). |
 | `InvalidMessengerConfigException` | The server finds a problem in `workerman.messenger` when it starts, for example Symfony Messenger is not installed. | Fix the config that the message names. See [Messenger](messenger.md). |
 | `InvalidEventLoopException` | `event_loop` has a wrong value, or it is `event` and `ext-event` is not loaded. | Use `auto` or `select`, or install the extension. See [Configuration](configuration.md#event-loop). |
 
