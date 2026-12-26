@@ -820,6 +820,11 @@ final class ConfigurationTreeBuilderTest extends TestCase
         $this->processServer(['ssl_options' => $options]);
     }
 
+    public function testNullSslOptionIsNotSet(): void
+    {
+        self::assertSame([], $this->processServer(['ssl_options' => ['verify_peer' => null, 'disable_compression' => null]])['ssl_options']);
+    }
+
     public function testSocketOptionsReachTheServerConfig(): void
     {
         self::assertSame(

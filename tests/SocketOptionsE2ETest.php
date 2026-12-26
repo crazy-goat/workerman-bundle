@@ -20,6 +20,8 @@ final class SocketOptionsE2ETest extends TestCase
 
     private const APP = __DIR__ . '/Fixtures/socket_options_app.php';
 
+    private const CONSOLE = __DIR__ . '/Fixtures/socket_options_console.php';
+
     private string $dir = '';
 
     /** @var resource|null */
@@ -68,8 +70,13 @@ final class SocketOptionsE2ETest extends TestCase
     #[DataProvider('backlogs')]
     public function testTheKernelGetsTheBacklog(string $scheme, array $environment, int $backlog, int $queues): void
     {
-        if (\PHP_OS_FAMILY !== 'Linux' || \trim((string) \shell_exec('command -v ss')) === '') {
+        if (\PHP_OS_FAMILY !== 'Linux') {
             self::markTestSkipped('The ss command of Linux is required.');
+        }
+        if (\trim((string) \shell_exec('command -v ss')) === '') {
+            \getenv('CI') === false
+                ? self::markTestSkipped('The ss command is required.')
+                : self::fail('CI must run this test: install the ss command (iproute2).');
         }
 
         if ($scheme === 'http+unix') {
@@ -98,34 +105,69 @@ final class SocketOptionsE2ETest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{array<string, string>, bool|null}>
+     * @return iterable<string, array{array<string, string>, bool|null, 2?: string}>
      */
     public static function ipv6Options(): iterable
     {
         yield 'only IPv6' => [['WMB_SOCKET_V6ONLY' => '1'], false];
         yield 'both' => [['WMB_SOCKET_V6ONLY' => '0'], true];
         yield 'default of the system' => [[], null];
+        yield 'only IPv6 with TLS and a backlog' => [['WMB_SOCKET_V6ONLY' => '1', 'WMB_SOCKET_BACKLOG' => '7'], false, 'https'];
     }
 
     /**
      * @param array<string, string> $environment
      */
     #[DataProvider('ipv6Options')]
-    public function testIpv6OnlyDecidesWhoCanConnect(array $environment, ?bool $acceptsIpv4): void
+    public function testIpv6OnlyDecidesWhoCanConnect(array $environment, ?bool $acceptsIpv4, string $scheme = 'http'): void
     {
-        $probe = @\stream_socket_server('tcp://[::1]:0');
-        if ($probe === false) {
-            self::markTestSkipped('IPv6 is not available.');
-        }
-        \fclose($probe);
+        $this->requireIpv6();
         $acceptsIpv4 ??= !$this->systemIsIpv6Only();
 
         $port = $this->freePort('[::]');
-        $this->start('http://[::]:' . $port, 'tcp://[::1]:' . $port, $environment);
+        $transport = $scheme === 'https' ? 'tls' : 'tcp';
+        $this->start($scheme . '://[::]:' . $port, $transport . '://[::1]:' . $port, $environment);
 
-        self::assertSame((string) 1_048_576, $this->get('tcp://[::1]:' . $port, '/buffer'));
+        self::assertSame((string) 1_048_576, $this->get($transport . '://[::1]:' . $port, '/buffer'));
         $client = @\stream_socket_client('tcp://127.0.0.1:' . $port, $errorCode, $error, 5.0);
         self::assertSame($acceptsIpv4, $client !== false, 'IPv4 client on [::]');
+    }
+
+    public function testAnIpv4ServerAndAnIpv6OnlyServerShareOnePort(): void
+    {
+        $this->requireIpv6();
+        $port = $this->freePort('[::]');
+        $this->start('http://[::]:' . $port, 'tcp://[::1]:' . $port, ['WMB_SOCKET_V6ONLY' => '1', 'WMB_SOCKET_IPV4_LISTEN' => 'http://0.0.0.0:' . $port]);
+
+        self::assertSame((string) 1_048_576, $this->get('tcp://[::1]:' . $port, '/buffer'));
+        self::assertSame((string) 1_048_576, $this->get('tcp://127.0.0.1:' . $port, '/buffer'));
+    }
+
+    public function testAnIpv6OnlyServerStartsNextToAnotherProcessOnTheSameIpv4Port(): void
+    {
+        $this->requireIpv6();
+        $other = \stream_socket_server('tcp://0.0.0.0:0');
+        self::assertIsResource($other);
+        $port = (int) \substr((string) \strrchr((string) \stream_socket_get_name($other, false), ':'), 1);
+
+        $this->start('http://[::]:' . $port, 'tcp://[::1]:' . $port, ['WMB_SOCKET_V6ONLY' => '1']);
+
+        self::assertSame((string) 1_048_576, $this->get('tcp://[::1]:' . $port, '/buffer'));
+        \fclose($other);
+    }
+
+    public function testListenOptionMovesAnIpv6ServerToIpv4(): void
+    {
+        $address = '127.0.0.1:' . $this->freePort();
+        $this->start(
+            'http://[::]:' . $this->freePort(),
+            'tcp://' . $address,
+            ['WMB_SOCKET_V6ONLY' => '1'],
+            [self::CONSOLE, 'workerman:server', 'start', '--listen=http://' . $address],
+        );
+
+        self::assertSame((string) 1_048_576, $this->get('tcp://' . $address, '/buffer'));
+        self::assertStringContainsString('ignores "socket.ipv6_v6only"', (string) \file_get_contents($this->dir . '/workerman.log'));
     }
 
     /**
@@ -170,6 +212,15 @@ final class SocketOptionsE2ETest extends TestCase
         return \trim($value) === '1';
     }
 
+    private function requireIpv6(): void
+    {
+        $probe = @\stream_socket_server('tcp://[::1]:0');
+        if ($probe === false) {
+            self::markTestSkipped('IPv6 is not available.');
+        }
+        \fclose($probe);
+    }
+
     private function freePort(string $host = '127.0.0.1'): int
     {
         $probe = \stream_socket_server('tcp://' . $host . ':0');
@@ -198,8 +249,9 @@ final class SocketOptionsE2ETest extends TestCase
 
     /**
      * @param array<string, string> $environment
+     * @param list<string> $command
      */
-    private function start(string $listen, string $address, array $environment): void
+    private function start(string $listen, string $address, array $environment, array $command = [self::APP, 'start']): void
     {
         if (\str_starts_with($listen, 'https://')) {
             TlsTestCertificates::create($this->dir, 'unused');
@@ -207,7 +259,7 @@ final class SocketOptionsE2ETest extends TestCase
 
         $output = ['file', $this->dir . '/server.log', 'a'];
         $server = \proc_open(
-            [\PHP_BINARY, self::APP, 'start'],
+            [\PHP_BINARY, ...$command],
             [1 => $output, 2 => $output],
             $pipes,
             null,

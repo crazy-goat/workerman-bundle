@@ -255,6 +255,15 @@ final readonly class ConfigurationTreeBuilder
                 ->end();
     }
 
+    /**
+     * @param mixed[] $options
+     * @return mixed[]
+     */
+    private function withoutNullValues(#[\SensitiveParameter] array $options): array
+    {
+        return array_filter($options, static fn(mixed $value): bool => $value !== null);
+    }
+
     private function socketNode(): ArrayNodeDefinition
     {
         $node = new ArrayNodeDefinition('socket');
@@ -262,7 +271,7 @@ final readonly class ConfigurationTreeBuilder
             ->info('Options of the listening socket. See docs/http-server.md#socket-options.')
             ->beforeNormalization()
                 ->ifArray()
-                ->then(static fn(array $options): array => array_filter($options, static fn(mixed $value): bool => $value !== null))
+                ->then($this->withoutNullValues(...))
             ->end()
             ->children();
 
@@ -281,6 +290,10 @@ final readonly class ConfigurationTreeBuilder
         $node = new ArrayNodeDefinition('ssl_options');
         $children = $node
             ->info('Only for https://. More options of the TLS context. See docs/security.md#more-tls-options.')
+            ->beforeNormalization()
+                ->ifArray()
+                ->then($this->withoutNullValues(...))
+            ->end()
             ->children();
 
         $notAString = static fn(mixed $value): bool => $value !== null && !\is_string($value);

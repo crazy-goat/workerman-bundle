@@ -238,10 +238,14 @@ This option is for an IPv6 address, mostly `[::]`.
 `true` accepts only IPv6 clients.
 `false` accepts IPv6 and IPv4 clients.
 When it is not set, the server does not change the system setting.
+You can use `%env()%` for both options; a bad value stops the start.
 On Linux, this is `net.ipv6.bindv6only`, and its default accepts both.
 
 A server on an IPv4 address or on a Unix socket ignores the option.
 `start` and `restart` then write a warning to the log file.
+A host name gets no warning, also when it resolves to IPv4.
+
+With `true`, one server can listen on `0.0.0.0` and another on `[::]` with the same port.
 
 ## Send buffer
 
@@ -255,7 +259,7 @@ workerman:
 
 The default of Workerman is 1048576 (1 MB).
 You can only raise it.
-A lower value saves almost no memory, because the server writes a normal response in one piece and reads a big file in blocks of 1 MB.
+The server refuses a lower value, because a stream or a pipelined response then fails earlier.
 
 - The limit does not cut a normal response, also when the response is larger.
 - A big file waits until the buffer is empty, and then continues.

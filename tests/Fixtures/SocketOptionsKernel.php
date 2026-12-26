@@ -88,6 +88,9 @@ final class SocketOptionsKernel extends Kernel
             'stdout_file' => $this->runtimeDir . '/stdout.log',
             'servers' => [$server],
         ];
+        if (\getenv('WMB_SOCKET_IPV4_LISTEN') !== false) {
+            $config['servers'][] = ['name' => 'ipv4', 'listen' => '%env(WMB_SOCKET_IPV4_LISTEN)%', 'processes' => 1];
+        }
         if (\getenv('WMB_SOCKET_SEND_BUFFER') !== false) {
             $config['max_send_buffer_size'] = '%env(int:WMB_SOCKET_SEND_BUFFER)%';
         }
