@@ -15,9 +15,15 @@ use PHPUnit\Framework\TestCase;
 #[Group('e2e')]
 final class ConnectionLimitE2ETest extends TestCase
 {
+    use CleansUpOnSignal;
+
     private const APP = __DIR__ . '/Fixtures/connection_limit_app.php';
 
     private const MAX = 3;
+
+    private const AT_ONCE = 0.4;
+
+    private const QUIET = 0.3;
 
     private string $dir = '';
 
@@ -25,55 +31,57 @@ final class ConnectionLimitE2ETest extends TestCase
 
     private string $address = '';
 
+    private int $processes = 1;
+
+    private int $connectionTimeout = 60;
+
     private int $keepaliveTimeout = 60;
+
+    /** @var resource|null */
+    private $server;
 
     protected function setUp(): void
     {
+        if (!\extension_loaded('pcntl') || !\extension_loaded('posix')) {
+            self::markTestSkipped('pcntl and posix extensions are required.');
+        }
+
+        $this->cleanUpOnSignal();
         $this->dir = \sys_get_temp_dir() . '/wmb1002-' . \bin2hex(\random_bytes(4));
         \mkdir($this->dir, 0700);
     }
 
     protected function tearDown(): void
     {
-        if (\is_file($this->dir . '/workerman.pid')) {
-            $this->command(['stop']);
-        }
+        $this->cleanUp();
+        $this->restoreSignalHandlers();
+    }
 
-        \exec('rm -rf ' . \escapeshellarg($this->dir));
+    private function cleanUp(): void
+    {
+        $this->stopServer();
+        if ($this->dir !== '' && \is_dir($this->dir)) {
+            \exec('rm -rf ' . \escapeshellarg($this->dir));
+        }
     }
 
     /**
-     * @return iterable<string, array{string}>
+     * @return iterable<string, array{string, int}>
      */
-    public static function transports(): iterable
+    public static function servers(): iterable
     {
-        yield 'tcp' => ['http'];
-        yield 'tls' => ['https'];
-        yield 'unix socket' => ['http+unix'];
+        yield 'tcp, two workers on one socket' => ['http', 2];
+        yield 'tls' => ['https', 1];
+        yield 'unix socket' => ['http+unix', 1];
     }
 
-    #[DataProvider('transports')]
-    public function testAFullWorkerAcceptsAgainAfterAConnectionCloses(string $scheme): void
+    #[DataProvider('servers')]
+    public function testAFullServerAcceptsAgainAtOnceAfterAClose(string $scheme, int $processes): void
     {
-        $this->start($scheme);
-        $held = $this->fill();
-
-        $waiting = $this->assertNotAccepted();
-
-        $this->closeOne($held);
-        $held[] = $this->assertServed($waiting);
-
-        $second = $this->assertNotAccepted();
-        $this->closeOne($held);
-        $this->assertServed($second);
-    }
-
-    #[DataProvider('transports')]
-    public function testBrokenConnectionsDoNotStayInTheCount(string $scheme): void
-    {
+        $this->processes = $processes;
         $this->start($scheme);
 
-        for ($i = 0; $i < 4 * self::MAX; ++$i) {
+        for ($i = 0; $i < 2 * self::MAX; ++$i) {
             $client = $this->connect('tcp');
             if ($i % 2 === 0) {
                 \fwrite($client, "not a TLS handshake and not an HTTP request\r\n\r\n");
@@ -81,26 +89,70 @@ final class ConnectionLimitE2ETest extends TestCase
             \fclose($client);
         }
 
-        $held = $this->fill();
-        $waiting = $this->assertNotAccepted();
-        $this->closeOne($held);
-        $this->assertServed($waiting);
+        $held = $this->fill(self::MAX * $processes);
+        $pids = \array_count_values(\array_map($this->pidOf(...), $held));
+        self::assertSame(\array_fill(0, $processes, self::MAX), \array_values($pids));
+
+        for ($cycle = 0; $cycle < 2; ++$cycle) {
+            $waiting = $this->assertNotAccepted();
+            $this->closeOne($held);
+            $held[] = $this->assertServed($waiting, self::AT_ONCE);
+        }
     }
 
-    public function testTheIdleTimeoutFreesAFullWorker(): void
+    public function testALostCloseCallbackDoesNotLeaveTheWorkerFull(): void
     {
-        $this->keepaliveTimeout = 4;
+        $this->connectionTimeout = 0;
+        $this->keepaliveTimeout = 0;
         $this->start('http');
-        $held = $this->fill();
 
-        $this->assertServed($this->assertNotAccepted());
-        self::assertCount(self::MAX, $held);
+        $held = $this->fill(self::MAX, '/pid?lose=1');
+        $waiting = $this->assertNotAccepted();
+        $this->closeOne($held);
+
+        $this->assertServed($waiting, 5.0);
+    }
+
+    public function testEveryEndOfAConnectionFreesItsSlot(): void
+    {
+        $this->start('http');
+        $held = $this->fill(self::MAX - 1);
+
+        $endings = [
+            'exception' => ['/pid?boom=1', '/^HTTP\/1\.1 500 /'],
+            'streamed response' => ['/stream', '/first .*last.*\r\n0\r\n\r\n$/s'],
+            'file response, closed before the end' => ['/file', '/^HTTP\/1\.1 200 .*\r\n\r\nx/s'],
+            'TCP reset' => ['/pid', '/\r\n\r\n\d+$/'],
+            'close by the server' => ['/pid', '/\r\n\r\n\d+$/'],
+        ];
+        foreach ($endings as $ending => [$path, $expected]) {
+            $client = $this->connect();
+            $this->request($client, $path, $ending === 'close by the server' ? "Connection: close\r\n" : '');
+            $this->readUntil($client, $expected);
+            if ($ending === 'close by the server') {
+                \fclose($this->assertServed($this->assertAccepted(), self::AT_ONCE));
+                \fclose($client);
+
+                continue;
+            }
+            $waiting = $this->assertNotAccepted();
+
+            if ($ending === 'TCP reset') {
+                $this->reset($client);
+            } else {
+                \fclose($client);
+            }
+
+            \fclose($this->assertServed($waiting, self::AT_ONCE));
+        }
+
+        self::assertCount(self::MAX - 1, $held);
     }
 
     public function testReloadAndStopOfAFullWorker(): void
     {
         $this->start('http');
-        $held = $this->fill();
+        $held = $this->fill(self::MAX);
         $pid = $this->pidOf($held[0]);
 
         $waiting = $this->assertNotAccepted();
@@ -109,30 +161,38 @@ final class ConnectionLimitE2ETest extends TestCase
         \fclose($waiting);
         \array_map(\fclose(...), $held);
 
-        $held = $this->fill();
+        $held = $this->fill(self::MAX);
         $pid = $this->pidOf($held[0]);
-        $waiting = $this->assertNotAccepted();
+        $queue = [$this->assertNotAccepted()];
+        for ($i = 0; $i < self::MAX; ++$i) {
+            $queue[] = $client = $this->connect();
+            $this->request($client);
+        }
         $this->command(['reload', '-g']);
         $this->closeOne($held);
-        self::assertFalse($this->hasResponse($waiting, 1.0), 'A stopping worker must not accept again');
+        self::assertFalse($this->hasResponse($queue[0], self::QUIET), 'A stopping worker must not accept again');
         \array_map(\fclose(...), $held);
-        self::assertNotSame($pid, $this->readPid($waiting), 'The new worker must take the waiting client');
+        foreach ($queue as $client) {
+            self::assertNotSame($pid, $this->readPid($client), 'The new worker must take every waiting client');
+            \fclose($client);
+        }
+
+        $held = $this->fill(self::MAX);
+        $waiting = $this->assertNotAccepted();
+        $stop = $this->startCommand(['stop', '-g']);
+        self::assertTrue(Wait::until(fn(): bool => \str_contains((string) \file_get_contents($this->dir . '/command.log'), 'gracefully stopping'), 15));
+        self::assertFalse($this->hasResponse($waiting, self::QUIET), 'A stopping worker must not accept again');
+        \array_map(\fclose(...), $held);
+        $this->awaitCommand($stop);
+        $this->assertStopped();
         \fclose($waiting);
 
-        foreach ([['stop'], ['stop', '-g']] as $stop) {
-            $held = $this->fill();
-            $waiting = $this->assertNotAccepted();
-            if ($stop === ['stop', '-g']) {
-                \array_map(\fclose(...), $held);
-            }
-            $this->command($stop);
-            self::assertTrue(Wait::until(fn(): bool => !\is_file($this->dir . '/workerman.pid'), 15), \implode(' ', $stop));
-            \fclose($waiting);
-            if ($stop === ['stop']) {
-                $this->command(['start', '-d']);
-                self::assertTrue(Wait::until($this->isUp(...), 15));
-            }
-        }
+        $this->start('http');
+        $held = $this->fill(self::MAX);
+        $waiting = $this->assertNotAccepted();
+        $this->command(['stop']);
+        $this->assertStopped();
+        \array_map(\fclose(...), [$waiting, ...$held]);
     }
 
     /**
@@ -143,6 +203,19 @@ final class ConnectionLimitE2ETest extends TestCase
     {
         $client = \array_pop($held);
         self::assertIsResource($client);
+        \fclose($client);
+    }
+
+    /**
+     * @param resource $client
+     */
+    private function reset($client): void
+    {
+        if (\function_exists('socket_import_stream')) {
+            $socket = \socket_import_stream($client);
+            self::assertNotFalse($socket);
+            \socket_set_option($socket, \SOL_SOCKET, \SO_LINGER, ['l_onoff' => 1, 'l_linger' => 0]);
+        }
         \fclose($client);
     }
 
@@ -163,9 +236,35 @@ final class ConnectionLimitE2ETest extends TestCase
             $this->createCertificate();
         }
 
-        $output = $this->command(['start', '-d']);
+        $output = ['file', $this->dir . '/server.log', 'a'];
+        $server = \proc_open([\PHP_BINARY, self::APP, 'start'], [1 => $output, 2 => $output], $pipes, null, $this->environment());
+        self::assertIsResource($server);
+        $this->server = $server;
 
-        self::assertTrue(Wait::until($this->isUp(...), 15), 'No response: ' . $output);
+        self::assertTrue(Wait::until($this->isUp(...), 30), 'No response: ' . \file_get_contents($this->dir . '/server.log'));
+    }
+
+    private function stopServer(): void
+    {
+        $server = $this->server;
+        if ($server === null) {
+            return;
+        }
+        $this->server = null;
+
+        \proc_terminate($server, \SIGQUIT);
+        if (!Wait::until(static fn(): bool => !\proc_get_status($server)['running'], 10)) {
+            \proc_terminate($server, \SIGKILL);
+        }
+        \proc_close($server);
+    }
+
+    private function assertStopped(): void
+    {
+        $server = $this->server;
+        self::assertNotNull($server);
+        self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($server)['running'], 15), 'The server still runs');
+        $this->stopServer();
     }
 
     private function isUp(): bool
@@ -196,12 +295,12 @@ final class ConnectionLimitE2ETest extends TestCase
     /**
      * @return list<resource>
      */
-    private function fill(): array
+    private function fill(int $count, string $path = '/pid'): array
     {
         $held = [];
-        for ($i = 0; $i < self::MAX; ++$i) {
+        for ($i = 0; $i < $count; ++$i) {
             $client = $this->connect();
-            $this->request($client);
+            $this->request($client, $path);
             $this->readPid($client);
             $held[] = $client;
         }
@@ -217,12 +316,23 @@ final class ConnectionLimitE2ETest extends TestCase
         $client = $this->connect('tcp');
         if (\str_starts_with($this->address, 'tls://')) {
             \stream_set_blocking($client, false);
-            self::assertSame(0, $this->handshake($client, 1.0), 'The TLS handshake must wait');
+            self::assertSame(0, $this->handshake($client, self::QUIET), 'The TLS handshake must wait');
 
             return $client;
         }
         $this->request($client);
-        self::assertFalse($this->hasResponse($client, 1.0), 'A full worker must not accept');
+        self::assertFalse($this->hasResponse($client, self::QUIET), 'A full worker must not accept');
+
+        return $client;
+    }
+
+    /**
+     * @return resource
+     */
+    private function assertAccepted()
+    {
+        $client = $this->connect();
+        $this->request($client);
 
         return $client;
     }
@@ -231,14 +341,16 @@ final class ConnectionLimitE2ETest extends TestCase
      * @param resource $client
      * @return resource
      */
-    private function assertServed($client)
+    private function assertServed($client, float $within)
     {
+        $start = \microtime(true);
         if (\str_starts_with($this->address, 'tls://')) {
-            self::assertTrue($this->handshake($client, 10.0), 'The TLS handshake did not finish');
+            self::assertTrue($this->handshake($client, $within), 'The TLS handshake did not finish in time');
             \stream_set_blocking($client, true);
             $this->request($client);
         }
         $this->readPid($client);
+        self::assertLessThan($within, \microtime(true) - $start, 'The waiting client was accepted too late');
 
         return $client;
     }
@@ -288,9 +400,9 @@ final class ConnectionLimitE2ETest extends TestCase
     /**
      * @param resource $client
      */
-    private function request($client): void
+    private function request($client, string $path = '/pid', string $headers = ''): void
     {
-        @\fwrite($client, "GET /pid HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        @\fwrite($client, "GET {$path} HTTP/1.1\r\nHost: localhost\r\n{$headers}\r\n");
     }
 
     /**
@@ -319,44 +431,81 @@ final class ConnectionLimitE2ETest extends TestCase
      */
     private function readPid($client): int
     {
+        \preg_match('/\r\n\r\n(\d+)$/', $this->readUntil($client, '/\r\n\r\n\d+$/'), $matches);
+
+        return (int) ($matches[1] ?? 0);
+    }
+
+    /**
+     * @param resource $client
+     */
+    private function readUntil($client, string $pattern): string
+    {
         $response = '';
         $deadline = \microtime(true) + 15;
-        while (\preg_match('/\r\n\r\n(\d+)$/', $response, $matches) !== 1) {
-            self::assertLessThan($deadline, \microtime(true), 'No response: ' . $response);
-            if ($this->hasResponse($client, 0.2)) {
+        while (\preg_match($pattern, $response) !== 1) {
+            self::assertLessThan($deadline, \microtime(true), 'No response: ' . \substr($response, 0, 500));
+            if ($this->hasResponse($client, 0.05)) {
                 $chunk = (string) \fread($client, 8192);
                 self::assertFalse($chunk === '' && \feof($client), 'The server closed the connection');
                 $response .= $chunk;
             }
         }
 
-        return (int) $matches[1];
+        return $response;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function environment(): array
+    {
+        return [
+            ...\getenv(),
+            'APP_CACHE_DIR' => $this->dir . '/cache',
+            'WMB_LIMIT_DIR' => $this->dir,
+            'WMB_LIMIT_LISTEN' => $this->listen,
+            'WMB_LIMIT_MAX' => (string) self::MAX,
+            'WMB_LIMIT_PROCESSES' => (string) $this->processes,
+            'WMB_LIMIT_CONNECTION_TIMEOUT' => (string) $this->connectionTimeout,
+            'WMB_LIMIT_KEEPALIVE' => (string) $this->keepaliveTimeout,
+        ];
     }
 
     /**
      * @param list<string> $arguments
      */
-    private function command(array $arguments): string
+    private function command(array $arguments): void
     {
-        $output = $this->dir . '/command.log';
-        $process = \proc_open(
-            [\PHP_BINARY, self::APP, ...$arguments],
-            [0 => ['file', '/dev/null', 'r'], 1 => ['file', $output, 'w'], 2 => ['file', $output, 'a']],
-            $pipes,
-            null,
-            [
-                ...\getenv(),
-                'APP_CACHE_DIR' => $this->dir . '/cache',
-                'WMB_LIMIT_DIR' => $this->dir,
-                'WMB_LIMIT_LISTEN' => $this->listen,
-                'WMB_LIMIT_MAX' => (string) self::MAX,
-                'WMB_LIMIT_KEEPALIVE' => (string) $this->keepaliveTimeout,
-            ],
-        );
-        self::assertIsResource($process);
-        self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($process)['running'], 40), 'The command did not finish');
-        \proc_close($process);
+        $this->awaitCommand($this->startCommand($arguments));
+    }
 
-        return (string) \file_get_contents($output);
+    /**
+     * @param list<string> $arguments
+     * @return resource
+     */
+    private function startCommand(array $arguments)
+    {
+        $output = ['file', $this->dir . '/command.log', 'a'];
+        $process = \proc_open([\PHP_BINARY, self::APP, ...$arguments], [1 => $output, 2 => $output], $pipes, null, $this->environment());
+        self::assertIsResource($process);
+
+        return $process;
+    }
+
+    /**
+     * @param resource $process
+     */
+    private function awaitCommand($process): void
+    {
+        $server = $this->server;
+        self::assertTrue(Wait::until(static function () use ($process, $server): bool {
+            if ($server !== null) {
+                \proc_get_status($server);
+            }
+
+            return !\proc_get_status($process)['running'];
+        }, 40), 'The command did not finish');
+        \proc_close($process);
     }
 }

@@ -160,17 +160,38 @@ Then new clients wait until `keepalive_timeout` closes an idle connection.
 This timer runs each quarter of the shortest timeout, so the wait can be a quarter longer.
 If you set `max_connections`, keep `keepalive_timeout` low and do not set it to `0`.
 A connection that never sends a complete request holds its slot for `connection_timeout`.
-The limit does not stop one client from using all slots.
-Use a proxy or a firewall to limit connections per client.
+
+### One client can hold all slots
+
+`max_connections` counts connections, not clients.
+One client needs only `max_connections` idle or incomplete connections to block a worker for all other clients.
+It can do this again after each timeout.
+Without the limit, such connections do not block other clients until the file descriptors end.
+Thus the limit makes this attack easier.
+Put a limit per client in your proxy or firewall.
+The option is off by default.
 
 ### File descriptors
 
 Each connection uses one file descriptor.
 The worker also needs descriptors for the listening socket, log files, database connections and files that it sends.
-Keep `max_connections` well below `ulimit -n` of the server process, for example by 100 or more.
-If the limit is higher than `ulimit -n` allows, the descriptors end first.
-Without the `event` or `ev` extension, Workerman uses `select()`, which cannot watch more than 1024 descriptors.
-Then keep the limit below 1000.
+Set `max_connections` below `ulimit -n` of the server process.
+The difference must hold all other descriptors that your application opens.
+
+The server does not compare the two values.
+When a worker has no free descriptor:
+
+- On Linux, new clients wait in the backlog, and the worker uses 100% of one CPU core.
+- On macOS, the client of a new connection sees a closed connection.
+- A request on an open connection cannot open a file.
+- The server writes nothing about this to the log.
+
+Without the `event` or `ev` extension, Workerman uses `select()`.
+`select()` cannot watch a descriptor with the number 1024 or higher.
+Open files and database connections also use these numbers.
+With more than 1024 connections, the worker logs `System call select exceeded the maximum number of connections 1024`.
+It can then use 100% of one CPU core.
+Install one of the extensions, or keep all descriptor numbers below 1024.
 
 A reload or a stop does not change: a full worker stops like any other worker.
 
