@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\App;
 
+use CrazyGoat\WorkermanBundle\Middleware\CompressionMiddleware;
 use CrazyGoat\WorkermanBundle\WorkermanBundle;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
@@ -76,6 +77,7 @@ final class Kernel extends BaseKernel
                         'processes' => 1,
                         'serve_files' => false,
                         'middlewares' => [
+                            'compression_middleware',
                             'dispatch_count_middleware',
                         ],
                     ],
@@ -104,6 +106,9 @@ final class Kernel extends BaseKernel
             $container->setDefinition('dispatch_count_middleware', (new Definition(DispatchCountMiddleware::class))
                 ->setArguments(['%kernel.project_dir%/var/dispatch_count'])
                 ->setAutoconfigured(true)
+                ->setPublic(true));
+            $container->setDefinition('compression_middleware', (new Definition(CompressionMiddleware::class))
+                ->setArguments(['$minSize' => 0])
                 ->setPublic(true));
         });
     }

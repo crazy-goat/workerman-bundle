@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `StaticFilesMiddleware` now reads an upper-case `Q=` in `Accept-Encoding`. Before, `gzip;Q=0` still got the pre-compressed file (#999)
 - A cut `StreamedResponse` no longer runs its callback to the end. A refused chunk now stops the callback with an internal error, at the latest at its next `echo`, so a long generator no longer blocks the worker. A PHP function such as `fpassthru()` first runs to its end. See [http-server.md](docs/http-server.md#files-and-streamed-responses) (#955)
 - A reload (also from the file monitor) no longer starts a restart loop when a static files root directory was deleted. The old workers continue and the log shows why (#977)
 - The server now does the check of the static files root also in a PHAR, for a path outside of the archive. It writes a warning to the log when the path of a middleware uses an `%env()%` value and thus has no check (#977)
@@ -41,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `CompressionMiddleware` compresses responses with gzip. It is opt-in and needs `ext-zlib`. Read the BREACH note before you enable it. See [middlewares.md](docs/middlewares.md#compression-middleware) (#999)
 - `StaticFilesMiddleware` can serve pre-compressed `.br` and `.gz` files with the `$precompressed` argument. Thanks @rootsiemen (#1007)
 - New server option `early_hints` (default `false`). When it is on, `AbstractController::sendEarlyHints()` sends a `103 Early Hints` response with the `Link` headers to HTTP/1.1 clients before the final response. Check your proxy first. See [http-server.md](docs/http-server.md#early-hints-103). Thanks @rootsiemen (#1018)
 

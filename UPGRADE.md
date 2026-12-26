@@ -640,7 +640,8 @@ WorkermanExceptionInterface
 │   └── InvalidCronExpressionException
 ├── MiddlewareException (extends \InvalidArgumentException)
 │   ├── InvalidMiddlewareException
-│   └── StaticFileMiddlewareException
+│   ├── StaticFileMiddlewareException
+│   └── CompressionMiddlewareException
 ├── NoResponseStrategyException (extends \LogicException)
 └── StreamAbortedException (extends \Error)  # internal, do not catch it
 ```

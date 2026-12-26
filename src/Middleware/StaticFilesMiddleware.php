@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Middleware;
 
 use CrazyGoat\WorkermanBundle\Exception\StaticFileMiddlewareException;
+use CrazyGoat\WorkermanBundle\Http\AcceptEncoding;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
 use Workerman\Protocols\Http\Response;
@@ -185,27 +186,10 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             return null;
         }
 
-        $offered = [];
-        foreach (explode(',', $acceptEncoding) as $part) {
-            $segments = explode(';', $part);
-            $token = strtolower(trim($segments[0]));
-            if ($token === '') {
-                continue;
-            }
-            $quality = 1.0;
-            foreach (array_slice($segments, 1) as $parameter) {
-                $parameter = trim($parameter);
-                if (str_starts_with($parameter, 'q=')) {
-                    $quality = (float) substr($parameter, 2);
-                }
-            }
-            if ($quality > 0.0) {
-                $offered[$token] = true;
-            }
-        }
+        $qualities = AcceptEncoding::qualities($acceptEncoding);
 
         foreach ($this->precompressed as $encoding) {
-            if (!isset($offered[$encoding])) {
+            if (($qualities[$encoding] ?? 0.0) <= 0.0) {
                 continue;
             }
             $variantPath = $filePath . self::PRECOMPRESSED_SUFFIXES[$encoding];
