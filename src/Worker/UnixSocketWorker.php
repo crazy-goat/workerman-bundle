@@ -19,13 +19,14 @@ final class UnixSocketWorker extends Worker
 
     /**
      * @param array{name: string, reuse_port?: bool, socket_mode?: mixed, socket_user?: mixed, socket_group?: mixed} $serverConfig
+     * @param mixed[] $socketContext
      * @throws UnixSocketException
      */
-    public function __construct(private readonly string $path, array $serverConfig)
+    public function __construct(private readonly string $path, array $serverConfig, array $socketContext = [])
     {
         [$this->mode, $this->owner, $this->ownerGroup] = self::parseOptions($path, $serverConfig);
 
-        parent::__construct('unix://' . $path);
+        parent::__construct('unix://' . $path, $socketContext);
     }
 
     /**
