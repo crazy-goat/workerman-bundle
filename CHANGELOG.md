@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A PHAR or BIN file now reads the `.env` files in its runtime directory. Real environment variables win. See [build-packaging.md](docs/build-packaging.md#environment-variables) and [UPGRADE.md](UPGRADE.md#env-files-next-to-a-phar-or-bin-file-are-read) (#1327)
+- `status`, `stop`, `reload`, `restart` and `connections` now find a server that runs from a PHAR with the default `pid_file` and `getProjectDir()` (#1328)
+- `APP_DEBUG=false` no longer turns debug on in a PHAR or BIN file (#1329)
+- A new PHAR or BIN file in the same directory no longer uses the cache of the old one. See [UPGRADE.md](UPGRADE.md#each-build-of-a-phar-or-bin-file-has-its-own-cache) (#1330)
 - The docs no longer say that a PHAR or BIN file reads a `.env` file next to it, or that `APP_CACHE_DIR` and `APP_LOG_DIR` have no effect there (#893)
 
 ### Internal

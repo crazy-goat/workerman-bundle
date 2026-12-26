@@ -24,6 +24,28 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to the next version
+
+These changes apply to a PHAR or BIN file only. Build the file again to get them.
+
+### `.env` files next to a PHAR or BIN file are read
+
+Before, the file ignored a `.env` file in its runtime directory.
+Now it reads `.env`, `.env.local`, `.env.<APP_ENV>` and `.env.<APP_ENV>.local` there. Real environment variables win.
+
+Before you replace the file, look for these files in the runtime directory.
+Remove the values that you do not want. See [build-packaging.md](docs/build-packaging.md#environment-variables).
+
+### Each build of a PHAR or BIN file has its own cache
+
+The default cache moved from `var/cache/<environment>` to `var/cache/build-<id>/<environment>`.
+You can delete the old directory when the old server does not run.
+
+A new build starts with an empty cache. This includes a cache pool of your application that stores files in the cache directory.
+A tool that uses the path `var/cache/<environment>` needs the new path.
+
+---
+
 ## Upgrading to 0.35
 
 ### File permissions of the files of the server

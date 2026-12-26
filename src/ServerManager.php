@@ -246,9 +246,8 @@ final readonly class ServerManager
     private function assertRuntimeFilesUsable(array $config): void
     {
         RootFile::configure($config['user'] ?? null, $config['group'] ?? null);
-        $projectDir = $this->createKernelFactory()->getProjectDir();
         foreach (['pid_file', 'log_file', 'stdout_file'] as $key) {
-            $path = PharHelper::resolveRuntimePath(\is_string($config[$key] ?? null) ? $config[$key] : '', $projectDir);
+            $path = \is_string($config[$key] ?? null) ? $config[$key] : '';
             if ($path !== '' && is_dir(\dirname($path))) {
                 RootFile::assertUsable($path);
             }
@@ -427,10 +426,9 @@ final readonly class ServerManager
 
     private function getMasterPid(): int
     {
-        $config = $this->configLoader->getWorkermanConfig();
-        $pidFile = $config['pid_file'] ?? '';
+        $pidFile = $this->getConfiguredPidFile();
 
-        if (!\is_string($pidFile) || $pidFile === '' || !is_file($pidFile)) {
+        if ($pidFile === '' || !is_file($pidFile)) {
             return 0;
         }
 

@@ -551,7 +551,7 @@ Only `WORKERMAN_CACHE_WARMUP_TIMEOUT` and `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` 
 | `APP_ENV` | the environment of the build (PHAR) | The Symfony environment. | `$_SERVER` |
 | `APP_DEBUG` | `false` (PHAR) | The Symfony debug mode. In PHAR mode use `1` or `0`: the text `false` turns debug on. | `$_SERVER` |
 
-In PHAR and BIN mode, the server reads no `.env` file. See [Runtime environment](build-packaging.md#runtime-environment).
+In PHAR and BIN mode, the server reads the `.env` files of the runtime directory. See [Runtime environment](build-packaging.md#runtime-environment).
 
 ## Full examples
 

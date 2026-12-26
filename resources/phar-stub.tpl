@@ -11,17 +11,31 @@ $runtimeDir = isset($_SERVER['WORKERMAN_RUNTIME_DIR']) && $_SERVER['WORKERMAN_RU
 
 $_SERVER['APP_RUNTIME'] = '__RUNTIME_CLASS__';
 
+require 'phar://__PHAR_ALIAS__/vendor/autoload.php';
+
+if (is_file($runtimeDir . '/.env')) {
+    if (class_exists(Symfony\Component\Dotenv\Dotenv::class)) {
+        $_SERVER['WORKERMAN_RUNTIME_DIR'] = $_ENV['WORKERMAN_RUNTIME_DIR'] = $runtimeDir;
+        (new Symfony\Component\Dotenv\Dotenv())->loadEnv($runtimeDir . '/.env', 'APP_ENV', '__APP_ENV__');
+        $_SERVER['SYMFONY_DOTENV_PATH'] = $runtimeDir . '/.env';
+    } else {
+        fwrite(STDERR, sprintf('The file "%s/.env" is ignored: the application has no symfony/dotenv.' . PHP_EOL, $runtimeDir));
+    }
+}
+
+$pharBuildCachePrefix = $runtimeDir . '/var/cache/build-';
+
 // Symfony (MicroKernelTrait) and Runner read $_SERVER, while Dotenv and other
 // consumers may read $_ENV or getenv(). Mirror a user-provided value to all
 // three, and fall back to the runtime directory when none is set.
 $pharRuntimeDefaults = [
-    'APP_CACHE_DIR' => $runtimeDir . '/var/cache',
+    'APP_CACHE_DIR' => $pharBuildCachePrefix . '__BUILD_ID__',
     'APP_LOG_DIR' => $runtimeDir . '/var/log',
 ];
 
 foreach ($pharRuntimeDefaults as $pharEnvName => $pharEnvDefault) {
     $pharEnvValue = $_SERVER[$pharEnvName] ?? $_ENV[$pharEnvName] ?? getenv($pharEnvName);
-    if (!is_string($pharEnvValue) || $pharEnvValue === '') {
+    if (!is_string($pharEnvValue) || $pharEnvValue === '' || str_starts_with($pharEnvValue, $pharBuildCachePrefix)) {
         $pharEnvValue = $pharEnvDefault;
     }
 
@@ -38,17 +52,8 @@ foreach (['/var/cache', '/var/log', '/var/run'] as $sub) {
     }
 }
 
-// Load external .env if it exists
-if (file_exists($runtimeDir . '/.env')) {
-    if (class_exists('Symfony\Component\Dotenv\Dotenv')) {
-        (new Symfony\Component\Dotenv\Dotenv())->load($runtimeDir . '/.env');
-    }
-}
-
-require 'phar://__PHAR_ALIAS__/vendor/autoload.php';
-
 $env = $_SERVER['APP_ENV'] ?? '__APP_ENV__';
-$debug = (bool)($_SERVER['APP_DEBUG'] ?? false);
+$debug = filter_var($_SERVER['APP_DEBUG'] ?? false, FILTER_VALIDATE_BOOL);
 
 $kernel = new __KERNEL_CLASS__($env, $debug);
 $application = new Symfony\Bundle\FrameworkBundle\Console\Application($kernel);
