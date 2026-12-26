@@ -11,6 +11,7 @@ use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
+use CrazyGoat\WorkermanBundle\PharHelper;
 use CrazyGoat\WorkermanBundle\Utils;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Workerman\Connection\TcpConnection;
@@ -26,6 +27,9 @@ use Workerman\Worker;
  *     local_pk?: string|null,
  *     processes?: int|null,
  *     reuse_port?: bool,
+ *     socket_mode?: mixed,
+ *     socket_user?: mixed,
+ *     socket_group?: mixed,
  *     body_size_cap?: int|null,
  *     early_hints?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
@@ -63,16 +67,14 @@ final readonly class ServerWorker
         assert(is_string($listen));
 
         $scheme = ListenScheme::fromListen($listen);
-        $listen = str_replace($scheme->value . '://', $scheme->workermanPrefix(), $listen);
-        $transport = $scheme->transport();
-        $context = $scheme->requiresSslContext() ? $this->createSslContext($serverConfig) : [];
-
-        $worker = new Worker($listen, $context);
+        $worker = $scheme === ListenScheme::HttpUnix
+            ? $this->createUnixSocketWorker($kernelFactory, $listen, $serverConfig)
+            : $this->createNetworkWorker($scheme, $listen, $serverConfig);
         $worker->name = sprintf('%s %s', self::PROCESS_TITLE, $serverConfig['name']);
         $worker->user = $user ?? '';
         $worker->group = $group ?? '';
         $worker->count = $serverConfig['processes'] ?? Utils::cpuCount() * 2;
-        $worker->transport = $transport;
+        $worker->transport = $scheme->transport();
         $worker->reusePort = (bool) ($serverConfig['reuse_port'] ?? false);
 
         $worker->onClose = function (TcpConnection $connection): void {
@@ -81,6 +83,32 @@ final readonly class ServerWorker
         $worker->onConnect = $this->connectHandler($serverConfig['body_size_cap'] ?? null);
         $worker->onWorkerReload = $this->workerReloadHandler($serverConfig);
         $worker->onWorkerStart = $this->workerStartHandler($kernelFactory, $serverConfig, $connectionTimeout, $keepaliveTimeout);
+    }
+
+    /**
+     * @param ServerConfig $serverConfig
+     */
+    private function createNetworkWorker(ListenScheme $scheme, string $listen, array $serverConfig): Worker
+    {
+        $listen = str_replace($scheme->value . '://', $scheme->workermanPrefix(), $listen);
+        $context = $scheme->requiresSslContext() ? $this->createSslContext($serverConfig) : [];
+
+        return new Worker($listen, $context);
+    }
+
+    /**
+     * @param ServerConfig $serverConfig
+     */
+    private function createUnixSocketWorker(KernelFactory $kernelFactory, string $listen, array $serverConfig): UnixSocketWorker
+    {
+        $path = substr($listen, strlen(ListenScheme::HttpUnix->value . '://'));
+        $worker = new UnixSocketWorker(
+            PharHelper::resolveRuntimePath($path, $kernelFactory->getProjectDir()),
+            $serverConfig,
+        );
+        $worker->protocol = Http::class;
+
+        return $worker;
     }
 
     private function connectHandler(?int $bodySizeCap): \Closure

@@ -189,6 +189,70 @@ We sent `X-Forwarded-For: 6.6.6.6` from outside, and the app still saw the real 
 Caddy does not send `X-Forwarded-Port`.
 Symfony then reads the port from the `Host` header, which is right when the client uses the port of the URL.
 
+## Unix socket
+
+If the proxy runs on the same host, the server can listen on a Unix socket.
+A Unix socket is a file.
+It opens no network port, and the file permissions control who can connect.
+
+```yaml
+# config/packages/workerman.yaml
+workerman:
+  user: www-data
+  servers:
+    - name: web
+      listen: http+unix:///run/app/app.sock
+      socket_mode: '0660'
+      socket_group: www-data
+      processes: 4
+```
+
+nginx uses the socket in `upstream`.
+The rest of the [nginx config](#nginx) above does not change:
+
+```nginx
+upstream app {
+    server unix:/run/app/app.sock;
+    keepalive 16;
+    keepalive_timeout 20s;
+}
+```
+
+Without `upstream`, write `proxy_pass http://unix:/run/app/app.sock;`.
+
+To connect, nginx needs two permissions:
+
+- Write permission on the socket. Set `socket_group` to a group of the nginx user.
+- Search (`x`) permission on each directory of the path.
+
+Rules for the socket file:
+
+- The path must be absolute. The maximum length is 107 bytes on Linux and 103 bytes on macOS.
+- The directory must exist. The server does not create it. `/run` is empty after a reboot, so let your service manager create the directory (in systemd: `RuntimeDirectory=app`).
+- At start, the server removes an old socket file if no process listens on it.
+- At start, the server stops with an error if the path is not a socket, or if another server listens on it. It writes this error to `log_file`.
+- On Linux, a default ACL on the directory can make the mode narrower than `socket_mode`. The proxy can then fail to connect.
+- A reload keeps the socket. A stop removes the file.
+- After a crash, the file stays. The next start removes it, if no worker is still alive. If only the master stopped, the workers still answer on the socket. Stop them first.
+- `reuse_port` and TLS (`https+unix://`) do not work with a Unix socket. Do TLS at the proxy.
+- In a PHAR or a binary, the path must be outside of the archive. A path under `%kernel.project_dir%` moves to the [runtime directory](build-packaging.md).
+
+### Client address on a Unix socket
+
+A Unix socket has no IP address.
+The server gives Symfony `REMOTE_ADDR` = `127.0.0.1`, `REMOTE_PORT` = `0`, `SERVER_NAME` = `localhost` and `SERVER_PORT` = `80`.
+So trust the proxy with this address, as in [Trusted proxies](#trusted-proxies): `trusted_proxies: '127.0.0.1'`.
+
+Think about this before you use the socket:
+
+- Symfony then trusts the `X-Forwarded-*` headers of each process that can open the socket. Keep `socket_mode` and `socket_group` narrow.
+- Without `trusted_proxies`, each client has the address `127.0.0.1`. A rule in your app that allows `127.0.0.1` then allows each client. This is also true for a proxy that connects over TCP on the same host.
+- Symfony also has the value `REMOTE_ADDR` for `trusted_proxies`. It trusts each direct peer. On a Unix socket, write `127.0.0.1` instead. Symfony 6.4 reads `REMOTE_ADDR` once, before there is a request, so it then trusts no proxy.
+- In a middleware, do not call `getRemotePort()` on the Workerman connection of a Unix socket. It throws a `TypeError`. `getRemoteIp()` returns an empty string.
+
+In Docker, share the directory of the socket with a named volume between the two containers.
+On macOS, a bind mount does not carry a Unix socket.
+
 ## HTTPS and HTTP/2
 
 Do HTTPS and HTTP/2 at the proxy.

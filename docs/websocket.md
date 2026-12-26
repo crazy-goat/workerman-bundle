@@ -84,7 +84,7 @@ message, close, and a graceful stop with an open connection. Without it,
 
 ## What stays in `0.32`
 
-`ListenScheme` accepts only `http://` and `https://`. A `ws://` or `wss://`
+`ListenScheme` accepts only `http://`, `https://` and `http+unix://`. A `ws://` or `wss://`
 listen address fails at startup with
 `WebSocket listeners (ws://, wss://) are not supported yet in "<listen>". Use http:// or https://.`
 The README, [security](security.md) and [HTTP server](http-server.md) docs say

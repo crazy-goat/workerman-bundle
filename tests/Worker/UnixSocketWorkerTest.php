@@ -1,0 +1,260 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CrazyGoat\WorkermanBundle\Test\Worker;
+
+use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
+use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Workerman\Protocols\Http;
+use Workerman\Worker;
+
+final class UnixSocketWorkerTest extends TestCase
+{
+    private string $dir = '';
+
+    /** @var array<mixed> */
+    private array $workers = [];
+
+    /** @var array<mixed> */
+    private array $pidMap = [];
+
+    protected function setUp(): void
+    {
+        $this->dir = \sys_get_temp_dir() . '/wmb991u-' . \bin2hex(\random_bytes(4));
+        \mkdir($this->dir, 0700);
+        $this->workers = (array) (new \ReflectionProperty(Worker::class, 'workers'))->getValue();
+        $this->pidMap = (array) (new \ReflectionProperty(Worker::class, 'pidMap'))->getValue();
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (Worker::getAllWorkers() as $worker) {
+            if ($worker instanceof UnixSocketWorker) {
+                $worker->unlisten();
+            }
+        }
+        (new \ReflectionProperty(Worker::class, 'workers'))->setValue(null, $this->workers);
+        (new \ReflectionProperty(Worker::class, 'pidMap'))->setValue(null, $this->pidMap);
+
+        \exec('rm -rf ' . \escapeshellarg($this->dir));
+    }
+
+    #[DataProvider('provideModes')]
+    public function testModeIsExactUnderAnyUmask(?string $mode, int $expected, int $umask): void
+    {
+        $previous = \umask($umask);
+        try {
+            $this->listen($mode === null ? [] : ['socket_mode' => $mode]);
+            self::assertSame($umask, \umask(), 'The umask must be restored');
+        } finally {
+            \umask($previous);
+        }
+
+        self::assertSame($expected, \fileperms($this->dir . '/s') & 0777);
+    }
+
+    /** @return iterable<string, array{?string, int, int}> */
+    public static function provideModes(): iterable
+    {
+        yield 'default in daemon mode' => [null, 0660, 0];
+        yield 'owner only' => ['0600', 0600, 0];
+        yield 'open, strict umask' => ['666', 0666, 0077];
+    }
+
+    public function testOwnerAndGroupAreApplied(): void
+    {
+        $groups = \array_diff((array) \posix_getgroups(), [\posix_getegid()]);
+        $group = (int) ($groups === [] ? \posix_getegid() : \reset($groups));
+        $user = \posix_getpwuid(\posix_geteuid());
+        self::assertIsArray($user);
+
+        $this->listen(['socket_user' => $user['name'], 'socket_group' => $group]);
+
+        self::assertSame($group, \filegroup($this->dir . '/s'));
+    }
+
+    public function testSymlinkTargetIsNotTouchedWhenPermissionsAreApplied(): void
+    {
+        $victim = $this->dir . '/victim';
+        \touch($victim);
+        \chmod($victim, 0600);
+        $before = [\filegroup($victim), \fileperms($victim)];
+        \symlink($victim, $this->dir . '/s');
+        $groups = \array_diff((array) \posix_getgroups(), [\posix_getegid()]);
+        $worker = new UnixSocketWorker($this->dir . '/s', [
+            'name' => 'web',
+            'socket_group' => (int) ($groups === [] ? \posix_getegid() : \reset($groups)),
+        ]);
+
+        (new \ReflectionMethod($worker, 'applyPermissions'))->invoke($worker);
+
+        \clearstatcache();
+        self::assertSame($before, [\filegroup($victim), \fileperms($victim)]);
+    }
+
+    public function testWorkerAccountsAreHiddenFromWorkermanAndRestored(): void
+    {
+        $worker = new UnixSocketWorker($this->dir . '/s', ['name' => 'web']);
+        $worker->protocol = Http::class;
+        $worker->user = 'no-such-user-991';
+        $worker->group = 'no-such-group-991';
+
+        if (\posix_geteuid() === 0) {
+            $worker->user = 'root';
+            $worker->group = '';
+        }
+        $accounts = [$worker->user, $worker->group];
+
+        $warnings = [];
+        \set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+            $warnings[] = $message;
+
+            return true;
+        });
+        try {
+            $worker->listen(false);
+        } finally {
+            \restore_error_handler();
+        }
+
+        self::assertSame([], $warnings);
+        self::assertSame($accounts, [$worker->user, $worker->group]);
+    }
+
+    public function testWorkerAccountsAreRestoredWhenListenFails(): void
+    {
+        $worker = new UnixSocketWorker($this->dir . '/s', ['name' => 'web']);
+        $worker->protocol = 'no-such-scheme';
+        $worker->transport = 'no-such-transport';
+        $worker->user = 'web-user';
+        $worker->group = 'web-group';
+
+        \set_error_handler(static fn(): bool => true);
+        $failure = null;
+        try {
+            $worker->listen(false);
+        } catch (\Throwable $e) {
+            $failure = $e;
+        } finally {
+            \restore_error_handler();
+        }
+        self::assertNotNull($failure);
+
+        self::assertSame(['web-user', 'web-group'], [$worker->user, $worker->group]);
+    }
+
+    public function testNumericStringIsAnId(): void
+    {
+        $groups = \array_diff((array) \posix_getgroups(), [\posix_getegid()]);
+        $group = (int) ($groups === [] ? \posix_getegid() : \reset($groups));
+
+        $this->listen(['socket_user' => (string) \posix_geteuid(), 'socket_group' => (string) $group]);
+
+        \clearstatcache();
+        self::assertSame($group, \filegroup($this->dir . '/s'));
+    }
+
+    public function testForbiddenOwnerFailsAndRemovesTheSocket(): void
+    {
+        if (\posix_geteuid() === 0) {
+            self::markTestSkipped('root may change the owner.');
+        }
+
+        try {
+            $this->listen(['socket_user' => 'root']);
+            self::fail('Expected an exception');
+        } catch (UnixSocketException $e) {
+            self::assertStringContainsString('socket_user', $e->getMessage());
+        }
+
+        self::assertFileDoesNotExist($this->dir . '/s');
+    }
+
+    public function testStaleSocketIsReplaced(): void
+    {
+        $stale = \stream_socket_server('unix://' . $this->dir . '/s');
+        self::assertIsResource($stale);
+        \fclose($stale);
+
+        $this->listen([]);
+
+        $client = \stream_socket_client('unix://' . $this->dir . '/s');
+        self::assertIsResource($client);
+        \fclose($client);
+    }
+
+    public function testLiveSocketIsNotStolen(): void
+    {
+        $live = \stream_socket_server('unix://' . $this->dir . '/s');
+        self::assertIsResource($live);
+        $inode = \fileinode($this->dir . '/s');
+
+        try {
+            $this->listen([]);
+            self::fail('Expected an exception');
+        } catch (UnixSocketException $e) {
+            self::assertStringContainsString('Another server listens', $e->getMessage());
+        } finally {
+            \clearstatcache();
+            self::assertSame($inode, \fileinode($this->dir . '/s'));
+            \fclose($live);
+        }
+    }
+
+    public function testSymlinkIsNotRemoved(): void
+    {
+        \symlink($this->dir . '/nowhere', $this->dir . '/s');
+
+        $this->expectException(UnixSocketException::class);
+        $this->expectExceptionMessage('is not a socket');
+
+        $this->listen([]);
+    }
+
+    public function testMissingDirectory(): void
+    {
+        $this->expectException(UnixSocketException::class);
+        $this->expectExceptionMessage('does not exist');
+
+        (new UnixSocketWorker($this->dir . '/missing/s', ['name' => 'web']))->assertSocketAvailable();
+    }
+
+    /**
+     * @param array{socket_mode?: mixed, socket_user?: mixed, socket_group?: mixed, reuse_port?: bool} $options
+     */
+    #[DataProvider('provideInvalidConfig')]
+    public function testInvalidConfig(string $path, array $options, string $message): void
+    {
+        $this->expectException(UnixSocketException::class);
+        $this->expectExceptionMessage($message);
+
+        new UnixSocketWorker($path, ['name' => 'web', ...$options]);
+    }
+
+    /** @return iterable<string, array{string, array<string, mixed>, string}> */
+    public static function provideInvalidConfig(): iterable
+    {
+        yield 'relative path' => ['var/app.sock', [], 'must be absolute'];
+        yield 'empty path' => ['', [], 'must be absolute'];
+        yield 'inside a PHAR' => ['phar:///app.phar/var/app.sock', [], 'inside a PHAR archive'];
+        yield 'too long' => ['/' . \str_repeat('a', 120), [], 'too long'];
+        yield 'reuse_port' => ['/run/app.sock', ['reuse_port' => true], 'reuse_port'];
+        yield 'mode not octal' => ['/run/app.sock', ['socket_mode' => '0888'], 'socket_mode'];
+        yield 'mode as integer' => ['/run/app.sock', ['socket_mode' => 432], 'socket_mode'];
+        yield 'unknown user' => ['/run/app.sock', ['socket_user' => 'no-such-user-991'], 'socket_user'];
+        yield 'unknown group' => ['/run/app.sock', ['socket_group' => 'no-such-group-991'], 'socket_group'];
+    }
+
+    /**
+     * @param array{socket_mode?: string, socket_user?: string, socket_group?: int|string} $options
+     */
+    private function listen(array $options): void
+    {
+        $worker = new UnixSocketWorker($this->dir . '/s', ['name' => 'web', ...$options]);
+        $worker->protocol = Http::class;
+        $worker->listen(false);
+    }
+}
