@@ -38,15 +38,16 @@ The attribute has these parameters. All of them are optional.
 | `method` | The method to call. The default is `__invoke`. |
 | `restartDelay` | The first wait before a restart, in seconds. It overrides `workerman.restart.delay` for this process. |
 | `maxRestartDelay` | The longest wait before a restart, in seconds. It overrides `workerman.restart.max_delay` for this process. |
+| `async` | Runs the process on the [event loop](#processes-on-the-event-loop). The default is `false`. |
 
-The method gets no arguments.
+The method gets no arguments, unless `async` is `true`.
 Ask for what you need in the constructor of the service.
 
 ## The tag in YAML
 
 `#[AsProcess]` adds the tag `workerman.process` for you.
 You can add the same tag in a service file instead.
-The tag has the attributes `name`, `processes`, `method`, `restart_delay` and `max_restart_delay`.
+The tag has the attributes `name`, `processes`, `method`, `restart_delay`, `max_restart_delay` and `async`.
 
 ```yaml
 services:
@@ -69,10 +70,12 @@ In the first form, `name` is the name of the tag, so it cannot be the process na
 Then the process name is the service ID.
 
 Write `processes` as a number, not as a string.
+Write `async` as `true` or `false`, not as a string.
 
 ## What happens when the method ends
 
 Every process runs your method one time, in the worker.
+This section and the next tell about a process without `async`.
 The method is expected to run forever.
 If it returns, the bundle writes the log line `Process "<name>" (service: <id>::<method>) finished unexpectedly`.
 Then the process exits with code 1, and Workerman starts a new process.
@@ -88,6 +91,91 @@ Turn on the restart delay, or add a `sleep()` or wait for new work inside your l
 A `sleep()` is fine here, because the process has no HTTP requests to serve.
 
 The bundle also writes the log line `[Process] "<name>" started` each time a process starts.
+
+## Processes on the event loop
+
+Set `async: true` to use timers and connections of Workerman in a process.
+The method gets the `Workerman\Worker` of the process.
+It sets up the timers and the connections, and then it returns.
+The event loop keeps the process alive.
+
+```php
+<?php
+
+use CrazyGoat\WorkermanBundle\Attribute\AsProcess;
+use Workerman\Timer;
+use Workerman\Worker;
+
+#[AsProcess(name: 'Heartbeat', async: true)]
+final class Heartbeat
+{
+    public function __invoke(Worker $worker): void
+    {
+        $timer = Timer::add(1.0, function (): void {
+            // small work every second
+        });
+
+        $worker->onWorkerStop = function () use ($timer): void {
+            // save the state; this callback must not block or wait
+            Timer::del($timer);
+        };
+    }
+}
+```
+
+In YAML:
+
+```yaml
+services:
+  App\Process\Heartbeat:
+    tags:
+      - workerman.process: { name: 'Heartbeat', async: true }
+```
+
+Do not block in a callback. A `sleep()` or a long call stops all timers, all connections and the stop signal.
+
+### Errors
+
+If the method throws before it returns, the process behaves as without `async`.
+The event loop does not run.
+
+After the method has returned, one rule applies to each exception that a callback of a timer or
+of a connection does not catch:
+
+1. The bundle dispatches `ProcessErrorEvent`.
+2. The process ends with the exit code 250. If the `grpc` extension is loaded, it ends with `SIGKILL` instead.
+3. Workerman starts a new process.
+
+Before it ends, the process does the steps of [stop and reload](#stop-and-reload-on-the-event-loop).
+It does not wait for data that a connection has not sent yet.
+
+The [restart delay](#restart-delay) is off by default.
+So a process whose timer fails at once starts again at once, many times a second.
+Turn on the restart delay to prevent this.
+
+Catch the exception in the callback if the process must stay.
+The first exception ends the process. A later exception in the same moment goes only to the Workerman log.
+The rule does not cover a callback that you give to the event loop directly, with
+`Worker::$globalEvent->onReadable()` or `onWritable()`. Catch all exceptions there.
+
+### Stop and reload on the event loop
+
+A stop, a reload and their graceful forms (`-g`) end the process at once:
+
+1. The bundle calls `$worker->onWorkerStop`, if your method has set it. An exception in it is reported with `ProcessErrorEvent`.
+2. The bundle closes all TCP and Unix socket connections of the process. Their `onClose` callbacks run.
+3. The bundle removes all timers, so a timer that reconnects does not run.
+
+A graceful stop or reload also waits until the closed connections have sent their buffered data.
+It does not wait for a closed connection that your service still holds in a property.
+`graceful_stop_timeout` limits a graceful stop. A graceful reload has no time limit.
+
+A stop that arrives while your method still runs takes effect after the method returns.
+If the method does not return, the master kills the process when `stop_timeout` is over,
+or when `graceful_stop_timeout` is over for a graceful stop.
+
+The tests of the bundle run these rules on the `select` loop. They did not run on the `event` loop.
+Do not set `$worker->onWorkerReload`: the bundle uses it to reset the restart delay.
 
 ## Restart delay
 
@@ -165,6 +253,8 @@ It writes the error to the Monolog channel `process`.
 See [Events](events.md) for details.
 
 ## Stop and reload
+
+This section tells about a process without `async`.
 
 Your method runs inside the start of the worker and does not return.
 So the worker cannot react to the stop and reload signals.

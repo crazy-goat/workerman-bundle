@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New option `log_file_max_size`: the size at which Workerman cuts `log_file` and deletes the older half. `0` never cuts the file, for use with logrotate. Without the option, the limit stays 10 MB. See [configuration.md](docs/configuration.md#log-file-size) (#1005)
 - New command `workerman:debug:state`, only in debug mode: it lists the shared services that write their own properties after the construction and are not reset between requests. The list contains hints and is not complete. See [commands.md](docs/commands.md#workermandebugstate) (#1006)
 - `start` and `restart` now write a warning to the log when a cache pool uses `cache.adapter.apcu` and the loaded `apcu` extension is off for CLI. The docs show how to [share data between workers](docs/troubleshooting.md#share-data-between-workers) with APCu (#1012)
+- New `async` option for `#[AsProcess]` and the `workerman.process` tag. The method gets the `Worker`, sets up timers or connections and returns, and the event loop keeps the process alive. An exception in a timer or connection callback dispatches `ProcessErrorEvent` and the process starts again (the restart delay is off by default), and a stop or reload closes the connections and removes the timers. See [supervisor.md](docs/supervisor.md#processes-on-the-event-loop) (#1003)
 
 ### Changed
 

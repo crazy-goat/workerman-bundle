@@ -116,6 +116,7 @@ final readonly class ServicesConfigurator
                 'method' => $attribute->method,
                 'restart_delay' => $attribute->restartDelay,
                 'max_restart_delay' => $attribute->maxRestartDelay,
+                'async' => $attribute->async,
             ]);
         });
 

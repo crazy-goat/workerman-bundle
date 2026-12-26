@@ -21,6 +21,7 @@ final class AsProcessTest extends TestCase
         $this->assertNull($attribute->method);
         $this->assertNull($attribute->restartDelay);
         $this->assertNull($attribute->maxRestartDelay);
+        $this->assertFalse($attribute->async);
     }
 
     public function testConstructorWithAllParameters(): void
@@ -31,6 +32,7 @@ final class AsProcessTest extends TestCase
             method: 'execute',
             restartDelay: 2,
             maxRestartDelay: 30,
+            async: true,
         );
 
         $this->assertSame('my_process', $attribute->name);
@@ -38,6 +40,7 @@ final class AsProcessTest extends TestCase
         $this->assertSame('execute', $attribute->method);
         $this->assertSame(2, $attribute->restartDelay);
         $this->assertSame(30, $attribute->maxRestartDelay);
+        $this->assertTrue($attribute->async);
     }
 
     public function testConstructorWithOnlyName(): void
@@ -65,7 +68,7 @@ final class AsProcessTest extends TestCase
         $this->assertNotNull($constructor, 'AsProcess must have a constructor');
 
         $params = $constructor->getParameters();
-        $this->assertCount(5, $params);
+        $this->assertCount(6, $params);
 
         $processesParam = $params[1];
         $this->assertSame('processes', $processesParam->getName());
@@ -118,7 +121,7 @@ final class AsProcessTest extends TestCase
         $constructor = $reflection->getConstructor();
         $this->assertNotNull($constructor, 'AsProcess must have a constructor');
 
-        $this->assertCount(5, $constructor->getParameters(), 'AsProcess constructor must have exactly 5 parameters');
+        $this->assertCount(6, $constructor->getParameters(), 'AsProcess constructor must have exactly 6 parameters');
     }
 
     #[Depends('testConstructorParameterCountIsStable')]
@@ -133,7 +136,7 @@ final class AsProcessTest extends TestCase
             $constructor->getParameters(),
         );
 
-        $this->assertSame(['name', 'processes', 'method', 'restartDelay', 'maxRestartDelay'], $names);
+        $this->assertSame(['name', 'processes', 'method', 'restartDelay', 'maxRestartDelay', 'async'], $names);
     }
 
     public function testConstructorParameterTypesAreStable(): void
@@ -150,6 +153,7 @@ final class AsProcessTest extends TestCase
             'method' => ['type' => 'string', 'allowsNull' => true],
             'restartDelay' => ['type' => 'int', 'allowsNull' => true],
             'maxRestartDelay' => ['type' => 'int', 'allowsNull' => true],
+            'async' => ['type' => 'bool', 'allowsNull' => false],
         ];
 
         foreach ($params as $param) {
