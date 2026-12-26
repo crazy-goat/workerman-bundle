@@ -17,14 +17,44 @@ final class MasterWorker extends Worker
 
     private static int $gracefulStopTimeout = 30;
 
+    /** @var list<string> */
+    private static array $staticRoots = [];
+
     public static function configureGracefulSigterm(bool $enabled, int $timeout): void
     {
         self::$gracefulSigterm = $enabled;
         self::$gracefulStopTimeout = max(1, $timeout);
     }
 
+    /**
+     * @param list<string> $roots
+     */
+    public static function configureStaticRoots(array $roots): void
+    {
+        self::$staticRoots = $roots;
+    }
+
+    /**
+     * @param list<string> $paths
+     */
+    public static function firstMissingPath(array $paths): ?string
+    {
+        clearstatcache(true);
+        foreach ($paths as $path) {
+            if (!file_exists($path)) {
+                return $path;
+            }
+        }
+
+        return null;
+    }
+
     public static function signalHandler(int $signal, mixed ...$args): void
     {
+        if (self::refusesReload($signal)) {
+            return;
+        }
+
         $gracefulTerm = $signal === \SIGTERM && self::$gracefulSigterm;
         if (($signal !== \SIGQUIT && !$gracefulTerm) || self::$masterPid !== \posix_getpid()) {
             parent::signalHandler($signal, ...$args);
@@ -40,6 +70,22 @@ final class MasterWorker extends Worker
                 @\posix_kill($pid, \SIGKILL);
             }
         }, [], false);
+    }
+
+    private static function refusesReload(int $signal): bool
+    {
+        if (($signal !== \SIGUSR1 && $signal !== \SIGUSR2) || self::$masterPid !== \posix_getpid()) {
+            return false;
+        }
+
+        $missing = self::firstMissingPath(self::$staticRoots);
+        if ($missing === null) {
+            return false;
+        }
+
+        self::log(\sprintf('Reload cancelled, the old workers keep running: the root directory "%s" of the static files middleware does not exist. Create it and reload again, or restart the server if you changed the path.', $missing));
+
+        return true;
     }
 
     public static function resetStd(): void
