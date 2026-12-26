@@ -429,6 +429,59 @@ See [build-packaging.md](build-packaging.md) for the commands and for what the k
 | `build.exclude_files` | list of paths | `[]` | Files to leave out of the PHAR. The paths start at the project root. |
 | `build.custom_ini` | string or null | `null` | Extra `php.ini` lines for the binary. It works in BIN mode only. |
 
+Example:
+
+```yaml
+# config/packages/workerman.yaml
+workerman:
+  build:
+    build_dir: '%kernel.project_dir%/build'
+    kernel_class: 'App\Kernel'
+    phar_filename: 'app.phar'
+    bin_filename: 'app.bin'
+    exclude_patterns:
+      - '/\.git/'
+    exclude_files:
+      - '.env.local'
+```
+
+The SFX source is chosen in this order: `--sfx-file`, `build.sfx.file`, `--sfx-url`, `build.sfx.url`, the default URL.
+
+### `build.sfx.sha256`
+
+The SHA-256 hex digest of the expected phpmicro.sfx artifact. When configured, the downloaded
+artifact is verified against this checksum immediately after download, **before** it is
+extracted — the extractor never runs over unverified bytes — protecting against supply-chain
+attacks (corrupted download, man-in-the-middle substitution).
+**Required** for all builds unless [`--unsafe-no-checksum`](build-packaging.md#--unsafe-no-checksum) is explicitly passed.
+
+The `--sfx-checksum` CLI option overrides this config value when provided.
+
+```bash
+# Obtain the checksum for a specific PHP version
+curl -sL "https://download.workerman.net/php/php8.3.micro.sfx" | sha256sum
+# After obtaining a trusted copy, use its checksum in a subsequent build:
+php -d phar.readonly=0 bin/console workerman:build:bin --sfx-checksum="$(sha256sum /path/to/trusted.sfx | cut -d' ' -f1)"
+```
+
+Cross-reference: the `build.sfx` node in `src/DependencyInjection/ConfigurationTreeBuilder.php`.
+
+### `build.sfx.allow_insecure`
+
+Disables TLS peer verification (`verify_peer`, `verify_peer_name`) when downloading the SFX
+binary. **Off by default** — keep it off unless you are serving phpmicro.sfx from a local
+mirror with a self-signed certificate.
+
+The `--insecure` CLI flag enables the same behavior.
+
+Security implications when enabled:
+- The connection is vulnerable to man-in-the-middle attacks
+- Redirects are still policed exactly as in default mode (see [security.md](security.md#sfx-download-protection-redirect-scheme)):
+  HTTPS → HTTP downgrades and non-HTTP(S) redirect targets are blocked in both modes
+- Always pair with `build.sfx.sha256` to verify the binary after download
+
+Cross-reference: the `build.sfx` node in `src/DependencyInjection/ConfigurationTreeBuilder.php`.
+
 ## Deprecated keys
 
 These keys are deprecated since version 0.9.3.
@@ -489,16 +542,14 @@ Only `WORKERMAN_CACHE_WARMUP_TIMEOUT` and `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` 
 | `GRPC_ENABLE_FORK_SUPPORT` | not set | It must be `1` or `true` when `ext-grpc` is loaded. Otherwise the server logs a warning. See [troubleshooting.md](troubleshooting.md). | `$_ENV`, `getenv()` |
 | `SYMFONY_DOTENV_VARS` | not set | Symfony sets it to the names of the variables that came from the `.env` files. In debug mode, a worker reads the files again only when it is set. See [reload strategies](reload-strategies.md#changes-in-env-files). | `$_SERVER`, `getenv()` |
 | `SYMFONY_DOTENV_PATH` | not set | Newer Symfony versions set it to the path of the main `.env` file. The workers use it after a start without the bundle runtime. | `$_SERVER` |
-| `APP_CACHE_DIR` | not set | The base cache directory. The bundle adds the environment name to it. | `$_SERVER` |
-| `APP_LOG_DIR` | not set | The log directory of Symfony. The PHAR stub tries to set it to `<runtime dir>/var/log`, but see the note below. | `$_SERVER` |
+| `APP_CACHE_DIR` | not set | The base cache directory. The bundle adds the environment name to it. The PHAR stub sets it to `<runtime dir>/var/cache` if you did not set it. | `$_SERVER` |
+| `APP_LOG_DIR` | not set | The log directory of Symfony. The PHAR stub sets it to `<runtime dir>/var/log` if you did not set it. | `$_SERVER` |
 | `APP_RUNTIME` | not set | Set it to `CrazyGoat\WorkermanBundle\Runtime` to start the server through `public/index.php`. The PHAR stub sets it for you. | Symfony Runtime |
 | `APP_RUNTIME_MODE` | `web=1&worker=1` in HTTP workers | The runtime mode of Symfony. The bundle sets this value only in an HTTP worker, and only if you did not set the variable. | `$_SERVER`, `$_ENV`, `getenv()` |
 | `APP_ENV` | the environment of the build (PHAR) | The Symfony environment. | `$_SERVER` |
-| `APP_DEBUG` | `false` (PHAR) | The Symfony debug mode. | `$_SERVER` |
+| `APP_DEBUG` | `false` (PHAR) | The Symfony debug mode. In PHAR mode use `1` or `0`: the text `false` turns debug on. | `$_SERVER` |
 
-> **Note:** In PHAR mode, the stub sets `APP_CACHE_DIR` and `APP_LOG_DIR` in `$_ENV`, but Symfony and the bundle read `$_SERVER`.
-> So the two values have no effect.
-> This is a known bug: see [issue 916](https://github.com/crazy-goat/workerman-bundle/issues/916).
+In PHAR and BIN mode, the server reads no `.env` file. See [Runtime environment](build-packaging.md#runtime-environment).
 
 ## Full examples
 
