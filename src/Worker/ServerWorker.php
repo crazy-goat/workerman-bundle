@@ -174,6 +174,7 @@ final readonly class ServerWorker
     private function workerStartHandler(KernelFactory $kernelFactory, array $serverConfig, int $connectionTimeout, int $keepaliveTimeout, ?ConnectionLimit $limit): \Closure
     {
         return function (Worker $worker) use ($connectionTimeout, $kernelFactory, $keepaliveTimeout, $serverConfig, $limit): void {
+            WorkerAccount::assertApplied($worker);
             Http::requestClass(Request::class);
             EarlyHints::configure($serverConfig['early_hints'] ?? false);
 

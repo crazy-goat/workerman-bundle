@@ -20,6 +20,7 @@ use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
 use CrazyGoat\WorkermanBundle\Worker\SchedulerWorker;
 use CrazyGoat\WorkermanBundle\Worker\ServerWorker;
 use CrazyGoat\WorkermanBundle\Worker\SupervisorWorker;
+use CrazyGoat\WorkermanBundle\Worker\WorkerAccount;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Runtime\RunnerInterface;
 use Workerman\Connection\TcpConnection;
@@ -68,6 +69,9 @@ readonly class Runner implements RunnerInterface
         $schedulerConfig = $configLoader->getSchedulerConfig();
         $processConfig = $configLoader->getProcessConfig();
 
+        if ($this->isStartOrRestart()) {
+            WorkerAccount::assertUsable($config['user'] ?? null, $config['group'] ?? null);
+        }
         $this->checkStaticRoots($config);
         $this->applyEventLoop($config);
         $this->applyWorkermanConfig($config);

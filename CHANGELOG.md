@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When root starts the server, it now changes the `restart/` state directory of the restart delay only if no other user can redirect that work. In other cases the server runs without the delay and writes a warning to the log. See [supervisor.md](docs/supervisor.md#restart-delay) (#9999)
 - When root starts the server with a Unix socket, it now writes a warning to the log if a user other than root can change a directory in the socket path. See [security.md](docs/security.md#unix-socket-directory) (#9999)
 - HTTP workers now run in the Symfony web mode: the bundle sets `APP_RUNTIME_MODE=web=1&worker=1` in each of them if you did not set the variable. So Symfony uses its web error pages there, also after a `bin/console` start. See [UPGRADE.md](UPGRADE.md#http-workers-run-in-web-mode) (#9999)
+- **Breaking**: when root starts the server, `start` and `restart` now stop with an error if the system does not know the `user` or `group`, or if the process cannot switch to them. A worker that still has the IDs of root instead of them stops the server before it runs application code. See [UPGRADE.md](UPGRADE.md#an-unusable-user-or-group-stops-the-start) (#9999)
 - `RequestConverter` now rejects a header name that contains a control character with `MalformedRequestException` (HTTP 400), and the method check now rejects a trailing newline. Thanks @rootsiemen (#1117)
 
 ### Added

@@ -19,8 +19,8 @@ bin/console config:dump-reference workerman
 | Key | Type | Default | What it does |
 |-----|------|---------|--------------|
 | `runtime_dir` | string | `%kernel.project_dir%` | A writable directory for cache, logs and PID files. In PHAR or BIN mode, the default is the directory of the PHAR or BIN file. The bundle creates sub-directories with mode 0700. The `WORKERMAN_RUNTIME_DIR` variable overrides it. See [build-packaging.md](build-packaging.md#writable-paths). |
-| `user` | string or null | `null` | The Unix user of the processes. `null` means the current user. |
-| `group` | string or null | `null` | The Unix group of the processes. `null` means the current group. |
+| `user` | string or null | `null` | The Unix user name of the processes. `null` means the current user. When root starts the server, an unknown name stops the start. |
+| `group` | string or null | `null` | The Unix group name of the processes. `null` means the group of `user`. When root starts the server, an unknown name stops the start. |
 | `stop_timeout` | int, seconds | `2` | The time a worker gets to end after a stop or reload. Then the master kills it (not with a graceful stop, `-g`). |
 | `graceful_sigterm` | bool | `false` | Treats `SIGTERM` like `SIGQUIT`: a running request may finish before the worker stops. Docker and Kubernetes send `SIGTERM`. The default keeps Workerman's fast stop. |
 | `graceful_stop_timeout` | int, seconds, minimum 1 | `30` | The time a graceful stop (`SIGTERM` or `SIGQUIT`) may take before the master kills the workers with `SIGKILL`. |

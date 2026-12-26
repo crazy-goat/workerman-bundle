@@ -26,6 +26,22 @@ forward-looking view; past migrations live in the sections below.
 
 ## Unreleased
 
+### An unusable user or group stops the start
+
+This applies when root starts the server.
+`start` and `restart` now stop with an error if the system does not know the name in `user` or `group`,
+or if the process cannot switch to the account (for example a container without `CAP_SETUID` or
+`CAP_SETGID`). Before, Workerman wrote a warning and the workers ran as root. `restart` keeps the old
+server running.
+
+A numeric ID in `user` or `group` does not work, and it did not work before. Use the name. If the account
+does not exist, create it. If the workers must run as root, remove `user` and `group` or set
+`user: root`.
+
+A worker that cannot switch after the start stops the whole server and writes an `[ERROR]` line to the log.
+
+A start as a user other than root does not change.
+
 ### HTTP workers run in web mode
 
 The HTTP workers now have `APP_RUNTIME_MODE=web=1&worker=1`. Before, Symfony saw them as CLI processes.

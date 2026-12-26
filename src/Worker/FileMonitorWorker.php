@@ -30,6 +30,7 @@ final readonly class FileMonitorWorker
         $worker->count = 1;
         $worker->reloadable = false;
         $worker->onWorkerStart = function (Worker $worker) use ($sourceDir, $filePattern, $pollingInterval, $maxFilesPerTick): void {
+            WorkerAccount::assertApplied($worker);
             $worker->log($worker->name . ' started');
             $fileMonitor = FileMonitorWatcher::create($worker, $sourceDir, $filePattern, $pollingInterval, $maxFilesPerTick);
             $fileMonitor->start();

@@ -60,6 +60,7 @@ final readonly class SupervisorWorker
                 $backoff->forget(sprintf('%s:%d', $stateKey, $worker->id));
             };
             $worker->onWorkerStart = function (Worker $worker) use ($kernelFactory, $serviceId, $taskName, $method, $stateKey, $backoff): never {
+                WorkerAccount::assertApplied($worker);
                 $backoff->beforeStart(
                     sprintf('%s:%d', $stateKey, $worker->id),
                     'Process',
