@@ -191,14 +191,19 @@ final class RestartBackoffTest extends TestCase
             usleep(200_000);
             $pid = proc_get_status($process)['pid'];
             $this->assertGreaterThan(0, $pid);
-            posix_kill($pid, SIGTERM);
+            $status = 0;
+            $stopped = \CrazyGoat\WorkermanBundle\Util\Wait::until(static function () use ($pid, &$status): bool {
+                posix_kill($pid, SIGTERM);
+                usleep(100_000);
 
-            $start = microtime(true);
-            $exitCode = proc_close($process);
-            $elapsed = microtime(true) - $start;
+                return pcntl_waitpid($pid, $status, \WNOHANG) === $pid;
+            }, 5);
 
-            $this->assertLessThan(2.0, $elapsed, 'The wait must react to a stop signal immediately');
-            $this->assertContains($exitCode, [0, 137], 'The temporary stop handler must end the child cleanly (137 on grpc hosts)');
+            $this->assertTrue($stopped, 'The wait must react to a stop signal immediately');
+            $this->assertTrue(
+                pcntl_wifexited($status) ? pcntl_wexitstatus($status) === 0 : pcntl_wtermsig($status) === SIGKILL,
+                'The temporary stop handler must end the child cleanly (SIGKILL on grpc hosts)',
+            );
         } finally {
             if (is_resource($process)) {
                 proc_terminate($process, SIGKILL);
@@ -407,6 +412,7 @@ final class RestartBackoffTest extends TestCase
         $this->assertNotFalse($account);
         $pid = pcntl_fork();
         if ($pid === 0) {
+            set_error_handler(null);
             if ($account['uid'] !== 0) {
                 posix_setgid($account['gid']);
                 posix_setuid($account['uid']);

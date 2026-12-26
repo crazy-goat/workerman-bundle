@@ -183,6 +183,7 @@ final class RootStateDirectory
     private static function asAccount(int $uid, int $gid, \Closure $action): void
     {
         $previousGid = posix_getegid();
+        set_error_handler(null);
         try {
             if (posix_setegid($gid) && posix_seteuid($uid)) {
                 $action();
@@ -190,6 +191,7 @@ final class RootStateDirectory
         } finally {
             posix_seteuid(0);
             posix_setegid($previousGid);
+            restore_error_handler();
         }
     }
 }
