@@ -108,6 +108,72 @@ The server can send more bytes only when the operating system has free space in 
 A very slow client can thus lose the end of a large response.
 A higher `keepalive_timeout` prevents this.
 
+## Connection limit
+
+`servers[].max_connections` limits the open connections of one worker.
+The default is `null`: there is no limit.
+
+```yaml
+workerman:
+  servers:
+    - name: web
+      listen: http://0.0.0.0:8080
+      processes: 4
+      max_connections: 1000
+```
+
+The limit is per worker and per server.
+This example accepts at most 4 × 1000 connections.
+You can use `'%env(int:MAX_CONNECTIONS)%'`; a value below 1 stops the start.
+
+### What a full worker does
+
+A worker with `max_connections` open connections stops the accept.
+It accepts again when one of its connections closes.
+A worker never has more than `max_connections` connections.
+
+Every open connection counts: a busy one, an idle keep-alive one, and one that has not finished the TLS handshake.
+A connection that sends the last data of a response also counts.
+The close frees the slot at once.
+If your code replaces the `onClose` callback of a connection, a check that runs each second frees the slot.
+
+The server rejects nothing and sends no response to a client that waits.
+The operating system completes the TCP connect and puts the client into the backlog of the socket.
+The client gets an answer only after a worker accepts it.
+`connection_timeout` starts at that accept, so set a timeout on your clients and health checks.
+
+### `reuse_port`
+
+With `reuse_port: false` (the default), all workers of a server share one socket.
+A worker that is not full takes the waiting client.
+A client waits only when all workers are full.
+
+With `reuse_port: true`, each worker has its own socket, and Linux gives each new connection to one of them.
+A full worker does not change that choice.
+A client that Linux gave to a full worker waits for that worker, also when other workers are free.
+Do not use `max_connections` together with `reuse_port: true`, unless such a wait is acceptable.
+
+### Keep-alive and timeouts
+
+Idle keep-alive connections can hold all slots.
+Then new clients wait until `keepalive_timeout` closes an idle connection.
+This timer runs each quarter of the shortest timeout, so the wait can be a quarter longer.
+If you set `max_connections`, keep `keepalive_timeout` low and do not set it to `0`.
+A connection that never sends a complete request holds its slot for `connection_timeout`.
+The limit does not stop one client from using all slots.
+Use a proxy or a firewall to limit connections per client.
+
+### File descriptors
+
+Each connection uses one file descriptor.
+The worker also needs descriptors for the listening socket, log files, database connections and files that it sends.
+Keep `max_connections` well below `ulimit -n` of the server process, for example by 100 or more.
+If the limit is higher than `ulimit -n` allows, the descriptors end first.
+Without the `event` or `ev` extension, Workerman uses `select()`, which cannot watch more than 1024 descriptors.
+Then keep the limit below 1000.
+
+A reload or a stop does not change: a full worker stops like any other worker.
+
 ## Files and streamed responses
 
 The server sends a Symfony response in the way that fits its type.

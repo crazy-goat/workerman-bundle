@@ -12,6 +12,7 @@ use Symfony\Component\Config\Definition\BaseNode;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Loader\DefinitionFileLoader;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Config\Definition\PrototypedArrayNode;
@@ -711,6 +712,60 @@ final class ConfigurationTreeBuilderTest extends TestCase
         ]]);
 
         self::assertSame('/var/log/php://weird.log', $config['log_file']);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, ?int}>
+     */
+    public static function validMaxConnections(): iterable
+    {
+        yield 'not set' => [[], null];
+        yield 'explicit null' => [['max_connections' => null], null];
+        yield 'positive' => [['max_connections' => 1000], 1000];
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    #[DataProvider('validMaxConnections')]
+    public function testMaxConnectionsAcceptsNullAndAPositiveInteger(array $options, ?int $expected): void
+    {
+        self::assertSame($expected, $this->processServer($options)['max_connections']);
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function invalidMaxConnections(): iterable
+    {
+        yield 'zero' => [0];
+        yield 'negative' => [-1];
+        yield 'string' => ['10'];
+    }
+
+    #[DataProvider('invalidMaxConnections')]
+    public function testMaxConnectionsRejectsOtherValues(mixed $value): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('max_connections');
+
+        $this->processServer(['max_connections' => $value]);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    private function processServer(array $options): array
+    {
+        $configurator = $this->createDefinitionConfigurator();
+        (new ConfigurationTreeBuilder())->configure($configurator);
+        $root = $configurator->rootNode();
+        self::assertInstanceOf(ArrayNodeDefinition::class, $root);
+
+        $config = (new Processor())->process($root->getNode(true), [['servers' => [['name' => 'web', ...$options]]]]);
+
+        return $config['servers'][0];
     }
 
     private function createDefinitionConfigurator(): DefinitionConfigurator

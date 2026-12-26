@@ -147,6 +147,14 @@ final readonly class ConfigurationTreeBuilder
             ->arrayNode('servers')
                 ->prototype('array')
                     ->addDefaultsIfNotSet()
+                    ->beforeNormalization()
+                        ->ifTrue(static fn(mixed $server): bool => is_array($server) && array_key_exists('max_connections', $server) && $server['max_connections'] === null)
+                        ->then(static function (array $server): array {
+                            unset($server['max_connections']);
+
+                            return $server;
+                        })
+                    ->end()
                     ->children()
                         ->scalarNode('name')
                             ->info('Server process name')
@@ -189,6 +197,11 @@ final readonly class ConfigurationTreeBuilder
                             ->end()
                         ->integerNode('body_size_cap')
                             ->info('Per-server max request body size in bytes. Overrides the global max_package_size for this server. Useful to tighten limits on specific endpoints.')
+                            ->min(1)
+                            ->defaultNull()
+                            ->end()
+                        ->integerNode('max_connections')
+                            ->info('Max open connections of one worker of this server. A full worker accepts no new connection until one closes. Default: null (no limit).')
                             ->min(1)
                             ->defaultNull()
                             ->end()
