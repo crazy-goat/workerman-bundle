@@ -36,8 +36,8 @@ RUN apt-get update \
 # pcntl, posix and zip ship as bundled extensions; inotify and pcov come
 # from PECL. pcov is the coverage driver CI uses on the gating leg.
 RUN docker-php-ext-install pcntl posix zip \
-    && pecl install inotify pcov \
-    && docker-php-ext-enable inotify pcov
+    && pecl install apcu inotify pcov \
+    && docker-php-ext-enable apcu inotify pcov
 
 # php.ini drop-in mirroring CI's `ini-values`:
 #   pcov.directory=src, phar.readonly=0

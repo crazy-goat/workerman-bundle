@@ -76,6 +76,48 @@ Static class properties, global variables, and closures that capture variables b
         active: true
   ```
 
+## Share Data Between Workers
+
+Each worker is a separate process with its own memory.
+A static property or a service property is not visible to the other workers.
+
+APCu gives one small store to all processes that the master process forks: HTTP workers, scheduler tasks, supervised processes and Messenger consumers.
+PHP makes the APCu memory in the master process, before the fork.
+
+### Setup
+
+APCu is off for CLI by default. Turn it on in `php.ini`:
+
+```ini
+apc.enable_cli = 1
+apc.shm_size = 32M
+```
+
+Then use `apcu_store()` and `apcu_fetch()`, or a Symfony cache pool:
+
+```yaml
+# config/packages/cache.yaml
+framework:
+  cache:
+    pools:
+      app.shared:
+        adapter: cache.adapter.apcu
+```
+
+If the `apcu` extension is loaded but off for CLI, `start` and `restart` write a warning to `log_file`.
+The server starts, but `cache.adapter.apcu` does not store anything.
+The default `cache.adapter.system` is not affected: without APCu it uses PHP files.
+
+For a counter, use `apcu_inc()`. It is atomic. A read and a write through a cache pool are two steps, and two workers can lose a count.
+
+### Limits
+
+* A `reload` replaces the workers. The master process keeps the memory, so the data stays.
+* A `restart`, or a `stop` and a `start`, ends the master process. The data is lost.
+* A console command is a different process. It does not see the data of the server. For example, `cache:pool:clear app.shared` does not clear the pool of the server.
+* The data is for one host. Each host and each container has its own APCu. For more than one, use Redis or a different shared store.
+* The memory has a fixed size, set by `apc.shm_size`. When it is full, APCu can remove all entries. Do not keep data that you cannot make again.
+
 ## Blocking IO on the Event Loop
 
 ### The problem
