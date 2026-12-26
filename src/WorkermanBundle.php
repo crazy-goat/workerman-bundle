@@ -85,6 +85,8 @@ final class WorkermanBundle extends AbstractBundle
      *             gc_limit?: int,
      *             gc_cooldown?: int,
      *         },
+     *         ttl?: array{active?: bool, seconds?: int, jitter?: int},
+     *         idle_ttl?: array{active?: bool, seconds?: int},
      *     },
      *     build?: array{
      *         build_dir?: string,

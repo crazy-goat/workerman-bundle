@@ -14,6 +14,7 @@ use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\PharHelper;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\MaxJobsRebootStrategy;
+use CrazyGoat\WorkermanBundle\Reboot\TimedReload;
 use CrazyGoat\WorkermanBundle\Utils;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Workerman\Connection\TcpConnection;
@@ -209,6 +210,7 @@ final readonly class ServerWorker
                 $worker,
                 fn() => $this->restartBackoff->forget($this->restartBackoffKey($serverConfig, $worker)),
             ) ?? $handler;
+            $handler = TimedReload::attach($kernel->getContainer(), $worker, $handler);
 
             $worker->onMessage = $this->messageHandler($handler);
             WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);

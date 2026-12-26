@@ -298,6 +298,11 @@ workerman:
 | `reload_strategy.memory.limit` | int, bytes | `134217728` (128 MB) | The memory limit. The bundle measures PHP memory with `memory_get_usage()`. This is not the memory that `top` shows. |
 | `reload_strategy.memory.gc_limit` | int, bytes | `100663296` (96 MB) | Above this memory, the worker runs `gc_collect_cycles()` to free memory. |
 | `reload_strategy.memory.gc_cooldown` | int, seconds | `60` | The minimum time between two garbage collections. |
+| `reload_strategy.ttl.active` | bool | `false` | Reload the worker after a time, also without requests. See [ttl](reload-strategies.md#ttl). |
+| `reload_strategy.ttl.seconds` | int, seconds, minimum 1 | `3600` | The time from the start of a worker to its reload. |
+| `reload_strategy.ttl.jitter` | int, seconds, minimum 0 | `0` | Each worker adds a random time from 0 to this value. |
+| `reload_strategy.idle_ttl.active` | bool | `false` | Reload a worker that had no request for a time. See [idle_ttl](reload-strategies.md#idle_ttl). |
+| `reload_strategy.idle_ttl.seconds` | int, seconds, minimum 1 | `600` | The time without a request after which the worker reloads. |
 
 ## build
 
