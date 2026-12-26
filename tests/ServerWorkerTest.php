@@ -382,6 +382,79 @@ final class ServerWorkerTest extends TestCase
         );
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function socketOptionListens(): iterable
+    {
+        yield 'http' => ['http://[::]:8080'];
+        yield 'https' => ['https://[::]:8443'];
+        yield 'unix socket' => ['http+unix:///tmp/socket-1016.sock'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('socketOptionListens')]
+    public function testSocketOptionsAreInTheContextNextToTheTlsOptions(string $listen): void
+    {
+        $certFile = $this->tempDir . '/cert.pem';
+        $keyFile = $this->tempDir . '/key.pem';
+        $this->generateSelfSignedCert($certFile, $keyFile);
+
+        new ServerWorker(
+            $this->createKernelFactory(),
+            null,
+            null,
+            [
+                'name' => 'socket-1016 ' . $listen,
+                'listen' => $listen,
+                'local_cert' => $certFile,
+                'local_pk' => $keyFile,
+                'socket' => ['backlog' => 64, 'ipv6_v6only' => false],
+            ],
+        );
+
+        $worker = $this->findWorkerByName('[Server] socket-1016 ' . $listen);
+        $this->assertNotNull($worker);
+        $options = $this->getWorkerSocketContextOptions($worker);
+        $this->assertSame(['backlog' => 64, 'ipv6_v6only' => false], $options['socket'] ?? null);
+        $this->assertSame(
+            str_starts_with($listen, 'https://') ? ['local_cert' => $certFile, 'local_pk' => $keyFile, 'passphrase' => ''] : null,
+            $options['ssl'] ?? null,
+        );
+    }
+
+    public function testWithoutSocketOptionsWorkermanSetsItsBacklog(): void
+    {
+        new ServerWorker($this->createKernelFactory(), null, null, ['name' => 'plain-1016', 'listen' => 'http://0.0.0.0:8080', 'socket' => []]);
+
+        $worker = $this->findWorkerByName('[Server] plain-1016');
+        $this->assertNotNull($worker);
+        $this->assertSame(['socket' => ['backlog' => Worker::DEFAULT_BACKLOG]], $this->getWorkerSocketContextOptions($worker));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function invalidSocketOptionsAtRuntime(): iterable
+    {
+        yield 'zero backlog' => [['backlog' => 0], 'socket.backlog'];
+        yield 'negative backlog' => [['backlog' => -1], 'socket.backlog'];
+        yield 'backlog that PHP would truncate' => [['backlog' => 2_147_483_648], 'socket.backlog'];
+        yield 'string backlog' => [['backlog' => '10'], 'socket.backlog'];
+        yield 'string ipv6_v6only' => [['ipv6_v6only' => '0'], 'socket.ipv6_v6only'];
+    }
+
+    /**
+     * @param array<string, mixed> $socket
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidSocketOptionsAtRuntime')]
+    public function testInvalidSocketOptionFromAnEnvVarStopsTheStart(array $socket, string $option): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage(sprintf('The "%s" option of the server "test-server"', $option));
+
+        new ServerWorker($this->createKernelFactory(), null, null, ['name' => 'test-server', 'listen' => 'http://0.0.0.0:8080', 'socket' => $socket]);
+    }
+
     public function testMismatchedCertAndKeyThrowsException(): void
     {
         $certFile = $this->tempDir . '/cert.pem';

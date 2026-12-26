@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
+use CrazyGoat\WorkermanBundle\Worker\SocketContext;
 use CrazyGoat\WorkermanBundle\Worker\SslContext;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\NodeBuilder;
@@ -89,6 +90,15 @@ final readonly class ConfigurationTreeBuilder
             ->integerNode('max_package_size')
                 ->info('Max package size can be received')
                 ->defaultValue(10 * 1024 * 1024)
+                ->end()
+            ->integerNode('max_send_buffer_size')
+                ->info('Max bytes that a connection keeps to send later (TcpConnection::$defaultMaxSendBufferSize). Default: null, the value of Workerman (1 MB) or of your application. You can only raise it.')
+                ->min(SocketContext::MIN_SEND_BUFFER_SIZE)
+                ->defaultNull()
+                ->beforeNormalization()
+                    ->ifNull()
+                    ->thenUnset()
+                    ->end()
                 ->end()
             ->integerNode('connection_timeout')
                 ->info('Max seconds to wait for a complete request before closing the connection. Protects against slowloris-style attacks where a client sends data very slowly. Set to 0 to disable the timeout.')
@@ -189,6 +199,7 @@ final readonly class ConfigurationTreeBuilder
                             ->defaultNull()
                             ->end()
                         ->append($this->sslOptionsNode())
+                        ->append($this->socketNode())
                         ->integerNode('processes')
                             ->info('Number of webserver worker processes. Default: number of CPUs * 2. The container CPU limit is respected.')
                             ->min(1)
@@ -242,6 +253,27 @@ final readonly class ConfigurationTreeBuilder
                         ->end()
                     ->end()
                 ->end();
+    }
+
+    private function socketNode(): ArrayNodeDefinition
+    {
+        $node = new ArrayNodeDefinition('socket');
+        $children = $node
+            ->info('Options of the listening socket. See docs/http-server.md#socket-options.')
+            ->beforeNormalization()
+                ->ifArray()
+                ->then(static fn(array $options): array => array_filter($options, static fn(mixed $value): bool => $value !== null))
+            ->end()
+            ->children();
+
+        $children->integerNode('backlog')
+            ->info('Length of the queue of connections that wait for a worker. The kernel limits it (Linux: net.core.somaxconn). Default: 102400, the value of Workerman.')
+            ->min(1)
+            ->max(SocketContext::MAX_BACKLOG);
+        $children->booleanNode('ipv6_v6only')
+            ->info('Only for an IPv6 address. true: a [::] listener accepts only IPv6. false: it also accepts IPv4. Default: the setting of the system.');
+
+        return $node;
     }
 
     private function sslOptionsNode(): ArrayNodeDefinition
