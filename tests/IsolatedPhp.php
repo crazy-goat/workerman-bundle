@@ -12,13 +12,13 @@ final class IsolatedPhp
     private static ?array $loadedWithoutIni = null;
 
     /**
-     * @param list<string> $also lower-case names of more extensions that the script needs
+     * @param list<string> $moreExtensions
      * @return list<string>
      */
-    public static function command(array $also = []): array
+    public static function command(array $moreExtensions = []): array
     {
         $extensionDir = (string) ini_get('extension_dir');
-        $required = [...self::REQUIRED, ...$also];
+        $required = [...self::REQUIRED, ...$moreExtensions];
         $loadedHere = array_values(array_filter($required, extension_loaded(...)));
 
         if (getenv('WMB_SUBPROCESS_COVERAGE_DIR') !== false && extension_loaded('pcov')) {
