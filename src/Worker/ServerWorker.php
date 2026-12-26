@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
+use CrazyGoat\WorkermanBundle\Http\AccessLog;
 use CrazyGoat\WorkermanBundle\Http\EarlyHints;
 use CrazyGoat\WorkermanBundle\Http\HealthCheck;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
@@ -40,6 +41,7 @@ use Workerman\Worker;
  *     proxy_protocol?: mixed,
  *     early_hints?: bool,
  *     health_check?: string|null,
+ *     access_log?: array{path?: string|null, health_checks?: bool},
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
  *     serve_files?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
@@ -202,7 +204,8 @@ final readonly class ServerWorker
             $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
             $this->applyMaxRequestsOverride($handler, $worker);
 
-            $worker->onMessage = $this->messageHandler(HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null));
+            $accessLog = AccessLog::attach($serverConfig['access_log'] ?? null, $serverConfig['name'], $kernelFactory->getProjectDir(), $handler);
+            $worker->onMessage = $this->messageHandler(HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null, $accessLog));
             WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
 
             if ($limit instanceof ConnectionLimit) {

@@ -10,8 +10,10 @@ use CrazyGoat\WorkermanBundle\WorkermanBundle;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Kernel;
 use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
 
@@ -49,9 +51,29 @@ final class ProbeKernel extends Kernel
         return new Response('app ' . getmypid() . ' ' . $request->getClientIp());
     }
 
+    public function stream(): StreamedResponse
+    {
+        return new StreamedResponse(static function (): void {
+            echo 'streamed ';
+            flush();
+            echo 'body';
+        });
+    }
+
+    public function file(): BinaryFileResponse
+    {
+        return new BinaryFileResponse($this->runtimeDir . '/public/big.bin', headers: ['Content-Type' => 'application/octet-stream']);
+    }
+
+    public function fail(): never
+    {
+        throw new \RuntimeException('failed');
+    }
+
     private function configureContainer(ContainerConfigurator $container): void
     {
         $container->parameters()->set('env(WMB_PROBE_TRUSTED)', '');
+        $container->parameters()->set('env(WMB_PROBE_ACCESS_LOG)', '');
 
         $container->extension('framework', [
             'test' => true,
@@ -66,12 +88,16 @@ final class ProbeKernel extends Kernel
             'pid_file' => $this->runtimeDir . '/workerman.pid',
             'log_file' => $this->runtimeDir . '/workerman.log',
             'stdout_file' => $this->runtimeDir . '/stdout.log',
-            'reload_strategy' => ['max_requests' => ['active' => true, 'requests' => 3, 'dispersion' => 0]],
+            'reload_strategy' => ['max_requests' => ['active' => true, 'requests' => '%env(int:WMB_PROBE_MAX_REQUESTS)%', 'dispersion' => 0]],
             'servers' => [[
                 'name' => 'probed',
                 'listen' => '%env(WMB_PROBE_LISTEN)%',
                 'processes' => 1,
                 'health_check' => '/_health',
+                'access_log' => [
+                    'path' => '%env(WMB_PROBE_ACCESS_LOG)%',
+                    'health_checks' => '%env(bool:WMB_PROBE_LOG_HEALTH)%',
+                ],
                 'middlewares' => [TestMiddleware::class, StaticFilesMiddleware::class],
                 'proxy_protocol' => [
                     'enabled' => '%env(bool:WMB_PROBE_PROXY)%',
@@ -85,5 +111,8 @@ final class ProbeKernel extends Kernel
     {
         $routes->add('health', '/_health')->controller('kernel::app');
         $routes->add('app', '/app')->controller('kernel::app');
+        $routes->add('stream', '/stream')->controller('kernel::stream');
+        $routes->add('file', '/file')->controller('kernel::file');
+        $routes->add('fail', '/fail')->controller('kernel::fail');
     }
 }

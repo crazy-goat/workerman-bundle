@@ -57,7 +57,7 @@ final class HealthCheckE2ETest extends TestCase
 
     public function testProbesDoNotCountForMaxRequests(): void
     {
-        $this->start();
+        $this->start(['WMB_PROBE_MAX_REQUESTS' => '3']);
         $first = $this->request('GET', '/app')['body'];
 
         for ($i = 0; $i < 10; ++$i) {

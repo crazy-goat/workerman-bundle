@@ -16,17 +16,17 @@ use Workerman\Worker;
  */
 final readonly class HealthCheck
 {
-    private function __construct(private \Closure $next, private string $path)
+    private function __construct(private \Closure $next, private string $path, private ?AccessLog $accessLog)
     {
     }
 
-    public static function decorate(callable $next, mixed $path): callable
+    public static function decorate(callable $next, mixed $path, ?AccessLog $accessLog = null): callable
     {
         if (!\is_string($path) || $path === '') {
             return $next;
         }
 
-        return new self($next(...), $path);
+        return new self($next(...), $path, $accessLog?->logsHealthChecks === true ? $accessLog : null);
     }
 
     public function __invoke(TcpConnection $connection, Request $request): void
@@ -38,6 +38,7 @@ final readonly class HealthCheck
             return;
         }
 
+        $this->accessLog?->begin($connection);
         $stopping = Worker::getStatus() === Worker::STATUS_SHUTDOWN;
         $close = $stopping || ConnectionIntent::shouldClose($request);
         $status = $stopping ? 503 : 200;
@@ -54,6 +55,8 @@ final readonly class HealthCheck
 
         $connection->headers = [];
         $connection->send(Http::encode($response, $connection), true);
+        $this->accessLog?->record($response);
+        $this->accessLog?->write($connection, $request);
 
         if ($close) {
             $connection->close();

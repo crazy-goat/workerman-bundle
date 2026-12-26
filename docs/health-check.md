@@ -48,6 +48,8 @@ So the check also skips these things:
 - The [`trusted_hosts`](security.md#trusted-host-enforcement) check. A probe needs no special `Host` header.
 - The counters of the [reload strategies](reload-strategies.md). A probe is not a request for `max_requests`.
 
+The [access log](access-log.md) of the server logs the probes. Set `health_checks: false` to leave them out.
+
 ## What it tells
 
 A 200 answer means: one worker of this server started, and it reads requests.

@@ -5,13 +5,14 @@ It also shows what to watch in production.
 
 ## Where the logs go
 
-There are four places:
+There are five places:
 
 | What | Where | You set it with |
 |------|-------|-----------------|
 | Lines of the Workerman server: start, reload, stop, a worker that ended with an error | The Workerman log file, and also the console when the server runs in the foreground | `log_file` |
 | Output of your code: `echo`, `var_dump`, PHP warnings | The console in the foreground. The stdout file in daemon mode | `stdout_file` |
 | Logs of your app and Symfony: `$logger->info()`, exceptions of the kernel | Where Monolog sends them | `config/packages/monolog.yaml` |
+| One line for each request, off by default | The [access log](access-log.md) | `access_log` of a server |
 | Errors of tasks and processes | The Monolog channels `task` and `process` | `config/packages/monolog.yaml` |
 
 The paths `log_file` and `stdout_file` are in the [configuration reference](configuration.md#top-level-keys).

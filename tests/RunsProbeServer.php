@@ -68,6 +68,7 @@ trait RunsProbeServer
                 'WMB_PROBE_DIR' => $this->dir,
                 'WMB_PROBE_LISTEN' => $listen,
                 'WMB_PROBE_PROXY' => '0',
+                'WMB_PROBE_MAX_REQUESTS' => '1000',
                 'WMB_PROBE_TRUSTED' => '',
                 'WMB_PROBE_ACCESS_LOG' => '',
                 'WMB_PROBE_LOG_HEALTH' => '1',
