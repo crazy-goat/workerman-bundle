@@ -26,7 +26,7 @@ if ($pid === 0) {
     Worker::$logFile = $dir . '/workerman.log';
     Worker::$outputStream = STDERR;
     Worker::$globalEvent = new Select();
-    $sources = [$dir . '/src', $dir . '/.env', $dir . '/.env.local', $dir . '/settings.txt'];
+    $sources = [$dir . '/src/', $dir . '/.env', $dir . '/.env.local', $dir . '/settings.txt'];
     $worker = new Worker();
     $watcher = $type === 'polling'
         ? new PollingMonitorWatcher($worker, $sources, ['*.php'], 1)

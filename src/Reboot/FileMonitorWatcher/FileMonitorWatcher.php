@@ -44,6 +44,7 @@ abstract class FileMonitorWatcher
      */
     protected function __construct(protected readonly Worker $worker, array $sourceDir, array $filePattern)
     {
+        $sourceDir = array_map(static fn(string $path): string => rtrim($path, '/') ?: '/', $sourceDir);
         $this->sourceDir = array_filter($sourceDir, is_dir(...));
         $this->sourceFiles = array_values(array_diff($sourceDir, $this->sourceDir));
         $this->warnAboutMissingEntries();
