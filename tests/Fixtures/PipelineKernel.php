@@ -16,6 +16,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Kernel;
 use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
+use Workerman\Connection\TcpConnection;
 
 final class PipelineKernel extends Kernel
 {
@@ -100,6 +101,11 @@ final class PipelineKernel extends Kernel
         return new Response((string) $open);
     }
 
+    public function connections(): Response
+    {
+        return new Response((string) \count(TcpConnection::$connections));
+    }
+
     public function memory(): Response
     {
         return new Response((string) \memory_get_usage());
@@ -115,7 +121,7 @@ final class PipelineKernel extends Kernel
             $server['local_pk'] = $this->runtimeDir . '/server.key';
         }
 
-        $timeout = (int) (\getenv('WMB_PIPELINE_TIMEOUT') ?: 30);
+        $timeout = \getenv('WMB_PIPELINE_TIMEOUT') === false ? 30 : (int) \getenv('WMB_PIPELINE_TIMEOUT');
 
         $container->services()->set('test.static_files', StaticFilesMiddleware::class)->args([$this->runtimeDir . '/public'])->public();
         $server['middlewares'] = ['test.static_files'];
@@ -123,6 +129,7 @@ final class PipelineKernel extends Kernel
         $container->extension('workerman', [
             'x_sendfile' => ['enabled' => true, 'roots' => [$this->runtimeDir . '/public']],
             'connection_timeout' => $timeout,
+            'graceful_stop_timeout' => (int) (\getenv('WMB_PIPELINE_STOP_TIMEOUT') ?: 30),
             'keepalive_timeout' => \getenv('WMB_PIPELINE_KEEPALIVE') === false ? $timeout : (int) \getenv('WMB_PIPELINE_KEEPALIVE'),
             'max_package_size' => (int) (\getenv('WMB_PIPELINE_MAX_PACKAGE') ?: 10_485_760),
             'pid_file' => $this->runtimeDir . '/workerman.pid',
@@ -134,7 +141,7 @@ final class PipelineKernel extends Kernel
 
     private function configureRoutes(RoutingConfigurator $routes): void
     {
-        foreach (['text', 'file', 'stream', 'memory', 'download', 'sendfile', 'drain', 'handles'] as $name) {
+        foreach (['text', 'file', 'stream', 'memory', 'download', 'sendfile', 'drain', 'handles', 'connections'] as $name) {
             $routes->add($name, '/' . $name)->controller('kernel::' . $name);
         }
     }

@@ -125,7 +125,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         }
 
         $connection->send(Http::encode($response, $connection), true);
-        FileStream::track($connection);
+        FileStream::track($connection, $response);
         $this->accessLog?->record($response);
 
         if ($connection->context instanceof \stdClass

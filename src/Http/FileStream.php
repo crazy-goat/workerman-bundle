@@ -5,14 +5,20 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Http;
 
 use Workerman\Connection\TcpConnection;
+use Workerman\Protocols\Http\Response;
 
 /**
  * @internal
  */
 final class FileStream
 {
-    public static function track(TcpConnection $connection): void
+    public static function track(TcpConnection $connection, Response $response): void
     {
+        if (!$connection->context instanceof \stdClass) {
+            return;
+        }
+
+        $connection->context->sentFile = $response->file !== null;
         if (!self::isSending($connection)) {
             return;
         }
@@ -30,7 +36,7 @@ final class FileStream
     {
         if ($connection->getStatus() !== TcpConnection::STATUS_ESTABLISHED
             || !$connection->context instanceof \stdClass
-            || !self::isSending($connection)
+            || ($connection->context->sentFile ?? false) !== true
         ) {
             $connection->close();
 
@@ -38,7 +44,19 @@ final class FileStream
         }
 
         $connection->context->closeAfterStream = true;
-        $connection->pauseRecv();
+        if (self::isSending($connection)) {
+            $connection->pauseRecv();
+
+            return;
+        }
+
+        self::closeInStages($connection);
+    }
+
+    private static function closeInStages(TcpConnection $connection): void
+    {
+        $connection->end();
+        $connection->resumeRecv();
     }
 
     private static function isSending(TcpConnection $connection): bool
@@ -70,18 +88,8 @@ final class FileStream
 
         $connection->context->streamSending = false;
 
-        if (($connection->context->closeAfterStream ?? false) !== true) {
-            return;
+        if (($connection->context->closeAfterStream ?? false) === true) {
+            self::closeInStages($connection);
         }
-
-        if ($connection->getSendBufferQueueSize() === 0) {
-            $connection->close();
-
-            return;
-        }
-
-        $connection->onBufferDrain = static function (TcpConnection $connection): void {
-            $connection->close();
-        };
     }
 }

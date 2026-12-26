@@ -253,6 +253,117 @@ final class PipelinedResponseE2ETest extends TestCase
         }
     }
 
+    /**
+     * @return iterable<string, array{string, string, int}>
+     */
+    public static function dataSentDuringAClosingDownload(): iterable
+    {
+        $data = ['a second request' => "GET /text?id=1&size=10 HTTP/1.1\r\nHost: localhost\r\n\r\n", 'a CRLF' => "\r\n"];
+        foreach ($data as $name => $late) {
+            yield $name => ['http', $late, 50 * self::MIB];
+            yield $name . ', the smallest file sent in parts' => ['http', $late, 2 * self::MIB];
+            yield $name . ', a file sent in one write' => ['http', $late, self::MIB];
+            yield $name . ' over TLS' => ['https', $late, 50 * self::MIB];
+        }
+    }
+
+    #[DataProvider('dataSentDuringAClosingDownload')]
+    public function testDataSentDuringAClosingDownloadDoesNotCutItOrKeepItOpen(string $scheme, string $late, int $size): void
+    {
+        $content = $this->bigFile($size);
+        $this->start($scheme);
+        $client = $this->connect();
+        fwrite($client, "GET /download HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        usleep(300_000);
+        fwrite($client, $late);
+        usleep(200_000);
+
+        [$received, $errors] = $this->readToTheEnd($client);
+
+        self::assertSame([], $errors);
+        self::assertTrue(feof($client), 'The server did not close the connection');
+        $body = substr($received, (int) strpos($received, "\r\n\r\n") + 4);
+        self::assertSame(strlen($content), strlen($body));
+        self::assertSame(hash('sha256', $content), hash('sha256', $body));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function schemes(): iterable
+    {
+        yield 'http' => ['http'];
+        yield 'over TLS' => ['https'];
+    }
+
+    #[DataProvider('schemes')]
+    public function testAClientThatNeverClosesDoesNotKeepTheConnectionWithoutTimeouts(string $scheme): void
+    {
+        $this->bigFile(8 * self::MIB);
+        $this->start($scheme, ['WMB_PIPELINE_TIMEOUT' => '0', 'WMB_PIPELINE_KEEPALIVE' => '0']);
+        $client = $this->connect();
+        fwrite($client, "GET /download HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        $this->readToTheEnd($client);
+
+        self::assertTrue(Wait::until(fn(): bool => $this->get('/connections') === '1', 10), 'The connection stayed open');
+    }
+
+    public function testAGracefulStopLetsAClosingDownloadFinish(): void
+    {
+        $content = $this->bigFile(50 * self::MIB);
+        $this->start('http');
+        $client = $this->connect();
+        fwrite($client, "GET /download HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        usleep(500_000);
+        $server = $this->server;
+        self::assertIsResource($server);
+
+        proc_terminate($server, \SIGQUIT);
+        usleep(500_000);
+        [$received] = $this->readToTheEnd($client);
+
+        self::assertSame(hash('sha256', $content), hash('sha256', substr($received, (int) strpos($received, "\r\n\r\n") + 4)));
+        self::assertTrue(Wait::until(static fn(): bool => !proc_get_status($server)['running'], 10), 'The server did not stop');
+    }
+
+    public function testAGracefulStopDoesNotHangOnAStalledClosingDownload(): void
+    {
+        $this->bigFile(50 * self::MIB);
+        $this->start('http', ['WMB_PIPELINE_STOP_TIMEOUT' => '2']);
+        $client = $this->connect();
+        fwrite($client, "GET /download HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        usleep(500_000);
+        $server = $this->server;
+        self::assertIsResource($server);
+
+        proc_terminate($server, \SIGQUIT);
+
+        self::assertTrue(Wait::until(static fn(): bool => !proc_get_status($server)['running'], 15), 'The server did not stop');
+        [$received] = $this->readToTheEnd($client);
+        self::assertLessThan(50 * self::MIB, strlen($received));
+    }
+
+    /**
+     * @param resource $client
+     * @return array{string, list<string>}
+     */
+    private function readToTheEnd($client): array
+    {
+        $errors = [];
+        set_error_handler(static function (int $severity, string $message) use (&$errors): bool {
+            $errors[] = $message;
+
+            return true;
+        });
+        try {
+            $received = (string) stream_get_contents($client);
+        } finally {
+            restore_error_handler();
+        }
+
+        return [$received, $errors];
+    }
+
     private function bigFile(int $size): string
     {
         $content = '';

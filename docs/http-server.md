@@ -89,6 +89,8 @@ The server closes the connection after the response when:
 
 The response then has the header `Connection: close`.
 A file of 2 MB or more is sent in parts. The server closes the connection after the last part.
+After a file of any size, it first ends its side of the connection.
+For 1 second it then reads and discards what the client still sends.
 The timeouts still close a connection when the client does not read.
 
 A timer looks at all connections.
