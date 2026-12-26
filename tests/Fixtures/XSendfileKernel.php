@@ -78,6 +78,24 @@ final class XSendfileKernel extends Kernel implements EventSubscriberInterface
         return new BinaryFileResponse($this->dir . '/private/report.txt', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['Content-Type' => 'text/plain']);
     }
 
+    public function handOff(Request $request): BinaryFileResponse
+    {
+        $request->headers->set('X-Sendfile-Type', 'X-Sendfile');
+
+        return $this->binary();
+    }
+
+    public function temporary(): BinaryFileResponse
+    {
+        \file_put_contents($this->dir . '/temporary', 'temporary file');
+        $response = new BinaryFileResponse($this->dir . '/temporary', \Symfony\Component\HttpFoundation\Response::HTTP_OK, [
+            'Content-Type' => 'text/plain',
+            'X-Sendfile' => $this->dir . '/private/report.txt',
+        ]);
+
+        return $response->deleteFileAfterSend();
+    }
+
     public function onTerminate(TerminateEvent $event): void
     {
         \file_put_contents($this->dir . '/terminated', $event->getRequest()->getPathInfo() . "\n", \FILE_APPEND);
@@ -108,5 +126,7 @@ final class XSendfileKernel extends Kernel implements EventSubscriberInterface
     {
         $routes->add('send', '/send')->controller('kernel::send');
         $routes->add('binary', '/binary')->controller('kernel::binary');
+        $routes->add('hand_off', '/hand-off')->controller('kernel::handOff');
+        $routes->add('temporary', '/temporary')->controller('kernel::temporary');
     }
 }

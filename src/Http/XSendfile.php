@@ -18,7 +18,12 @@ final readonly class XSendfile
 {
     private const CLIENT_HEADERS = ['X-Sendfile-Type', 'X-Accel-Mapping'];
 
+    private const HAND_OFF_HEADERS = ['X-Sendfile', 'X-Accel-Redirect'];
+
     private const DEFAULT_CONTENT_TYPE = '~^text/html; charset=[^;]+$~i';
+
+    /** @var list<string> */
+    private array $realRoots;
 
     /**
      * @param list<string> $roots
@@ -26,9 +31,10 @@ final readonly class XSendfile
     public function __construct(
         private bool $enabled,
         private string $header,
-        private array $roots,
+        array $roots,
         private LoggerInterface $logger = new NullLogger(),
     ) {
+        $this->realRoots = $enabled ? $this->resolveRoots($roots) : [];
     }
 
     public static function rootError(string $root): ?string
@@ -57,17 +63,25 @@ final readonly class XSendfile
         }
     }
 
-    public function apply(Response $response): Response
+    public function apply(Response $response, Request $request): Response
     {
-        if (!$this->enabled || !$response->headers->has($this->header)) {
+        if (!$this->enabled || !$this->hasHandOffHeader($response)) {
             return $response;
         }
 
         $values = $response->headers->all($this->header);
         $clean = clone $response;
-        $clean->headers->remove($this->header);
+        foreach (self::HAND_OFF_HEADERS as $name) {
+            $clean->headers->remove($name);
+        }
 
-        if ($clean->getStatusCode() !== Response::HTTP_OK) {
+        if ($clean instanceof BinaryFileResponse) {
+            $this->removeClientHeaders($request);
+
+            return $clean;
+        }
+
+        if (!$response->headers->has($this->header) || $clean->getStatusCode() !== Response::HTTP_OK) {
             return $clean;
         }
 
@@ -82,6 +96,42 @@ final readonly class XSendfile
         }
 
         return $this->fileResponse($path, $clean);
+    }
+
+    private function hasHandOffHeader(Response $response): bool
+    {
+        foreach (self::HAND_OFF_HEADERS as $name) {
+            if ($response->headers->has($name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<string> $roots
+     * @return list<string>
+     */
+    private function resolveRoots(array $roots): array
+    {
+        clearstatcache(true);
+        $realRoots = [];
+        foreach ($roots as $root) {
+            $error = self::rootError($root);
+            if ($error !== null) {
+                $this->logger->warning('x_sendfile: no file is sent from a root that is not usable', [
+                    'root' => $root,
+                    'reason' => $error,
+                ]);
+
+                continue;
+            }
+
+            $realRoots[] = rtrim((string) realpath($root), '/') . '/';
+        }
+
+        return $realRoots;
     }
 
     private function resolve(string $path): ?string
@@ -99,8 +149,8 @@ final readonly class XSendfile
             return null;
         }
 
-        foreach ($this->roots as $root) {
-            if (self::rootError($root) === null && str_starts_with($real, rtrim((string) realpath($root), '/') . '/')) {
+        foreach ($this->realRoots as $root) {
+            if (str_starts_with($real, $root)) {
                 return $real;
             }
         }

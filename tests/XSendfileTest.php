@@ -64,6 +64,8 @@ final class XSendfileTest extends TestCase
         yield 'FIFO' => ['{dir}/private/fifo'];
         yield 'device' => ['/dev/null'];
         yield 'missing' => ['{dir}/private/missing'];
+        yield 'trailing slash' => ['{dir}/private/report.pdf/'];
+        yield 'trailing dot' => ['{dir}/private/report.pdf.'];
         yield 'file wrapper' => ['file://{dir}/private/report.pdf'];
         yield 'phar wrapper' => ['phar://{dir}/private/report.pdf'];
         yield 'http wrapper' => ['http://example.com/'];
@@ -86,7 +88,7 @@ final class XSendfileTest extends TestCase
         $source = new Response('app body', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Sendfile' => str_replace('{dir}', $this->dir, $path), 'Cache-Control' => 'public']);
         $source->headers->setCookie(Cookie::create('seen', '1'));
 
-        $response = (new XSendfile(true, 'X-Sendfile', [$this->dir . '/private'], $logger))->apply($source);
+        $response = (new XSendfile(true, 'X-Sendfile', [$this->dir . '/private'], $logger))->apply($source, new Request());
 
         self::assertSame(404, $response->getStatusCode());
         self::assertSame('Not Found', $response->getContent());
@@ -115,7 +117,7 @@ final class XSendfileTest extends TestCase
     {
         $xSendfile = new XSendfile(true, 'X-Accel-Redirect', [$this->dir . '/missing', $this->dir . '/' . $root]);
 
-        $response = $xSendfile->apply(new Response('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Accel-Redirect' => str_replace('{dir}', $this->dir, $path)]));
+        $response = $xSendfile->apply(new Response('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Accel-Redirect' => str_replace('{dir}', $this->dir, $path)]), new Request());
 
         self::assertInstanceOf(BinaryFileResponse::class, $response);
         self::assertSame($this->dir . '/' . $expected, $response->getFile()->getPathname());
@@ -144,7 +146,7 @@ final class XSendfileTest extends TestCase
         self::assertNotNull(XSendfile::rootError($root));
 
         $response = (new XSendfile(true, 'X-Sendfile', [$root]))
-            ->apply(new Response('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Sendfile' => $this->dir . '/private/report.pdf']));
+            ->apply(new Response('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Sendfile' => $this->dir . '/private/report.pdf']), new Request());
 
         self::assertSame(404, $response->getStatusCode());
     }
@@ -154,7 +156,7 @@ final class XSendfileTest extends TestCase
         $source = new Response();
         $source->headers->set('X-Sendfile', [$this->dir . '/private/report.pdf', $this->dir . '/private/report.pdf']);
 
-        $response = (new XSendfile(true, 'X-Sendfile', [$this->dir . '/private']))->apply($source);
+        $response = (new XSendfile(true, 'X-Sendfile', [$this->dir . '/private']))->apply($source, new Request());
 
         self::assertSame(404, $response->getStatusCode());
         self::assertFalse($response->headers->has('X-Sendfile'));
@@ -165,7 +167,7 @@ final class XSendfileTest extends TestCase
         $xSendfile = new XSendfile(true, 'X-Sendfile', [$this->dir . '/private']);
 
         foreach ([201, 204, 206, 302, 304, 403, 500] as $status) {
-            $response = $xSendfile->apply(new Response('body', $status, ['X-Sendfile' => $this->dir . '/private/report.pdf']));
+            $response = $xSendfile->apply(new Response('body', $status, ['X-Sendfile' => $this->dir . '/private/report.pdf']), new Request());
 
             self::assertSame($status, $response->getStatusCode());
             self::assertNotInstanceOf(BinaryFileResponse::class, $response);
@@ -173,24 +175,115 @@ final class XSendfileTest extends TestCase
         }
     }
 
-    public function testStreamedAndBinaryResponsesAlsoLoseTheHeader(): void
+    public function testStreamedResponseIsReplacedByTheFile(): void
+    {
+        $source = new StreamedResponse(static function (): never {
+            self::fail('The callback must not run');
+        }, \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Sendfile' => $this->dir . '/private/report.pdf']);
+
+        $response = (new XSendfile(true, 'X-Sendfile', [$this->dir . '/private']))->apply($source, new Request());
+
+        self::assertInstanceOf(BinaryFileResponse::class, $response);
+        self::assertSame($this->dir . '/private/report.pdf', $response->getFile()->getPathname());
+        self::assertFalse($response->headers->has('X-Sendfile'));
+    }
+
+    public function testBinaryFileResponseKeepsItsFileAndItsDeleteFlag(): void
     {
         $xSendfile = new XSendfile(true, 'X-Sendfile', [$this->dir . '/private']);
-        $headers = ['X-Sendfile' => $this->dir . '/private/report.pdf'];
-        $sources = [
-            new StreamedResponse(static function (): never {
-                self::fail('The callback must not run');
-            }, \Symfony\Component\HttpFoundation\Response::HTTP_OK, $headers),
-            new BinaryFileResponse($this->dir . '/private-2/secret.txt', \Symfony\Component\HttpFoundation\Response::HTTP_OK, $headers),
-        ];
+        $source = new BinaryFileResponse($this->dir . '/private-2/secret.txt', \Symfony\Component\HttpFoundation\Response::HTTP_OK, [
+            'X-Sendfile' => $this->dir . '/private/report.pdf',
+            'X-Accel-Redirect' => $this->dir . '/private/report.pdf',
+        ]);
+        $source->deleteFileAfterSend(true);
 
-        foreach ($sources as $source) {
-            $response = $xSendfile->apply($source);
+        $response = $xSendfile->apply($source, new Request());
+
+        self::assertInstanceOf(BinaryFileResponse::class, $response);
+        self::assertSame($this->dir . '/private-2/secret.txt', $response->getFile()->getPathname());
+        self::assertTrue((new \ReflectionProperty(BinaryFileResponse::class, 'deleteFileAfterSend'))->getValue($response));
+        self::assertFalse($response->headers->has('X-Sendfile'));
+        self::assertFalse($response->headers->has('X-Accel-Redirect'));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function provideHeaderNames(): iterable
+    {
+        yield 'X-Sendfile selects the file' => ['X-Sendfile', 'X-Accel-Redirect'];
+        yield 'X-Accel-Redirect selects the file' => ['X-Accel-Redirect', 'X-Sendfile'];
+    }
+
+    #[DataProvider('provideHeaderNames')]
+    public function testTheOtherHandOffHeaderIsRemovedAndSelectsNoFile(string $configured, string $other): void
+    {
+        $xSendfile = new XSendfile(true, $configured, [$this->dir . '/private']);
+        $path = $this->dir . '/private/report.pdf';
+
+        foreach ([200, 302] as $status) {
+            $response = $xSendfile->apply(new Response('body', $status, [$other => $path]), new Request());
+
+            self::assertSame($status, $response->getStatusCode());
+            self::assertSame('body', $response->getContent());
+            self::assertFalse($response->headers->has($other));
+        }
+
+        $both = $xSendfile->apply(new Response('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, [$configured => $path, $other => $this->dir . '/private-2/secret.txt']), new Request());
+
+        self::assertInstanceOf(BinaryFileResponse::class, $both);
+        self::assertSame($path, $both->getFile()->getPathname());
+        self::assertFalse($both->headers->has($configured));
+        self::assertFalse($both->headers->has($other));
+    }
+
+    public function testDotfilesAndPhpFilesUnderARootAreSent(): void
+    {
+        $xSendfile = new XSendfile(true, 'X-Sendfile', [$this->dir . '/private']);
+
+        foreach (['.env', 'upload.php'] as $name) {
+            file_put_contents($this->dir . '/private/' . $name, $name);
+            $response = $xSendfile->apply(new Response('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Sendfile' => $this->dir . '/private/' . $name]), new Request());
 
             self::assertInstanceOf(BinaryFileResponse::class, $response);
-            self::assertSame($this->dir . '/private/report.pdf', $response->getFile()->getPathname());
-            self::assertFalse($response->headers->has('X-Sendfile'));
+            self::assertSame($this->dir . '/private/' . $name, $response->getFile()->getPathname());
         }
+    }
+
+    public function testMovedRootSymlinkDoesNotChangeTheAllowedFiles(): void
+    {
+        $xSendfile = new XSendfile(true, 'X-Sendfile', [$this->dir . '/current']);
+        unlink($this->dir . '/current');
+        symlink($this->dir . '/private-2', $this->dir . '/current');
+
+        foreach (['/private-2/secret.txt', '/current/secret.txt'] as $path) {
+            $response = $xSendfile->apply(new Response('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Sendfile' => $this->dir . $path]), new Request());
+            self::assertSame(404, $response->getStatusCode(), $path);
+        }
+
+        $old = $xSendfile->apply(new Response('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Sendfile' => $this->dir . '/private/report.pdf']), new Request());
+        self::assertSame(200, $old->getStatusCode());
+    }
+
+    public function testRootThatIsMissingAtTheStartIsLoggedAndStaysRefused(): void
+    {
+        $logger = new class extends AbstractLogger {
+            /** @var list<mixed[]> */
+            public array $records = [];
+
+            public function log($level, \Stringable|string $message, array $context = []): void
+            {
+                $this->records[] = $context;
+            }
+        };
+        $xSendfile = new XSendfile(true, 'X-Sendfile', [$this->dir . '/later'], $logger);
+        self::assertSame($this->dir . '/later', $logger->records[0]['root'] ?? null);
+
+        mkdir($this->dir . '/later');
+        file_put_contents($this->dir . '/later/file', 'x');
+        $response = $xSendfile->apply(new Response('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Sendfile' => $this->dir . '/later/file']), new Request());
+
+        self::assertSame(404, $response->getStatusCode());
     }
 
     public function testContentTypeOfTheApplicationWinsOverTheFileName(): void
@@ -203,13 +296,13 @@ final class XSendfileTest extends TestCase
             'image/png' => ['Content-Type' => 'image/png'],
         ];
         foreach ($types as $expected => $headers) {
-            $response = $xSendfile->apply(new Response('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Sendfile' => $path] + $headers));
+            $response = $xSendfile->apply(new Response('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Sendfile' => $path] + $headers), new Request());
             self::assertSame($expected, $response->headers->get('Content-Type'));
         }
 
         $prepared = new Response('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Sendfile' => $path]);
         $prepared->prepare(Request::create('/'));
-        self::assertSame('application/pdf', $xSendfile->apply($prepared)->headers->get('Content-Type'));
+        self::assertSame('application/pdf', $xSendfile->apply($prepared, new Request())->headers->get('Content-Type'));
     }
 
     public function testDisabledOptionChangesNothing(): void
@@ -220,7 +313,7 @@ final class XSendfileTest extends TestCase
 
         $xSendfile->removeClientHeaders($request);
 
-        self::assertSame($response, $xSendfile->apply($response));
+        self::assertSame($response, $xSendfile->apply($response, $request));
         self::assertSame('X-Sendfile', $request->headers->get('X-Sendfile-Type'));
     }
 

@@ -138,8 +138,44 @@ final class XSendfileE2ETest extends TestCase
             self::assertStringNotContainsString($this->dir, $response['raw'], $type);
         }
 
+        $handOff = $this->request('GET', '/hand-off');
+        self::assertSame(self::CONTENT, $handOff['body']);
+        self::assertArrayNotHasKey('x-sendfile', $handOff['headers']);
+
+        $temporary = $this->request('GET', '/temporary');
+        self::assertSame('temporary file', $temporary['body']);
+        self::assertArrayNotHasKey('x-sendfile', $temporary['headers']);
+        self::assertTrue(Wait::until(function (): bool {
+            \clearstatcache();
+
+            return !\file_exists($this->dir . '/temporary');
+        }, 5), 'deleteFileAfterSend must still delete the file');
+
         self::assertSame('static file', $this->request('GET', '/static.txt')['body']);
         self::assertStringContainsString("/send\n", (string) \file_get_contents($this->dir . '/terminated'));
+    }
+
+    public function testMovedRootSymlinkCountsOnlyAfterAReload(): void
+    {
+        \rename($this->dir . '/private', $this->dir . '/release-1');
+        \mkdir($this->dir . '/release-2', 0700);
+        \file_put_contents($this->dir . '/release-2/report.txt', 'second release');
+        \symlink($this->dir . '/release-1', $this->dir . '/private');
+        $this->start(true);
+        $current = $this->dir . '/private/report.txt';
+        self::assertSame(self::CONTENT, $this->send($current)['body']);
+
+        \unlink($this->dir . '/private');
+        \symlink($this->dir . '/release-2', $this->dir . '/private');
+
+        self::assertSame(404, $this->send($current)['status']);
+        self::assertSame(404, $this->send($this->dir . '/release-2/report.txt')['status']);
+        self::assertSame(self::CONTENT, $this->send($this->dir . '/release-1/report.txt')['body']);
+
+        $this->console(['reload'], true);
+
+        self::assertTrue(Wait::until(fn(): bool => $this->send($current)['body'] === 'second release', 15), 'A reload must use the new target');
+        self::assertSame(404, $this->send($this->dir . '/release-1/report.txt')['status']);
     }
 
     public function testBigFileReachesASlowClientAndTheConnectionStaysOpen(): void

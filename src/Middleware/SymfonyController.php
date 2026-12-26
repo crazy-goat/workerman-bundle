@@ -79,7 +79,7 @@ final class SymfonyController
             $this->kernel->boot();
             $this->xSendfile?->removeClientHeaders($this->symfonyRequest);
             $this->symfonyResponse = $this->handleWithEarlyHints($request, $connection, $this->symfonyRequest);
-            $response = $this->xSendfile?->apply($this->symfonyResponse) ?? $this->symfonyResponse;
+            $response = $this->xSendfile?->apply($this->symfonyResponse, $this->symfonyRequest) ?? $this->symfonyResponse;
             $response->prepare($this->symfonyRequest);
 
             $shouldClose = ConnectionIntent::shouldClose($request);

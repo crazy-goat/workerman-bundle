@@ -96,7 +96,7 @@ See [http-server.md](http-server.md#x-sendfile-and-x-accel-redirect) and the [se
 |-----|------|---------|--------------|
 | `x_sendfile.enabled` | bool | `false` | Turns the option on. |
 | `x_sendfile.header` | `X-Sendfile` or `X-Accel-Redirect` | `X-Sendfile` | The response header. For both names the value is an absolute file path. |
-| `x_sendfile.roots` | list of strings | `[]` | Absolute directories. The server sends only files under them. The list must not be empty when the option is on. Each directory must exist at `start` and `restart`. |
+| `x_sendfile.roots` | list of strings | `[]` | Absolute directories. The server sends only files under them. The list must not be empty when the option is on. Each directory must exist at `start` and `restart`. A worker resolves the list when it starts. |
 
 ## reload_strategy
 

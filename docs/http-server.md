@@ -242,7 +242,16 @@ The server sends the file only if the status of the response is `200`:
 - Symfony adds `Content-Type: text/html` to a response that has no type. The server replaces a `text/html` type with the type of the file name extension.
 
 With a different status (for example `302`, `304` or `403`), the server removes the header and sends the response of the application.
-The server removes only the header that you set in `header`.
+The server removes `X-Sendfile` and `X-Accel-Redirect` from every response.
+Only the header that you set in `header` selects a file.
+
+A `BinaryFileResponse` always sends its own file. The server only removes the two headers from it.
+`deleteFileAfterSend()` works as usual.
+
+Each worker resolves the `roots` when it starts.
+If a root is a symlink (for example `current` in a deployment), move the symlink and then run `reload`.
+Until the reload, the server sends files only from the old target.
+If a root does not exist when a worker starts, the server writes a warning and answers `404` for its files.
 
 The server answers `404` if the value does not name one readable regular file in one of the `roots`.
 It writes a warning with the value to the log. The client does not get the path.
