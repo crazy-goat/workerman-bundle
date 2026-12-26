@@ -26,6 +26,7 @@ bin/console config:dump-reference workerman
 | `graceful_stop_timeout` | int, seconds, minimum 1 | `30` | The time a graceful stop (`SIGTERM` or `SIGQUIT`) may take before the master kills the workers with `SIGKILL`. |
 | `cache_warmup_timeout` | int, seconds, minimum 1 | `30` | The maximum time to wait for the cache warmup in the forked process. The `WORKERMAN_CACHE_WARMUP_TIMEOUT` variable overrides it. |
 | `status_timeout` | int, seconds | `5` | The maximum time to wait for the status file after the `status` command sends a signal. |
+| `event_loop` | `auto`, `select` or `event` | `auto` | The event loop of all processes of the server. See [Event loop](#event-loop). |
 | `pid_file` | string, not empty | `%kernel.project_dir%/var/run/workerman.pid` | The file that holds the PID of the master process. |
 | `log_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.log` | The Workerman log file. It must be a file path that Workerman can append to and stat: `/dev/stdout`, `/dev/stderr`, `/dev/fd/1`, `/dev/fd/2`, `/dev/tty`, `/proc/self/fd/N` and `php://...` are rejected. Run the server in the foreground to send logs to stdout. |
 | `stdout_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.stdout.log` | The file that gets all output (`echo`, `var_dump`) when the server runs as a daemon. |
@@ -35,6 +36,40 @@ bin/console config:dump-reference workerman
 | `keepalive_timeout` | int, seconds, minimum 0 | `30` | The maximum time an idle keep-alive connection stays open. `0` turns it off. |
 | `response_chunk_size` | int, bytes, minimum 1 | `8192` | The chunk size of streamed responses. Values below 8192 are raised to 8192; 0 and negative values are rejected. See [http-server.md](http-server.md#files-and-streamed-responses). |
 | `trusted_hosts` | list of strings | `[]` | Regular expressions for allowed `Host` headers. Write them without delimiters, for example `^example\.com$`. A request with another `Host` gets a 400 error. An empty list accepts all hosts. |
+
+## Event loop
+
+The event loop waits for sockets, timers and signals.
+Each process of the server uses the loop that `event_loop` names, unless your code sets `$worker->eventLoop`.
+
+```yaml
+workerman:
+  event_loop: select
+```
+
+- `auto`: Workerman chooses. It uses `event` when PHP has the `event` extension (`ext-event`), or else `select`. `ext-ev` alone does not change this. The bundle keeps a value that your application writes to `Worker::$eventLoopClass`.
+- `select`: the loop that uses `stream_select()`. Use it to check if `ext-event` causes a problem.
+- `event`: the loop of `ext-event`. Without the extension, `start` and `restart` stop with an error, and a server that runs continues to run.
+
+Write the value in lower case.
+An empty value (`null` or an empty string) means `auto`.
+The value can come from `%env()%`.
+The server reads it at `start` and `restart`.
+A `reload` does not change the loop.
+The `event-loop` column of the start screen and of `status` shows the loop that runs.
+
+### The limit of `select`
+
+`select` cannot watch a descriptor with the number 1024 or higher.
+The limit applies to each process.
+It applies to the descriptor number, not only to the number of connections.
+Open files and database connections also use these numbers.
+With such a descriptor, `stream_select()` returns `false` at once.
+Workerman then handles each socket as ready, so the process can use 100% of one CPU core.
+Workerman writes `System call select exceeded the maximum number of connections 1024` only when it watches more than 1024 sockets.
+Thus the problem can start with no log line.
+If a process needs more descriptors, use `event`.
+See also [Connection limit](http-server.md#connection-limit).
 
 ## servers
 

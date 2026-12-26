@@ -186,12 +186,12 @@ When a worker has no free descriptor:
 - A request on an open connection cannot open a file.
 - The server writes nothing about this to the log.
 
-Without the `event` extension, Workerman uses `select()`.
+Without the `event` extension, or with [`event_loop: select`](configuration.md#event-loop), Workerman uses `select()`.
 `select()` cannot watch a descriptor with the number 1024 or higher.
 Open files and database connections also use these numbers.
 When the worker watches more than 1024 sockets, it logs `System call select exceeded the maximum number of connections 1024`.
 It can then use 100% of one CPU core.
-Install the `event` extension, or keep all descriptor numbers below 1024.
+Use the `event` loop, or keep all descriptor numbers below 1024.
 
 A reload or a stop does not change: a full worker stops like any other worker.
 

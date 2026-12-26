@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
+use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\SocketContext;
 use CrazyGoat\WorkermanBundle\Worker\SslContext;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
@@ -67,6 +68,15 @@ final readonly class ConfigurationTreeBuilder
             ->integerNode('status_timeout')
                 ->info('Max seconds to wait for status file generation after sending SIGIOT')
                 ->defaultValue(5)
+                ->end()
+            ->scalarNode('event_loop')
+                ->info('Event loop of all processes: "auto" (Workerman uses "event" when ext-event is loaded, else "select"), "select" or "event" (needs ext-event). Read at start and restart, not at reload.')
+                ->defaultValue(EventLoop::Auto->value)
+                ->treatNullLike(EventLoop::Auto->value)
+                ->validate()
+                    ->ifNotInArray([...array_column(EventLoop::cases(), 'value'), '', null])
+                    ->thenInvalid('Invalid "event_loop" value %s. Allowed values: "auto", "select", "event".')
+                ->end()
                 ->end()
             ->scalarNode('pid_file')
                 ->info('File to store master process PID')

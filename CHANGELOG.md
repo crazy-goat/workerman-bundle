@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A new option `event_loop` (`auto`, `select` or `event`) chooses the event loop of all processes. The default `auto` keeps the behaviour of Workerman. `start` and `restart` stop with an error when `event` has no `ext-event`. See [configuration.md](docs/configuration.md#event-loop) (#1015)
 - A server can set more TLS options in `ssl_options`: `passphrase`, `cafile`, `verify_peer`, `crypto_method` (the minimum TLS version), `ciphers` and `disable_compression`. See [security.md](docs/security.md#more-tls-options) (#923)
 - `restart` now checks the certificate, the key and `ssl_options` of each `https://` server before it stops the old server. Before, a bad certificate stopped the old server and the new one did not start (#923)
 - When root starts the server with another `user`, the start now fails if that user cannot read `local_cert`, `local_pk` or `ssl_options.cafile`. Before, such a server started and refused every client (#923)
