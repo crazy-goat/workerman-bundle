@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `workerman:server status --format=json` prints the status as one JSON document with stable keys. The exit code is 0 when the server runs, 3 when it does not run and 1 on an error. A worker that gives no answer is in the list with `answered: false`. See [commands.md](docs/commands.md#status-as-json) (#922)
 - HTTP workers now send `WorkerStartedEvent` after the kernel boots and `WorkerStoppingEvent` when they stop. A listener that throws is logged and the worker continues. See [events.md](docs/events.md#http-worker-events) (#920)
 - The `warm` option lists services that each HTTP worker builds when it starts, before the first request. Private services work too. A service that throws is logged, and an unknown ID stops the container build. See [configuration.md](docs/configuration.md#warm) (#1009)
 - The new `workerman.messenger` list runs Symfony Messenger consumers in their own processes, next to the HTTP server, also for `scheduler_default`. Each process runs `messenger:consume`, so retries, the failure transport and the service reset work. `symfony/messenger` stays optional. See [messenger.md](docs/messenger.md) (#995)

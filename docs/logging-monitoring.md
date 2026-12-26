@@ -220,7 +220,8 @@ See [Commands](commands.md#connections).
 
 The bundle has no metrics endpoint.
 The `status` output is text for people.
-Do not parse it in a script that runs every second: each call sends a signal to the master.
+For a script or a monitoring tool, use [`status --format=json`](commands.md#status-as-json).
+Do not run it every second: each call sends a signal to the master.
 
 ### A health check
 

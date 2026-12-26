@@ -1,0 +1,16 @@
+a:4:{i:118;a:2:{s:4:"name";s:11:"[Scheduler]";s:6:"listen";s:4:"none";}i:115;a:2:{s:4:"name";s:21:"[Server] My web app 2";s:6:"listen";s:19:"http://0.0.0.0:8080";}i:123;a:2:{s:4:"name";s:21:"[Server] My web app 2";s:6:"listen";s:19:"http://0.0.0.0:8080";}i:130;a:2:{s:4:"name";s:9:"[Process]";s:6:"listen";s:4:"none";}}
+Start worker in DAEMON mode.
+---------------------------------------------------GLOBAL STATUS---------------------------------------------------------
+Workerman/5.2.2         PHP/8.3.35 (JIT off)          Linux/6.8.0-117-generic
+start time:2026-10-03 18:11:22   run 0 days 0 hours   load average: 0.82, 0.77, 0.46
+3 workers    4 processes
+name                       event-loop     exit_status     exit_count
+[Scheduler]                event          0               0               
+[Server] My web app 2      event          0               4               
+[Server] My web app 2      event          9               1               
+[Process]                  event          256             12              
+---------------------------------------------------PROCESS STATUS--------------------------------------------------------
+pid	memory  listening              name                   connections send_fail timers  total_request qps    status
+123	2M      http://0.0.0.0:8080    [Server] My web app 2  3           1         1       40           
+115	1.5M    http://0.0.0.0:8080    [Server] My web app 2  0           0         1       2            
+118	2.25M   none                   [Scheduler]            0           0         2       0            

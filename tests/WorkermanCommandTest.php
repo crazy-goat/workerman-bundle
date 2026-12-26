@@ -42,6 +42,57 @@ final class WorkermanCommandTest extends KernelTestCase
         self::assertStringContainsString('Worker', $tester->getDisplay());
     }
 
+    public function testStatusAsJsonPrintsOneDocumentOnStdoutOnly(): void
+    {
+        [$exitCode, $stdout] = $this->runConsole('status --format=json');
+
+        self::assertSame(0, $exitCode, $stdout);
+        $document = json_decode($stdout, true, flags: \JSON_THROW_ON_ERROR);
+        self::assertIsArray($document);
+        self::assertSame('running', $document['state']);
+        self::assertIsArray($document['master']);
+        self::assertSame('daemon', $document['master']['mode']);
+        self::assertIsInt($document['master']['pid']);
+        self::assertIsArray($document['workers']);
+        $servers = array_filter($document['workers'], static fn(mixed $worker): bool => \is_array($worker) && $worker['listen'] !== null);
+        self::assertNotEmpty($servers);
+        foreach ($servers as $server) {
+            self::assertTrue($server['answered']);
+            self::assertIsInt($server['memory_bytes']);
+            self::assertIsInt($server['requests']);
+        }
+    }
+
+    public function testFormatJsonIsRefusedForOtherActions(): void
+    {
+        $tester = $this->createCommandTester();
+        $tester->execute(['action' => ServerAction::CONNECTIONS->value, '--format' => 'json']);
+
+        self::assertSame(1, $tester->getStatusCode());
+        self::assertStringContainsString('works only with', $tester->getDisplay());
+    }
+
+    public function testUnknownFormatIsRefused(): void
+    {
+        $tester = $this->createCommandTester();
+        $tester->execute(['action' => ServerAction::STATUS->value, '--format' => 'xml']);
+
+        self::assertSame(1, $tester->getStatusCode());
+    }
+
+    /**
+     * @return array{int, string}
+     */
+    private function runConsole(string $command): array
+    {
+        $process = proc_open(\workerman_create_console_command($command), [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        self::assertIsResource($process);
+        $stdout = (string) stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+
+        return [proc_close($process), $stdout];
+    }
+
     public function testConnectionsShowsOutput(): void
     {
         $tester = $this->createCommandTester();
