@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A server can set more TLS options in `ssl_options`: `passphrase`, `cafile`, `verify_peer`, `crypto_method` (the minimum TLS version), `ciphers` and `disable_compression`. See [security.md](docs/security.md#more-tls-options) (#923)
+- `restart` now checks the certificate, the key and `ssl_options` of each `https://` server before it stops the old server. Before, a bad certificate stopped the old server and the new one did not start (#923)
 - `workerman:server start` and `restart` have the options `--listen`, `--processes`, `--max-requests` and `--server`. They replace the YAML values for one run and do not change the config cache. See [commands.md](docs/commands.md#values-for-one-run) (#1010)
 - New option `servers[].max_connections`: a worker with that many open connections accepts no new one until a connection closes. The default is `null` (no limit). With `reuse_port: true`, a client can wait for a full worker while other workers are free. See [http-server.md](docs/http-server.md#connection-limit) (#1002)
 - A server can listen on a Unix socket: `listen: 'http+unix:///run/app/app.sock'`, with the new server options `socket_mode` (default `0660`), `socket_user` and `socket_group`. The server removes an old socket file at start, but never a socket that another server uses. See [reverse-proxy.md](docs/reverse-proxy.md#unix-socket) (#991)

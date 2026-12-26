@@ -6,6 +6,8 @@ namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
+use CrazyGoat\WorkermanBundle\Worker\SslContext;
+use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\NodeBuilder;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
 
@@ -186,6 +188,7 @@ final readonly class ConfigurationTreeBuilder
                             ->info('Path to local private key file on filesystem')
                             ->defaultNull()
                             ->end()
+                        ->append($this->sslOptionsNode())
                         ->integerNode('processes')
                             ->info('Number of webserver worker processes. Default: number of CPUs * 2. The container CPU limit is respected.')
                             ->min(1)
@@ -239,6 +242,39 @@ final readonly class ConfigurationTreeBuilder
                         ->end()
                     ->end()
                 ->end();
+    }
+
+    private function sslOptionsNode(): ArrayNodeDefinition
+    {
+        $node = new ArrayNodeDefinition('ssl_options');
+        $children = $node
+            ->info('Only for https://. More options of the TLS context. See docs/security.md#more-tls-options.')
+            ->children();
+
+        $notAString = static fn(mixed $value): bool => $value !== null && !\is_string($value);
+        foreach ([
+            'passphrase' => 'Passphrase of an encrypted local_pk. Use %env()% to keep it out of the config file.',
+            'cafile' => 'PEM file with the CA certificates that sign the client certificates.',
+            'ciphers' => 'OpenSSL cipher list for TLS 1.2 and older. It does not change the TLS 1.3 cipher suites.',
+        ] as $name => $info) {
+            $children->scalarNode($name)
+                ->info($info)
+                ->validate()
+                    ->ifTrue($notAString)
+                    ->thenInvalid(\sprintf('The "%s" option must be a string.', $name));
+        }
+
+        $children->booleanNode('verify_peer')
+            ->info('Require a client certificate that a CA of "cafile" signed. Needs "cafile".');
+        $children->booleanNode('disable_compression')
+            ->info('Turn off TLS compression. OpenSSL 1.1 and newer never compress, so the value changes nothing.');
+        $children->scalarNode('crypto_method')
+            ->info('The minimum TLS version: TLSv1.2 or TLSv1.3.')
+            ->validate()
+                ->ifTrue(static fn(mixed $value): bool => !\in_array($value, [null, '', ...array_keys(SslContext::CRYPTO_METHODS)], true))
+                ->thenInvalid('The "crypto_method" option is the minimum TLS version and must be "TLSv1.2" or "TLSv1.3".');
+
+        return $node;
     }
 
     private function configureReloadStrategyNode(NodeBuilder $node): void

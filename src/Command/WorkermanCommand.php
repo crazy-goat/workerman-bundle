@@ -165,11 +165,11 @@ final class WorkermanCommand extends Command
 
     private function handleRestart(SymfonyStyle $io, bool $daemon, bool $graceful, ?RunOverrides $overrides): int
     {
-        if (!$overrides instanceof RunOverrides && $this->serverManager->isRunning()) {
-            $io->text(\sprintf('Workerman is %s...', $graceful ? 'gracefully stopping' : 'stopping'));
-        }
-
-        $result = $this->serverManager->restart($daemon, $graceful, $overrides);
+        $result = $this->serverManager->restart($daemon, $graceful, $overrides, static function () use ($io, $graceful, $overrides): void {
+            if (!$overrides instanceof RunOverrides) {
+                $io->text(\sprintf('Workerman is %s...', $graceful ? 'gracefully stopping' : 'stopping'));
+            }
+        });
 
         $io->text('Workerman restarted.');
 

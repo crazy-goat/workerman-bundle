@@ -776,4 +776,47 @@ final class ConfigurationTreeBuilderTest extends TestCase
 
         return new DefinitionConfigurator($treeBuilder, $loader, __FILE__, __FILE__);
     }
+
+    public function testConfiguredTreeKeepsOnlyTheSetSslOptions(): void
+    {
+        $options = [
+            'passphrase' => 'secret',
+            'cafile' => '/ca.pem',
+            'verify_peer' => true,
+            'crypto_method' => 'TLSv1.2',
+            'ciphers' => 'HIGH',
+            'disable_compression' => true,
+        ];
+
+        self::assertSame($options, $this->processServer(['ssl_options' => $options])['ssl_options']);
+        self::assertSame(['verify_peer' => false], $this->processServer(['ssl_options' => ['verify_peer' => false]])['ssl_options']);
+        self::assertArrayNotHasKey('ssl_options', $this->processServer([]));
+    }
+
+    /**
+     * @return iterable<string, array{mixed, string}>
+     */
+    public static function invalidSslOptions(): iterable
+    {
+        yield 'unknown key' => [['pass_phrase_typo' => 'x'], 'Unrecognized option "pass_phrase_typo"'];
+        yield 'local_cert' => [['local_cert' => '/c.pem'], 'Unrecognized option "local_cert"'];
+        yield 'local_pk' => [['local_pk' => '/k.pem'], 'Unrecognized option "local_pk"'];
+        yield 'not a map' => ['secret-value', 'Expected "array"'];
+        yield 'passphrase' => [['passphrase' => 12345], 'The "passphrase" option must be a string.'];
+        yield 'cafile' => [['cafile' => true], 'The "cafile" option must be a string.'];
+        yield 'ciphers' => [['ciphers' => 1], 'The "ciphers" option must be a string.'];
+        yield 'verify_peer' => [['verify_peer' => 'yes'], 'Expected "bool"'];
+        yield 'disable_compression' => [['disable_compression' => 1], 'Expected "bool"'];
+        yield 'old version' => [['crypto_method' => 'TLSv1.0'], 'must be "TLSv1.2" or "TLSv1.3"'];
+        yield 'PHP constant value' => [['crypto_method' => 64], 'must be "TLSv1.2" or "TLSv1.3"'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidSslOptions')]
+    public function testConfiguredTreeRejectsInvalidSslOptions(mixed $options, string $message): void
+    {
+        $this->expectException(\Symfony\Component\Config\Definition\Exception\InvalidConfigurationException::class);
+        $this->expectExceptionMessage($message);
+
+        $this->processServer(['ssl_options' => $options]);
+    }
 }
