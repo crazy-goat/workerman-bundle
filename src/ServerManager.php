@@ -18,6 +18,8 @@ use CrazyGoat\WorkermanBundle\Handover\HandoverState;
 use CrazyGoat\WorkermanBundle\Handover\Predecessor;
 use CrazyGoat\WorkermanBundle\Handover\ZeroDowntimeRestart;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
+use CrazyGoat\WorkermanBundle\Status\StatusCollector;
+use CrazyGoat\WorkermanBundle\Status\StatusReport;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
@@ -274,6 +276,12 @@ final readonly class ServerManager
         $output = \implode("\n", $lines);
 
         return $output !== '' ? $output : null;
+    }
+
+    public function getStatusReport(): StatusReport
+    {
+        return (new StatusCollector($this->configLoader, $this->statusFileReader, $this->processInspector))
+            ->collect($this->getRunningMasterPid(...));
     }
 
     /**

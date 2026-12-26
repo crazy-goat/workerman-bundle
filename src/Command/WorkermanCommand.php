@@ -47,6 +47,7 @@ final class WorkermanCommand extends Command
             ->addOption('server', null, InputOption::VALUE_REQUIRED, 'Name of the server that --listen and --processes change')
             ->addOption('zero-downtime', null, InputOption::VALUE_NONE, 'Restart a daemon with "reuse_port" and keep answering (restart -d, Linux)')
             ->addOption('ready-timeout', null, InputOption::VALUE_REQUIRED, 'Seconds --zero-downtime waits for the new workers', '30')
+            ->addOption('format', null, InputOption::VALUE_REQUIRED, 'Output format of status: text or json', 'text', ['text', 'json'])
         ;
     }
 
@@ -68,6 +69,17 @@ final class WorkermanCommand extends Command
             $io->error($invalidActionMessage);
 
             return Command::FAILURE;
+        }
+
+        $format = $input->getOption('format');
+        if ($format !== 'text' && ($format !== 'json' || $serverAction !== ServerAction::STATUS)) {
+            $io->error('The option --format takes "text" or "json", and "json" works only with status.');
+
+            return Command::FAILURE;
+        }
+
+        if ($format === 'json') {
+            return $this->handleJsonStatus($output);
         }
 
         $daemon = (bool) $input->getOption('daemon');
@@ -217,6 +229,14 @@ final class WorkermanCommand extends Command
         $io->success(\sprintf('Workerman %s signal sent.', $graceful ? 'graceful reload' : 'reload'));
 
         return Command::SUCCESS;
+    }
+
+    private function handleJsonStatus(OutputInterface $output): int
+    {
+        $report = $this->serverManager->getStatusReport();
+        $output->writeln($report->toJson(), OutputInterface::OUTPUT_RAW | OutputInterface::VERBOSITY_QUIET);
+
+        return $report->state->exitCode();
     }
 
     private function handleOutput(SymfonyStyle $io, ?string $content, string $emptyMessage): int
