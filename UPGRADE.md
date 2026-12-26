@@ -26,6 +26,17 @@ forward-looking view; past migrations live in the sections below.
 
 ## Upgrading to 0.37
 
+### Output of an HTTP worker goes to the log
+
+Before, text from `echo`, `var_dump()` or a PHP warning on the screen went to the terminal, or to `stdout_file` in daemon mode.
+Now an HTTP worker catches this text and writes one `[WARN]` line to `log_file`.
+The line has at most 2000 bytes of the text.
+In debug mode, the text also goes to the terminal or to `stdout_file`.
+The workers keep two output buffers open, so `ob_get_level()` is 2 higher than before.
+
+**Migration:** if a tool reads this text from the terminal or from `stdout_file`, write it to `php://stderr` or use a logger.
+See [http-server.md](docs/http-server.md#output-of-the-application) ([#1331](https://github.com/crazy-goat/workerman-bundle/issues/1331)).
+
 ### `exclude_patterns` that fail now stop the build
 
 `workerman:build:phar` now stops with an error that names the pattern and the path when PCRE cannot finish a match. Before, the build continued and put the file into the PHAR.

@@ -11,6 +11,7 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidCacheDirectoryException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheWarmupTimeoutException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
 use CrazyGoat\WorkermanBundle\Exception\WorkermanExceptionInterface;
+use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Runner;
@@ -49,6 +50,7 @@ final class RunnerTest extends TestCase
 
     protected function tearDown(): void
     {
+        OutputCapture::stop();
         Worker::$logFile = $this->savedLogFile;
 
         if ($this->hadGrpcEnv) {

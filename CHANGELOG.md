@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `StaticFilesMiddleware` now serves a pre-compressed file when the plain file passed `$allowedExtensions`. `br` and `gz` are not necessary in the list (#1231)
+- **Breaking**: output of the application in an HTTP worker no longer breaks later native sessions of the worker. The server now catches the output and writes it to the log file, not to the terminal. See [UPGRADE.md](UPGRADE.md#output-of-an-http-worker-goes-to-the-log) (#1331)
+- One `echo` or PHP warning on the screen no longer switches Early Hints off for the rest of the worker life (#1297)
 
 ## [0.36.0] - 2026-12-26
 
