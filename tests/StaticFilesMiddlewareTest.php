@@ -2101,4 +2101,24 @@ final class StaticFilesMiddlewareTest extends TestCase
             @unlink($this->rootDirectory . '/app.js');
         }
     }
+
+    #[DataProvider('emptyRootProvider')]
+    public function testEmptyRootDirectoryThrows(string $rootDirectory): void
+    {
+        $this->expectException(StaticFileMiddlewareException::class);
+        $this->expectExceptionMessage('Root directory cannot be empty.');
+
+        new StaticFilesMiddleware($rootDirectory);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function emptyRootProvider(): array
+    {
+        return [
+            'empty string' => [''],
+            'whitespace only' => ['   '],
+        ];
+    }
 }
