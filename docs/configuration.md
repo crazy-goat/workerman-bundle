@@ -144,6 +144,7 @@ workerman:
 | `servers[].body_size_cap` | int or null, bytes, minimum 1 | `null` | The maximum request size of this server. `null` means the global `max_package_size`. |
 | `servers[].proxy_protocol.enabled` | bool | `false` | Reads the PROXY protocol header (v1 and v2) that a TCP load balancer sends. The keys under `proxy_protocol` turn it on, unless `enabled` is `false`. Only for `http://`. See [http-server.md](http-server.md#proxy-protocol). |
 | `servers[].proxy_protocol.trusted_sources` | list of strings | `[]` | The IP addresses or CIDR ranges of the load balancers. Required when the option is on. |
+| `servers[].health_check` | string or null | `null` | A path such as `/_health`. `GET` and `HEAD` on it get 200, or 503 while the worker stops, without your app. See [health-check.md](health-check.md). |
 | `servers[].early_hints` | bool | `false` | Sends `103 Early Hints` when a controller calls `sendEarlyHints()`. Check your proxy first. See [http-server.md](http-server.md#early-hints-103). |
 | `servers[].middlewares` | list of service IDs | `[]` | The middlewares of this server. The first one is the outermost. See [middlewares.md](middlewares.md). |
 

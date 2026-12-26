@@ -225,7 +225,9 @@ Do not parse it in a script that runs every second: each call sends a signal to 
 ### A health check
 
 A load balancer, Docker or Kubernetes needs a cheap check.
-Make a route in your app:
+The bundle has a built-in [health check](health-check.md): set `health_check` on a server.
+It does not run your app.
+When the check must run your code, make a route in your app:
 
 ```php
 #[Route('/health')]
@@ -235,7 +237,6 @@ public function health(): Response
 }
 ```
 
-The bundle has no health route.
 Do not call a database in this route if the check only tells that the process is alive.
 
 Call it from the same machine:

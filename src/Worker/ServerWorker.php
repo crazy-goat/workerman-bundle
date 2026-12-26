@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Http\EarlyHints;
+use CrazyGoat\WorkermanBundle\Http\HealthCheck;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
 use CrazyGoat\WorkermanBundle\Http\Request;
@@ -38,6 +39,7 @@ use Workerman\Worker;
  *     max_connections?: mixed,
  *     proxy_protocol?: mixed,
  *     early_hints?: bool,
+ *     health_check?: string|null,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
  *     serve_files?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
@@ -200,7 +202,7 @@ final readonly class ServerWorker
             $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
             $this->applyMaxRequestsOverride($handler, $worker);
 
-            $worker->onMessage = $this->messageHandler($handler);
+            $worker->onMessage = $this->messageHandler(HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null));
             WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
 
             if ($limit instanceof ConnectionLimit) {
