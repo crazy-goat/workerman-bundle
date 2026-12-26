@@ -3,6 +3,10 @@
 This page shows a config for your own computer.
 It also tells you how to use the Symfony profiler and Xdebug with the workers.
 
+> **Caution:** Use this setup only in `dev`. Never use it in production.
+> Keep `listen` on a loopback address such as `127.0.0.1`.
+> The profiler shows request data, such as headers and cookies, and server variables to each client that can connect.
+
 ## Config for `dev`
 
 ```yaml
@@ -62,27 +66,33 @@ Without the variable:
 - the log panel of the profiler is empty,
 - the error page is plain text, not the Symfony HTML page.
 
-If you do not use MonologBundle and you start the server with `bin/console`, the default Symfony logger records only errors.
+The level of the default Symfony logger (without MonologBundle) depends on how you start the server:
+
+- with `bin/console`, it records only errors,
+- with `public/index.php` in debug mode, it records all levels.
 
 Each request has its own `X-Debug-Token` and its own profile.
 The worker saves the profile after it sends the response.
 The bundle and Symfony reset the services between requests, so a profile does not contain data of an earlier request.
 The tests of the bundle check this with log lines, request attributes and an exception.
 
-The profiler uses memory and disk space. A test with 5000 requests to a very small page showed these values:
+The profiler uses memory and disk space.
 
-| Value | With the profiler | Without the profiler |
-|-------|-------------------|----------------------|
-| PHP memory of the worker | 19 to 25 MB, no constant growth | 13 to 14 MB |
-| Profiles on disk | about 60 MB | none |
+Method: 5000 requests in sequence to the route `/page/{marker}` of the test application, on one worker, with PHP 8.4.28 and Symfony 7.4.27.
+The route writes one log line and returns a small HTML page.
 
-Your application needs more. Do not use the profiler in `prod`.
+| Value | With the profiler | With `collect: false` |
+|-------|-------------------|-----------------------|
+| PHP memory of the worker, read at 9 of the requests | 18 to 25 MB, it goes up and down | 13 to 14 MB |
+| Profiles on disk after the test | 59 MB | none |
+
+Your application needs more.
 
 ## Xdebug
 
 A worker does not start a PHP script for each request.
 Xdebug does not see the `XDEBUG_TRIGGER` query parameter or the `XDEBUG_SESSION` cookie of an HTTP request.
-A browser extension for Xdebug thus has no effect.
+A browser extension for Xdebug thus does not start a session by itself.
 
 Use one of these two methods.
 

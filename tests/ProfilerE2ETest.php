@@ -34,12 +34,18 @@ final class ProfilerE2ETest extends TestCase
     /** @var resource|null */
     private $connection;
 
+    /** @var list<int> */
+    private array $handledSignals = [];
+
+    private bool $asyncSignals = false;
+
     protected function setUp(): void
     {
         if (!\extension_loaded('pcntl') || !\extension_loaded('posix')) {
             self::markTestSkipped('pcntl and posix extensions are required.');
         }
 
+        $this->cleanUpOnSignal();
         $this->workDir = \sys_get_temp_dir() . '/workerman_1004_e2e_' . \bin2hex(\random_bytes(4));
         \mkdir($this->workDir, 0700);
         $this->port = $this->allocatePort();
@@ -47,6 +53,33 @@ final class ProfilerE2ETest extends TestCase
     }
 
     protected function tearDown(): void
+    {
+        $this->cleanUp();
+
+        foreach ($this->handledSignals as $signal) {
+            \pcntl_signal($signal, SIG_DFL);
+        }
+        $this->handledSignals = [];
+        \pcntl_async_signals($this->asyncSignals);
+    }
+
+    private function cleanUpOnSignal(): void
+    {
+        $this->asyncSignals = \pcntl_async_signals(true);
+        foreach ([SIGINT, SIGTERM] as $signal) {
+            if (\pcntl_signal_get_handler($signal) !== SIG_DFL) {
+                continue;
+            }
+            \pcntl_signal($signal, function (int $signal): void {
+                $this->cleanUp();
+                \pcntl_signal($signal, SIG_DFL);
+                \posix_kill((int) \getmypid(), $signal);
+            });
+            $this->handledSignals[] = $signal;
+        }
+    }
+
+    private function cleanUp(): void
     {
         if ($this->connection !== null) {
             \fclose($this->connection);
@@ -64,9 +97,8 @@ final class ProfilerE2ETest extends TestCase
         $responses = \array_map($this->get(...), $markers);
 
         self::assertSame([200, 200, 500, 200], \array_column($responses, 'status'));
-        self::assertStringContainsString(
-            'sfwdt' . ($responses[0]['headers']['x-debug-token'] ?? ''),
-            $responses[0]['body'],
+        self::assertTrue(
+            \str_contains($responses[0]['body'], 'sfwdt' . ($responses[0]['headers']['x-debug-token'] ?? '')),
             'The toolbar must be in the HTML page',
         );
 
@@ -89,7 +121,7 @@ final class ProfilerE2ETest extends TestCase
             $logger = $profile->getCollector('logger');
             self::assertInstanceOf(LoggerDataCollector::class, $logger);
             $logs = \var_export($logger->getProcessedLogs(), true);
-            self::assertStringContainsString('profiler marker ' . $marker, $logs);
+            self::assertTrue(\str_contains($logs, 'profiler marker ' . $marker), 'No log line in the profile of ' . $marker);
 
             $exception = $profile->getCollector('exception');
             self::assertInstanceOf(ExceptionDataCollector::class, $exception);
@@ -98,7 +130,10 @@ final class ProfilerE2ETest extends TestCase
             $data = \serialize($profile);
             foreach ($markers as $other) {
                 if (\basename($other) !== $marker) {
-                    self::assertStringNotContainsString(\basename($other), $data, $marker . ' has data of another request');
+                    self::assertFalse(
+                        \str_contains($data, \basename($other)),
+                        \sprintf('The profile of %s has data of %s', $marker, \basename($other)),
+                    );
                 }
             }
 
@@ -113,8 +148,8 @@ final class ProfilerE2ETest extends TestCase
 
         $panel = $this->get('/_profiler/' . $tokens[1] . '?panel=logger');
         self::assertSame(200, $panel['status']);
-        self::assertStringContainsString('profiler marker marker-two', $panel['body']);
-        self::assertStringNotContainsString('marker-one', $panel['body']);
+        self::assertTrue(\str_contains($panel['body'], 'profiler marker marker-two'), 'No log line in the logger panel');
+        self::assertFalse(\str_contains($panel['body'], 'marker-one'), 'The logger panel has data of another request');
 
         self::assertSame(200, $this->get('/_wdt/' . $tokens[1])['status']);
     }
@@ -191,7 +226,7 @@ final class ProfilerE2ETest extends TestCase
         }, 30);
         if (!$listening) {
             $log = (string) \file_get_contents($this->workDir . '/output.log');
-            $this->tearDown();
+            $this->cleanUp();
             self::fail('The profiler test server did not start: ' . $log);
         }
     }
