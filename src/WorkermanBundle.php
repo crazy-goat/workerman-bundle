@@ -46,6 +46,7 @@ final class WorkermanBundle extends AbstractBundle
      *     graceful_stop_timeout?: int,
      *     cache_warmup_timeout: int,
      *     status_timeout?: int,
+     *     event_loop?: string|null,
      *     pid_file?: string,
      *     log_file?: string,
      *     stdout_file?: string,

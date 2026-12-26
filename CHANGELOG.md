@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A new option `event_loop` (`auto`, `select` or `event`) chooses the event loop of all processes. The default `auto` keeps the behaviour of Workerman. `start` and `restart` stop with an error when `event` has no `ext-event`. See [configuration.md](docs/configuration.md#event-loop) (#1015)
 - An entry of `file_monitor.source_dir` can be a single file, also a file that is created later. An absent entry now writes a warning to the log, except for a `.env` file. See [reload-strategies.md](docs/reload-strategies.md#what-source_dir-takes) (#1011)
 - `workerman:server start` and `restart` have the options `--listen`, `--processes`, `--max-requests` and `--server`. They replace the YAML values for one run and do not change the config cache. See [commands.md](docs/commands.md#values-for-one-run) (#1010)
 - New option `servers[].max_connections`: a worker with that many open connections accepts no new one until a connection closes. The default is `null` (no limit). With `reuse_port: true`, a client can wait for a full worker while other workers are free. See [http-server.md](docs/http-server.md#connection-limit) (#1002)

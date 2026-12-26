@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle;
 
 use CrazyGoat\WorkermanBundle\Command\ServerAction;
+use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
@@ -12,6 +13,7 @@ use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
+use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
 use Psr\Log\LoggerInterface;
@@ -81,9 +83,12 @@ final readonly class ServerManager
     /**
      * @throws ServerStopFailedException
      * @throws InvalidRunOverrideException
+     * @throws InvalidEventLoopException
      */
     public function restart(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null): int
     {
+        $this->assertEventLoopAvailable();
+
         if ($overrides instanceof RunOverrides) {
             $this->assertValidOverrides($overrides);
         }
@@ -101,6 +106,14 @@ final readonly class ServerManager
         $this->prepareWorkerStart(ServerAction::RESTART, $daemon, $graceful);
 
         return (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger, $overrides))->run();
+    }
+
+    /**
+     * @throws InvalidEventLoopException
+     */
+    public function assertEventLoopAvailable(): void
+    {
+        EventLoop::fromConfig($this->configLoader->getWorkermanConfig()['event_loop'] ?? null)->workermanClass();
     }
 
     /**
