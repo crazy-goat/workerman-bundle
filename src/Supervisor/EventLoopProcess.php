@@ -20,11 +20,18 @@ final class EventLoopProcess
     /**
      * @param \Closure(\Throwable): void $report
      */
-    public static function attach(Worker $worker, \Closure $report): void
+    public static function attach(Worker $worker, \Closure $report, ?bool $hardExit = null): void
     {
+        $report = static function (\Throwable $error) use ($report): void {
+            try {
+                $report($error);
+            } catch (\Throwable $listenerError) {
+                Worker::log((string) $listenerError);
+            }
+        };
         $onStop = $worker->onWorkerStop;
         $stopping = false;
-        $worker->onWorkerStop = static function (Worker $worker) use ($onStop, $report, &$stopping): void {
+        $worker->onWorkerStop = static function (Worker $worker) use ($onStop, $report, $hardExit, &$stopping): void {
             $error = self::exceptionThatStops();
             if ($error instanceof \Throwable) {
                 $report($error);
@@ -44,6 +51,10 @@ final class EventLoopProcess
             }
 
             self::release();
+
+            if ($error instanceof \Throwable) {
+                ProcessTerminator::terminate(self::EXCEPTION_EXIT_CODE, $hardExit);
+            }
         };
     }
 

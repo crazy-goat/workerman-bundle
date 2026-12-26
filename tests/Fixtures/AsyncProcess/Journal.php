@@ -24,5 +24,9 @@ final readonly class Journal
     public function onError(ProcessErrorEvent $event): void
     {
         $this->write('error', $event->getProcessName() . ': ' . $event->getError()->getMessage());
+
+        if ($event->getProcessName() === 'failingListener') {
+            throw new \LogicException('from the listener');
+        }
     }
 }

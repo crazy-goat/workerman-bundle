@@ -71,7 +71,8 @@ final class AsyncProcessE2ETest extends TestCase
 
         $this->waitForEvents('start', 2);
 
-        $this->assertSame('timerError: from a timer', $this->events('error')[0]['text'], $this->logs());
+        $this->assertSame(['timerError: from a timer'], $this->errorsOfTheFirstProcess(), $this->logs());
+        $this->assertStringContainsString('exit with status 64000', $this->workermanLog());
         $this->assertNotSame($this->events('start')[0]['pid'], $this->events('start')[1]['pid']);
     }
 
@@ -82,7 +83,63 @@ final class AsyncProcessE2ETest extends TestCase
 
         $this->waitForEvents('start', 2);
 
-        $this->assertSame('connectionError: from a connection', $this->events('error')[0]['text'], $this->logs());
+        $this->assertSame(['connectionError: from a connection'], $this->errorsOfTheFirstProcess(), $this->logs());
+    }
+
+    public function testListenerThatThrowsDoesNotSkipTheStopOfTheProcess(): void
+    {
+        $this->start('failingListener', 'select');
+
+        $this->waitForEvents('start', 2);
+
+        $first = $this->events('start')[0]['pid'];
+        $stops = \array_filter($this->events('stop'), static fn(array $event): bool => $event['pid'] === $first);
+        $this->assertCount(1, $stops, $this->logs());
+        $this->assertStringContainsString('from the listener', $this->workermanLog());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     */
+    public static function stopForms(): iterable
+    {
+        yield 'stop' => [[]];
+        yield 'graceful stop' => [['--grace']];
+    }
+
+    /**
+     * @param list<string> $options
+     */
+    #[DataProvider('stopForms')]
+    public function testStopWhileTheMethodStillRunsEndsTheProcessAfterItReturns(array $options): void
+    {
+        $this->start('slowStart', 'select', ['stop_timeout' => 20]);
+        $this->waitForEvents('start', 1);
+
+        $this->console('stop', ...$options);
+
+        $this->assertTrue($this->waitForExit(10), $this->logs());
+        $this->assertCount(1, $this->events('returned'), $this->logs());
+        $this->assertCount(1, $this->events('stop'), $this->logs());
+        $this->assertCount(1, $this->events('start'), $this->logs());
+    }
+
+    /**
+     * @param list<string> $options
+     */
+    #[DataProvider('stopForms')]
+    public function testMethodThatBlocksIsKilledAfterTheStopTimeout(array $options): void
+    {
+        $timeouts = $options === []
+            ? ['stop_timeout' => 1, 'graceful_stop_timeout' => 60]
+            : ['stop_timeout' => 60, 'graceful_stop_timeout' => 2];
+        $this->start('blocks', 'select', $timeouts);
+        $this->waitForEvents('start', 1);
+
+        $this->console('stop', ...$options);
+
+        $this->assertTrue($this->waitForExit(15), $this->logs());
+        $this->assertCount(1, $this->events('start'), $this->logs());
     }
 
     public function testRestartAfterAnExceptionInACallbackWaitsForTheRestartDelay(): void
@@ -244,6 +301,16 @@ final class AsyncProcessE2ETest extends TestCase
             $this->process = null;
         }
         \exec('rm -rf ' . \escapeshellarg($this->directory));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function errorsOfTheFirstProcess(): array
+    {
+        $first = $this->events('start')[0]['pid'];
+
+        return \array_column(\array_filter($this->events('error'), static fn(array $event): bool => $event['pid'] === $first), 'text');
     }
 
     private function waitForExit(int $seconds): bool

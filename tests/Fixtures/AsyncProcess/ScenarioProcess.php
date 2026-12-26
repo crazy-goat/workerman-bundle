@@ -61,6 +61,33 @@ final class ScenarioProcess
         };
     }
 
+    public function failingListener(Worker $worker): void
+    {
+        $this->start($worker);
+        $worker->onWorkerStop = fn() => $this->journal->write('stop');
+        Timer::add(0.1, static fn() => throw new \RuntimeException('from a timer'), [], false);
+    }
+
+    public function slowStart(Worker $worker): void
+    {
+        $this->start($worker);
+        $end = microtime(true) + 3;
+        while (microtime(true) < $end) {
+            usleep(100_000);
+        }
+        $this->journal->write('returned');
+        $worker->onWorkerStop = fn() => $this->journal->write('stop');
+    }
+
+    public function blocks(Worker $worker): void
+    {
+        $this->start($worker);
+        $end = microtime(true) + 60;
+        while (microtime(true) < $end) {
+            usleep(100_000);
+        }
+    }
+
     private function start(Worker $worker): void
     {
         $this->journal->write('start', $worker->name);

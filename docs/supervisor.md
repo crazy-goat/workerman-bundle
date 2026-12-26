@@ -140,18 +140,25 @@ If the method throws before it returns, the process behaves as without `async`.
 The event loop does not run.
 
 After the method has returned, one rule applies to each exception that a callback of a timer or
-of a connection does not catch, on the `select` and on the `event` loop:
+of a connection does not catch:
 
 1. The bundle dispatches `ProcessErrorEvent`.
-2. The process ends with the exit code 250.
-3. Workerman starts a new process, after the [restart delay](#restart-delay) if you turned it on.
+2. The process ends with the exit code 250. If the `grpc` extension is loaded, it ends with `SIGKILL` instead.
+3. Workerman starts a new process.
+
+Before it ends, the process does the steps of [stop and reload](#stop-and-reload-on-the-event-loop).
+It does not wait for data that a connection has not sent yet.
+
+The [restart delay](#restart-delay) is off by default.
+So a process whose timer fails at once starts again at once, many times a second.
+Turn on the restart delay to prevent this.
 
 Catch the exception in the callback if the process must stay.
 The first exception ends the process. A later exception in the same moment goes only to the Workerman log.
 The rule does not cover a callback that you give to the event loop directly, with
 `Worker::$globalEvent->onReadable()` or `onWritable()`. Catch all exceptions there.
 
-### Stop and reload
+### Stop and reload on the event loop
 
 A stop, a reload and their graceful forms (`-g`) end the process at once:
 
@@ -160,7 +167,14 @@ A stop, a reload and their graceful forms (`-g`) end the process at once:
 3. The bundle removes all timers, so a timer that reconnects does not run.
 
 A graceful stop or reload also waits until the closed connections have sent their buffered data.
-`graceful_stop_timeout` still limits a graceful stop.
+It does not wait for a closed connection that your service still holds in a property.
+`graceful_stop_timeout` limits a graceful stop. A graceful reload has no time limit.
+
+A stop that arrives while your method still runs takes effect after the method returns.
+If the method does not return, the master kills the process when `stop_timeout` is over,
+or when `graceful_stop_timeout` is over for a graceful stop.
+
+The tests of the bundle run these rules on the `select` loop. They did not run on the `event` loop.
 Do not set `$worker->onWorkerReload`: the bundle uses it to reset the restart delay.
 
 ## Restart delay
