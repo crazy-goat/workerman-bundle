@@ -519,7 +519,7 @@ readonly class Runner implements RunnerInterface
         Worker::$logFile = $logFile;
         Worker::$stdoutFile = $stdoutFile;
         Worker::$stopTimeout = $stopTimeout;
-        Worker::$statusFile = (string) preg_replace('/\.pid$/', '.status', $pidFile);
+        Worker::$statusFile = StatusFileReader::pathFor($pidFile);
         $clearOpcache = Utils::clearOpcache(...);
         Worker::$onMasterReload = static function () use ($pidDir, $clearOpcache): void {
             RestartBackoff::reset($pidDir);
@@ -599,6 +599,26 @@ readonly class Runner implements RunnerInterface
     /**
      * @param mixed[] $config
      * @param mixed[] $schedulerConfig
+     */
+    private function prepareSchedulerDirectory(#[\SensitiveParameter] array $config, array $schedulerConfig, string $runtimeDir): void
+    {
+        if ($schedulerConfig === [] || !$this->isStartOrRestart()) {
+            return;
+        }
+
+        $user = $config['user'] ?? null;
+        $group = $config['group'] ?? null;
+        assert($user === null || is_string($user));
+        assert($group === null || is_string($group));
+        $unusable = SchedulerWorker::prepareRuntimeDirectory($runtimeDir, $user, $group);
+        if ($unusable !== null) {
+            $this->logStartupWarning(\sprintf('[WARN] Scheduled tasks cannot run: %s.', $unusable));
+        }
+    }
+
+    /**
+     * @param mixed[] $config
+     * @param mixed[] $schedulerConfig
      * @param mixed[] $processConfig
      * @param list<ConsumerConfig> $consumers
      */
@@ -617,6 +637,7 @@ readonly class Runner implements RunnerInterface
             RestartBackoff::reset($runtimeDir);
             SchedulerWorker::forgetImmediateRuns($runtimeDir);
         }
+        $this->prepareSchedulerDirectory($config, $schedulerConfig, $runtimeDir);
         $restartConfig = $config['restart'] ?? [];
         assert(is_array($restartConfig));
         $needsBackoff = $consumers !== [] || (int) ($restartConfig['delay'] ?? 0) > 0;

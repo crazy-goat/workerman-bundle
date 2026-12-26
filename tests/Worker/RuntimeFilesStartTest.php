@@ -29,6 +29,8 @@ final class RuntimeFilesStartTest extends TestCase
 
     private int $umask = 0;
 
+    private string $pidFile = 'workerman.pid';
+
     public static function tearDownAfterClass(): void
     {
         if (self::$project !== '') {
@@ -68,7 +70,7 @@ final class RuntimeFilesStartTest extends TestCase
         if ($this->dir === '' || !is_dir($this->dir)) {
             return;
         }
-        if (is_file($this->run . '/workerman.pid')) {
+        if (is_file($this->run . '/' . $this->pidFile)) {
             $this->console(['stop']);
         }
         exec('rm -rf ' . escapeshellarg($this->dir));
@@ -79,6 +81,24 @@ final class RuntimeFilesStartTest extends TestCase
         mkdir($this->run, 0700);
 
         $this->assertServerRuns();
+    }
+
+    public function testStatusKeepsAPidFileWithoutTheSuffix(): void
+    {
+        mkdir($this->run, 0700);
+        $this->pidFile = 'app';
+
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+        $worker = $this->waitForAnotherWorker('');
+        $master = (string) file_get_contents($this->run . '/app');
+
+        [, $status] = $this->console(['status']);
+
+        self::assertMatchesRegularExpression('/^' . $worker . '\t/m', $status, $this->log());
+        self::assertSame($master, @file_get_contents($this->run . '/app'));
+        [$code, $output] = $this->console(['stop']);
+        self::assertSame(0, $code, $output);
     }
 
     #[TestWith(['owned by the worker user'])]
@@ -255,7 +275,7 @@ final class RuntimeFilesStartTest extends TestCase
             [1 => ['file', $output, 'a'], 2 => ['file', $output, 'a']],
             $pipes,
             null,
-            [...getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_FILES_DIR' => $this->run, 'WMB_FILES_USER' => $this->user, 'WMB_FILES_PORT' => (string) $this->port],
+            [...getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_FILES_DIR' => $this->run, 'WMB_FILES_USER' => $this->user, 'WMB_FILES_PORT' => (string) $this->port, 'WMB_FILES_PID' => $this->pidFile],
         );
         self::assertIsResource($process);
         $code = -1;

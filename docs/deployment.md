@@ -216,7 +216,7 @@ When `root` starts the server and another user can change the directory of `pid_
 The directory and its parents must not be group-writable, also not for the group `root`.
 It does not open or read a file there, and it sends no signal. A normal `restart` still works.
 To use `--zero-downtime`, start the server as that user.
-For a server without scheduled tasks, you can also put `pid_file` into a directory that only `root` can change, for example `/run/my-app/`.
+You can also put `pid_file` into a directory that only `root` can change, for example `/run/my-app/`.
 
 ### What you need
 

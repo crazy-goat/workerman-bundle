@@ -164,7 +164,7 @@ final readonly class ServerManager
         try {
             $pidFile = $this->getConfiguredPidFile();
             if (HandoverState::otherUsersCanChange($pidFile)) {
-                throw new ZeroDowntimeRestartException(sprintf('"--zero-downtime" is not possible: root runs the command, and another user can change the directory of the pid file "%s". Start the server as that user. For a server without scheduled tasks, you can also put "pid_file" into a directory that only root can change, for example /run/my-app/.', $pidFile));
+                throw new ZeroDowntimeRestartException(sprintf('"--zero-downtime" is not possible: root runs the command, and another user can change the directory of the pid file "%s". Start the server as that user, or put "pid_file" into a directory that only root can change, for example /run/my-app/.', $pidFile));
             }
 
             $pid = $this->getRunningMasterPid();
