@@ -382,7 +382,7 @@ workerman:
 | `disable_compression` | bool | Has no effect in practice: OpenSSL 1.1 and newer never compress. |
 
 The server checks `ssl_options` before it starts, and before `restart` stops the old server.
-The check of `ciphers` and `cafile` opens one local socket on `127.0.0.1`.
+The check of `ciphers` opens one local socket on `127.0.0.1`. If the system refuses this socket, the server starts without the check and writes a `[WARN]` line to the PHP error log. A wrong list then refuses every TLS 1.2 client.
 It does not check that your certificate fits the cipher list. For example, a list with only `ECDSA` suites and an RSA certificate refuses every TLS 1.2 client.
 
 A server that does not use `https://` ignores `ssl_options`. `start` and `restart` then write a warning to the log file.
