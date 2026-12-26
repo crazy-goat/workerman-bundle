@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidCacheDirectoryException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheWarmupTimeoutException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
+use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Util\Wait;
@@ -19,6 +20,7 @@ use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
 use CrazyGoat\WorkermanBundle\Worker\SchedulerWorker;
 use CrazyGoat\WorkermanBundle\Worker\ServerWorker;
+use CrazyGoat\WorkermanBundle\Worker\SocketContext;
 use CrazyGoat\WorkermanBundle\Worker\SupervisorWorker;
 use CrazyGoat\WorkermanBundle\Worker\WorkerAccount;
 use Psr\Log\LoggerInterface;
@@ -73,11 +75,12 @@ readonly class Runner implements RunnerInterface
             WorkerAccount::assertUsable($config['user'] ?? null, $config['group'] ?? null);
         }
         $this->checkStaticRoots($config);
+        $this->checkXSendfileRoots($config);
         $this->applyEventLoop($config);
         $this->applyWorkermanConfig($config);
         $this->warnAboutGrpcExtension();
         $this->logUncheckedStaticRoots($config);
-        $this->logIgnoredSslOptions($config);
+        $this->logIgnoredServerOptions($config);
         $this->createWorkers($config, $schedulerConfig, $processConfig);
         $this->configureMasterWorker($config);
 
@@ -124,7 +127,7 @@ readonly class Runner implements RunnerInterface
     /**
      * @param mixed[] $config
      */
-    private function logIgnoredSslOptions(#[\SensitiveParameter] array $config): void
+    private function logIgnoredServerOptions(#[\SensitiveParameter] array $config): void
     {
         if (!$this->isStartOrRestart()) {
             return;
@@ -134,7 +137,25 @@ readonly class Runner implements RunnerInterface
             if (($server['ssl_options'] ?? []) !== [] && !$this->listenScheme($server)->requiresSslContext()) {
                 $this->logStartupWarning(\sprintf('[WARN] The server "%s" ignores "ssl_options": it does not listen with https://, so it uses no TLS.', $server['name'] ?? ''));
             }
+
+            if (isset($server['socket']['ipv6_v6only']) && $this->listensWithoutIpv6($server)) {
+                $this->logStartupWarning(\sprintf('[WARN] The server "%s" ignores "socket.ipv6_v6only": it does not listen on an IPv6 address.', $server['name'] ?? ''));
+            }
         }
+    }
+
+    /**
+     * @param mixed[] $server
+     */
+    private function listensWithoutIpv6(#[\SensitiveParameter] array $server): bool
+    {
+        if ($this->listenScheme($server) === ListenScheme::HttpUnix) {
+            return true;
+        }
+
+        $host = \parse_url(\is_string($server['listen'] ?? null) ? $server['listen'] : '', \PHP_URL_HOST);
+
+        return \filter_var($host, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4) !== false;
     }
 
     protected function runWorkers(): void
@@ -308,6 +329,31 @@ readonly class Runner implements RunnerInterface
 
     /**
      * @param mixed[] $config
+     * @throws InvalidStaticRootException
+     */
+    private function checkXSendfileRoots(array $config): void
+    {
+        $options = $config['x_sendfile'] ?? null;
+        if (!\is_array($options) || !($options['enabled'] ?? false) || !$this->isStartOrRestart()) {
+            return;
+        }
+
+        clearstatcache(true);
+        foreach ((array) ($options['roots'] ?? []) as $root) {
+            $error = XSendfile::rootError((string) $root);
+            if ($error !== null) {
+                throw new InvalidStaticRootException(\sprintf(
+                    'The "x_sendfile" root "%s" %s.%s',
+                    $root,
+                    $error,
+                    $this->kernelFactory->isDebug() ? '' : ' If you changed the path, run "cache:clear".',
+                ));
+            }
+        }
+    }
+
+    /**
+     * @param mixed[] $config
      */
     private function firstMissingStaticRoot(array $config): ?string
     {
@@ -412,6 +458,7 @@ readonly class Runner implements RunnerInterface
         }
 
         TcpConnection::$defaultMaxPackageSize = $maxPackageSize;
+        $this->applyMaxSendBufferSize($config['max_send_buffer_size'] ?? null);
         Worker::$pidFile = $pidFile;
         Worker::$logFile = $logFile;
         Worker::$stdoutFile = $stdoutFile;
@@ -422,6 +469,23 @@ readonly class Runner implements RunnerInterface
             RestartBackoff::reset($pidDir);
             $clearOpcache();
         };
+    }
+
+    private function applyMaxSendBufferSize(mixed $size): void
+    {
+        if ($size === null) {
+            return;
+        }
+
+        if (!\is_int($size) || $size < SocketContext::MIN_SEND_BUFFER_SIZE) {
+            throw new \InvalidArgumentException(\sprintf(
+                'The "max_send_buffer_size" option must be an integer of at least %d bytes or null, got %s.',
+                SocketContext::MIN_SEND_BUFFER_SIZE,
+                \var_export($size, true),
+            ));
+        }
+
+        TcpConnection::$defaultMaxSendBufferSize = $size;
     }
 
     private function warnAboutGrpcExtension(): void

@@ -31,6 +31,7 @@ bin/console config:dump-reference workerman
 | `log_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.log` | The Workerman log file. It must be a file path that Workerman can append to and stat: `/dev/stdout`, `/dev/stderr`, `/dev/fd/1`, `/dev/fd/2`, `/dev/tty`, `/proc/self/fd/N` and `php://...` are rejected. Run the server in the foreground to send logs to stdout. |
 | `stdout_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.stdout.log` | The file that gets all output (`echo`, `var_dump`) when the server runs as a daemon. |
 | `max_package_size` | int, bytes | `10485760` (10 MB) | The maximum size of one request. A server can replace it with its own `body_size_cap`, which can be lower or higher. See [security.md](security.md#body_size_cap-per-server). |
+| `max_send_buffer_size` | int or null, bytes, minimum 1048576 | `null` | The number of bytes that a connection can keep to send later. `null` leaves the value of Workerman (1 MB) or of your application. See [http-server.md](http-server.md#send-buffer). |
 | `connection_timeout` | int, seconds, minimum 0 | `120` | The maximum time to wait for a complete request. It protects against slowloris attacks. `0` turns it off. |
 | `keepalive_timeout` | int, seconds, minimum 0 | `30` | The maximum time an idle keep-alive connection stays open. `0` turns it off. |
 | `response_chunk_size` | int, bytes, minimum 1 | `8192` | The chunk size of streamed responses. Values below 8192 are raised to 8192; 0 and negative values are rejected. See [http-server.md](http-server.md#files-and-streamed-responses). |
@@ -103,6 +104,8 @@ workerman:
 | `servers[].ssl_options.crypto_method` | `TLSv1.2` or `TLSv1.3` | not set | The minimum TLS version. |
 | `servers[].ssl_options.ciphers` | string | not set | The OpenSSL cipher list for TLS 1.2 and older. |
 | `servers[].ssl_options.disable_compression` | bool | not set | Has no effect: OpenSSL does not compress. |
+| `servers[].socket.backlog` | int, 1 to 2147483647 | not set | The length of the queue of new connections. Not set: the 102400 of Workerman. The kernel can cut the value. See [http-server.md](http-server.md#socket-options). |
+| `servers[].socket.ipv6_v6only` | bool | not set | Only for an IPv6 address. `true`: a `[::]` listener accepts only IPv6. `false`: it also accepts IPv4. Not set: the system decides. |
 | `servers[].processes` | int or null | `null` | The number of workers of this server. `null` means the number of CPUs times 2. In a container the CPU limit is used (cgroup v2 or v1), not the CPUs of the host. |
 | `servers[].reuse_port` | bool | `false` | Turns on `SO_REUSEPORT`. Many processes can then use the same port. A server on a Unix socket stops with an error if this is `true`. |
 | `servers[].max_connections` | int or null, minimum 1 | `null` | The maximum number of open connections of one worker. A full worker accepts no new connection until one closes. `null` means no limit. See [http-server.md](http-server.md#connection-limit). |
@@ -121,6 +124,17 @@ See [supervisor.md](supervisor.md#restart-delay) for how it works and for the pe
 | `restart.max_delay` | int, seconds, minimum 0 | `60` | The longest wait between restarts. A value below `delay` is raised to `delay`. |
 | `restart.max_failures` | int, minimum 0 | `10` | After this many fast failures, write one "unhealthy" log line per worker slot. `0` turns the line off. |
 | `restart.healthy_after` | int, seconds, minimum 0 | `30` | A run at least this long resets the failure counter. `0` treats every start as healthy and disables the backoff. |
+
+## x_sendfile
+
+The server can send a file for a response with an `X-Sendfile` or `X-Accel-Redirect` header.
+See [http-server.md](http-server.md#x-sendfile-and-x-accel-redirect) and the [security note](security.md#x-sendfile-and-x-accel-redirect).
+
+| Key | Type | Default | What it does |
+|-----|------|---------|--------------|
+| `x_sendfile.enabled` | bool | `false` | Turns the option on. |
+| `x_sendfile.header` | `X-Sendfile` or `X-Accel-Redirect` | `X-Sendfile` | The response header. For both names the value is an absolute file path. |
+| `x_sendfile.roots` | list of strings | `[]` | Absolute directories. The server sends only files under them. The list must not be empty when the option is on. Each directory must exist at `start` and `restart`. A worker resolves the list when it starts. |
 
 ## reload_strategy
 

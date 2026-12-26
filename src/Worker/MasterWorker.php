@@ -79,13 +79,52 @@ final class MasterWorker extends Worker
 
     protected static function checkPortAvailable(): void
     {
-        parent::checkPortAvailable();
+        $workers = self::$workers;
+        $withIpv6Only = \array_filter($workers, static fn(Worker $worker): bool => self::ipv6Only($worker) !== null);
+
+        self::$workers = \array_diff_key($workers, $withIpv6Only);
+        try {
+            parent::checkPortAvailable();
+        } finally {
+            self::$workers = $workers;
+        }
+        \array_map(self::assertPortAvailable(...), $withIpv6Only);
 
         foreach (self::$workers as $worker) {
             if ($worker instanceof UnixSocketWorker) {
                 $worker->assertSocketAvailable();
             }
         }
+    }
+
+    private static function ipv6Only(Worker $worker): ?bool
+    {
+        $options = \is_resource($worker->socketContext) ? \stream_context_get_options($worker->socketContext) : [];
+
+        return $options['socket']['ipv6_v6only'] ?? null;
+    }
+
+    private static function assertPortAvailable(Worker $worker): void
+    {
+        $address = \parse_url($worker->getSocketName());
+        if (\DIRECTORY_SEPARATOR !== '/' || self::$status !== self::STATUS_STARTING || $worker->transport !== 'tcp' || !isset($address['host'], $address['port'])) {
+            return;
+        }
+
+        $errorCode = 0;
+        $error = '';
+        $probe = \sprintf('tcp://%s:%d', $address['host'], $address['port']);
+        $server = @\stream_socket_server(
+            $probe,
+            $errorCode,
+            $error,
+            \STREAM_SERVER_BIND | \STREAM_SERVER_LISTEN,
+            \stream_context_create(['socket' => ['ipv6_v6only' => self::ipv6Only($worker)]]),
+        );
+        if ($server === false) {
+            throw new \RuntimeException(\sprintf('Cannot listen on %s: %s', $probe, $error));
+        }
+        \fclose($server);
     }
 
     private static function refusesReload(int $signal): bool

@@ -138,7 +138,7 @@ The close frees the slot at once.
 If your code replaces the `onClose` callback of a connection, a check that runs each second frees the slot.
 
 The server rejects nothing and sends no response to a client that waits.
-The operating system completes the TCP connect and puts the client into the backlog of the socket.
+The operating system completes the TCP connect and puts the client into the [backlog](#backlog) of the socket.
 The client gets an answer only after a worker accepts it.
 `connection_timeout` starts at that accept, so set a timeout on your clients and health checks.
 
@@ -195,6 +195,83 @@ Use the `event` loop, or keep all descriptor numbers below 1024.
 
 A reload or a stop does not change: a full worker stops like any other worker.
 
+## Socket options
+
+`servers[].socket` sets options of the listening socket.
+It works with `http://` and `https://`, and `backlog` also works with `http+unix://`.
+
+```yaml
+workerman:
+  servers:
+    - name: web
+      listen: http://[::]:8080
+      socket:
+        backlog: 1024
+        ipv6_v6only: false
+```
+
+Other options of the PHP socket context are not available.
+Restart the server after you change an option.
+The options stay when [`--listen`](commands.md#values-for-one-run) replaces the address.
+
+### `backlog`
+
+A new connection waits in a queue until a worker accepts it.
+`backlog` is the length of this queue.
+When it is not set, Workerman uses 102400.
+When the queue is full, a new client must wait or gets an error.
+A small queue shows a load balancer earlier that the server is full.
+
+The kernel cuts the value to its own limit, without a message.
+On Linux, the limit is `net.core.somaxconn`, often 4096 (128 before Linux 5.4).
+On macOS, it is `kern.ipc.somaxconn`.
+For a longer queue, raise the limit of the system too.
+In a container, the limit of the container counts.
+
+`ss -ltn` shows the length in the `Send-Q` column (`ss -lx` for a Unix socket).
+With `reuse_port: false`, all workers of a server share one queue.
+With `reuse_port: true`, each worker has its own socket, and each queue has this length.
+
+### `ipv6_v6only`
+
+This option is for an IPv6 address, mostly `[::]`.
+`true` accepts only IPv6 clients.
+`false` accepts IPv6 and IPv4 clients.
+When it is not set, the server does not change the system setting.
+You can use `%env()%` for both options; a bad value stops the start.
+On Linux, this is `net.ipv6.bindv6only`, and its default accepts both.
+
+A server on an IPv4 address or on a Unix socket ignores the option.
+`start` and `restart` then write a warning to the log file.
+A host name gets no warning, also when it resolves to IPv4.
+
+With `true`, one server can listen on `0.0.0.0` and another on `[::]` with the same port.
+
+## Send buffer
+
+A connection keeps the data that the client does not take yet.
+`max_send_buffer_size` is the limit of this buffer in bytes.
+
+```yaml
+workerman:
+  max_send_buffer_size: 4194304
+```
+
+The default of Workerman is 1048576 (1 MB).
+You can only raise it.
+The server refuses a lower value, because a stream or a pipelined response then fails earlier.
+
+- The limit does not cut a normal response, also when the response is larger.
+- A big file waits until the buffer is empty, and then continues.
+- A [`StreamedResponse`](#files-and-streamed-responses) cannot wait. When the buffer is full, the server closes the connection and logs a warning. A higher value gives a slow client more time.
+
+A higher value uses more memory for each slow client.
+A worker can run out of `memory_limit` with a very high value and many slow clients.
+
+The server sets the value before it starts the workers.
+It applies to all connections of the server processes, also to connections that your code opens with Workerman.
+If your application sets `TcpConnection::$defaultMaxSendBufferSize` in a worker, its value wins.
+
 ## Files and streamed responses
 
 The server sends a Symfony response in the way that fits its type.
@@ -205,6 +282,61 @@ The server sends a Symfony response in the way that fits its type.
 - For a `HEAD` request, the server sends the headers and no body.
 - A file response that Symfony made bodyless sends no file either: a `1xx`, `204` or `304` status, and the `X-Sendfile` or `X-Accel-Redirect` hand-off, where the server in front sends the file. The reply keeps the `Content-Length` that `prepare()` set — the file size for the hand-off, `0` for the empty statuses — and the file is not opened.
 
+### X-Sendfile and X-Accel-Redirect
+
+Some applications and libraries answer with an empty response and an `X-Sendfile` or `X-Accel-Redirect` header.
+They expect the web server to send the file.
+The bundle can do this. The option is off by default.
+Read the [security note](security.md#x-sendfile-and-x-accel-redirect) before you enable it.
+
+```yaml
+# config/packages/workerman.yaml
+workerman:
+    x_sendfile:
+        enabled: true
+        header: X-Sendfile          # or X-Accel-Redirect
+        roots:
+            - '%kernel.project_dir%/var/private-files'
+```
+
+```php
+return new Response('', 200, [
+    'X-Sendfile' => $this->projectDir . '/var/private-files/report.pdf',
+    'Content-Disposition' => 'attachment; filename="report.pdf"',
+]);
+```
+
+The value of the header is an absolute path of a file. This is also true for `X-Accel-Redirect`.
+An nginx internal URI (for example `/protected/report.pdf`) does not work, because the bundle has no `location` map.
+The server uses the value as it is. It does not decode `%XX`.
+
+The server sends the file only if the status of the response is `200`:
+
+- The file replaces the body of the response.
+- The headers of the application stay, for example `Content-Disposition`, `Content-Type`, cookies, `Cache-Control` and `ETag`.
+- The server sets `Content-Length`, and `Last-Modified` if the application sets none.
+- `HEAD`, a single `Range` and `If-Range` work as for a `BinaryFileResponse`.
+- Symfony adds `Content-Type: text/html` to a response that has no type. The server replaces a `text/html` type with the type of the file name extension.
+
+With a different status (for example `302`, `304` or `403`), the server removes the header and sends the response of the application.
+The server removes `X-Sendfile` and `X-Accel-Redirect` from every response.
+Only the header that you set in `header` selects a file.
+
+A `BinaryFileResponse` always sends its own file. The server only removes the two headers from it.
+`deleteFileAfterSend()` works as usual.
+
+Each worker resolves the `roots` when it starts.
+If a root is a symlink (for example `current` in a deployment), move the symlink and then run `reload`.
+Until the reload, a worker sends files only from the old target. A worker that starts again for another reason, for example after an exception, uses the new target at once.
+If a root does not exist when a worker starts, the server writes an error to the log and answers `404` for its files.
+
+The server answers `404` if the value does not name one readable regular file in one of the `roots`.
+It writes a warning with the value to the log. The client does not get the path.
+
+With the option on, the server removes the `X-Sendfile-Type` and `X-Accel-Mapping` headers of each request.
+So a `BinaryFileResponse` sends its file itself, also if your application calls `BinaryFileResponse::trustXSendfileTypeHeader()`.
+With the option off, the header goes to the client, and a proxy in front of the server can use it.
+
 `response_chunk_size` is the size of the chunks of a streamed response.
 The default is 8192 bytes.
 Values below 8192 are raised to 8192.
@@ -212,7 +344,7 @@ Values below 8192 are raised to 8192.
 
 The server writes the chunks of a streamed response in one step.
 A slow client cannot take data in between.
-If the send buffer of the connection is full (about 1 MB), the server stops the response and closes the connection.
+If the send buffer of the connection is full (1 MB, or [`max_send_buffer_size`](#send-buffer)), the server stops the response and closes the connection.
 The client then sees a broken chunked body.
 The server writes a warning to the log.
 
