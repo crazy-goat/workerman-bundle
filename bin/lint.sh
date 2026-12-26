@@ -64,6 +64,7 @@ step "changelog" php bin/check-changelog.php
 step "exception-usage" php bin/check-exception-usage.php
 step "upgrade-exceptions" php bin/check-upgrade-exceptions.php
 step "test-annotations" php bin/check-test-annotations.php
+step "sentence-length" php bin/check-sentence-length.php
 step "shellcheck" run_shellcheck
 step "hadolint" run_hadolint
 

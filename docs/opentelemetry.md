@@ -2,7 +2,7 @@
 
 The OpenTelemetry SDK collects spans and sends them in batches.
 The bundle sends the last batch before a worker or a task process ends.
-Without it, spans get lost, for example in every scheduler task.
+Without this, you lose spans, for example in every scheduler task.
 
 ## Packages
 

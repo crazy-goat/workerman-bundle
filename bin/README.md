@@ -110,6 +110,24 @@ Exit codes: 0 = every type is referenced, 1 = one or more unused types,
 does not match `InvalidCacheDirectoryException`; a `use` import counts as a
 reference, and a self-reference inside the class's own file does not.
 
+### `check-sentence-length.php`
+
+Warns about sentences over 25 words in the user pages: `README.md` and `docs/*.md`,
+without `docs/workflow.md` and `docs/release-workflow.md`. It skips code blocks,
+tables, headings, comments and link targets. `CHANGELOG.md` and `UPGRADE.md` are not
+checked. It prints the number of long sentences and the 10 longest ones. It is a
+warning only: a long sentence never fails `composer lint`. It fails only on an error of the
+script itself, for example a wrong argument or a PHP error.
+
+**Usage:**
+```bash
+php bin/check-sentence-length.php               # what composer lint runs
+php bin/check-sentence-length.php --all         # list every long sentence
+php bin/check-sentence-length.php --root=/path/to/checkout
+```
+
+Exit codes: 0 = always after a check, 2 = usage error.
+
 ### `check-test-annotations.php`
 
 Fails when a PHPUnit or PHPBench doc annotation (`@requires`, `@dataProvider`,
@@ -168,7 +186,7 @@ missing root, missing/unreadable `UPGRADE.md` or `src/Exception/`).
 
 Runs every static analysis, linter and formatter check: `composer validate --strict`,
 `composer audit`, PHP-CS-Fixer (dry run), PHPStan, Rector (dry run), `kb-lint.php`,
-`check-changelog.php`, `check-exception-usage.php`, `check-upgrade-exceptions.php`, `check-test-annotations.php`, `shellcheck` on every shell script
+`check-changelog.php`, `check-exception-usage.php`, `check-upgrade-exceptions.php`, `check-test-annotations.php`, `check-sentence-length.php` (warning only), `shellcheck` on every shell script
 (including extensionless ones such as `docker-test`) and `hadolint` on the Dockerfile.
 It runs every step, even after one failed, and exits non-zero if any failed. A missing
 tool (`shellcheck`, `hadolint`) is a failure. `composer lint` calls this script.
