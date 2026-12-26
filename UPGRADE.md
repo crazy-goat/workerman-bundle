@@ -24,7 +24,7 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
-## Unreleased
+## Upgrading to 0.34
 
 ### An unusable user or group stops the start
 
