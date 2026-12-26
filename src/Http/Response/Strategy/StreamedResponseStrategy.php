@@ -80,10 +80,14 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
                 ob_end_flush();
             }
         } catch (\Throwable $e) {
-            while (ob_get_level() > $initialLevel) {
-                ob_end_clean();
+            try {
+                $this->rethrowUnlessAbort($e);
+                unset($e);
+            } finally {
+                while (ob_get_level() > $initialLevel) {
+                    ob_end_clean();
+                }
             }
-            $this->rethrowUnlessAbort($e);
         }
 
         if (!$isHttp10) {
@@ -110,7 +114,7 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
             $isCut = $sendChunk($chunk);
             $isLastCall = ($phase & (PHP_OUTPUT_HANDLER_CLEAN | PHP_OUTPUT_HANDLER_FINAL)) !== 0;
 
-            if ($isCut && !$isLastCall && strlen($chunk) < $guardSize && self::isCalledOnlyByPhpCode()) {
+            if ($isCut && !$isLastCall && strlen($chunk) < $guardSize && self::canThrowFromHandler()) {
                 throw new StreamAbortedException();
             }
 
@@ -122,24 +126,14 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
         }
     }
 
-    private static function isCalledOnlyByPhpCode(): bool
+    private static function canThrowFromHandler(): bool
     {
-        $trace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS);
-
-        for ($i = 1; isset($trace[$i]); ++$i) {
-            if (($trace[$i]['class'] ?? '') === self::class && $trace[$i]['function'] === 'convert') {
-                return true;
-            }
-            if (isset($trace[$i]['file'])) {
-                continue;
-            }
-            $caller = $trace[$i + 1] ?? null;
-            if ($caller === null || isset($caller['class']) || !in_array($caller['function'], self::SINGLE_WRITE_FUNCTIONS, true)) {
-                return false;
-            }
+        $trace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3);
+        if (isset($trace[1]['file'])) {
+            return true;
         }
 
-        return false;
+        return !isset($trace[2]['class']) && in_array($trace[2]['function'] ?? '', self::SINGLE_WRITE_FUNCTIONS, true);
     }
 
     private function rethrowUnlessAbort(\Throwable $e): void

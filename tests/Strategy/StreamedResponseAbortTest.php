@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Test\Strategy;
 
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\StreamedResponseStrategy;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 use Symfony\Component\HttpFoundation\EventStreamResponse;
@@ -90,6 +91,8 @@ final class StreamedResponseAbortTest extends TestCase
             }
         }), '1.1'];
 
+        yield from self::indirectResponses();
+
         if (class_exists(StreamedJsonResponse::class)) {
             yield 'StreamedJsonResponse' => [static fn(self $test): StreamedResponse => new StreamedJsonResponse(['rows' => $test->items()]), '1.1'];
         }
@@ -98,6 +101,51 @@ final class StreamedResponseAbortTest extends TestCase
             yield 'server-sent events' => [static fn(self $test): StreamedResponse => new EventStreamResponse(static function () use ($test): iterable {
                 foreach ($test->items() as $item) {
                     yield new ServerEvent($item);
+                }
+            }), '1.1'];
+        }
+    }
+
+    /**
+     * @return iterable<string, array{\Closure(self): StreamedResponse, string}>
+     */
+    private static function indirectResponses(): iterable
+    {
+        yield 'echo in a callback that array_map() calls' => [static fn(self $test): StreamedResponse => new StreamedResponse(static function () use ($test): void {
+            array_map(static function () use ($test): void {
+                foreach ($test->items() as $item) {
+                    echo $item;
+                }
+            }, [null]);
+        }), '1.1'];
+
+        yield 'echo in a Fiber' => [static fn(self $test): StreamedResponse => new StreamedResponse(static function () use ($test): void {
+            (new \Fiber(static function () use ($test): void {
+                foreach ($test->items() as $item) {
+                    echo $item;
+                }
+            }))->start();
+        }), '1.1'];
+
+        if (function_exists('curl_init')) {
+            yield 'echo in CURLOPT_WRITEFUNCTION' => [static fn(self $test): StreamedResponse => new StreamedResponse(static function () use ($test): void {
+                $path = (string) tempnam(sys_get_temp_dir(), 'wmb');
+                file_put_contents($path, str_repeat('x', 16 * 1024 * 1024));
+
+                try {
+                    $curl = curl_init('file://' . $path);
+                    assert($curl !== false);
+                    curl_setopt($curl, CURLOPT_CONNECTTIMEOUT, 5);
+                    curl_setopt($curl, CURLOPT_TIMEOUT, 30);
+                    curl_setopt($curl, CURLOPT_WRITEFUNCTION, static function (\CurlHandle $curl, string $data) use ($test): int {
+                        $test->countItem();
+                        echo $data;
+
+                        return strlen($data);
+                    });
+                    curl_exec($curl);
+                } finally {
+                    unlink($path);
                 }
             }), '1.1'];
         }
@@ -140,14 +188,6 @@ final class StreamedResponseAbortTest extends TestCase
             $file->rewind();
             $file->fpassthru();
         }];
-
-        yield 'output from a callback that a PHP function calls' => [static function ($source): void {
-            array_map(static function () use ($source): void {
-                while (!feof($source)) {
-                    echo fread($source, 65536);
-                }
-            }, [null]);
-        }];
     }
 
     /**
@@ -175,6 +215,43 @@ final class StreamedResponseAbortTest extends TestCase
         $this->assertSame('', substr($output, 0, 100), strlen($output) . ' bytes escaped');
         $this->assertTrue($finished);
         $this->assertLessThan(10, $this->produced);
+        $this->assertCutAndQuiet();
+    }
+
+    public function testDestructorOfAnArgumentOfTheCutCallWritesNothing(): void
+    {
+        $ignoreArgs = (string) ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            $output = $this->convert(new StreamedResponse(function (): void {
+                $this->writeItems();
+            }));
+        } finally {
+            ini_set('zend.exception_ignore_args', $ignoreArgs);
+        }
+
+        $this->assertSame('', $output);
+        $this->assertCutAndQuiet();
+    }
+
+    #[RequiresPhpExtension('zlib')]
+    public function testCompressedCsvExportWritesNothingAfterTheCut(): void
+    {
+        $ignoreArgs = (string) ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            $output = $this->convert(new StreamedResponse(function (): void {
+                $stream = fopen('php://output', 'w');
+                assert($stream !== false);
+                stream_filter_append($stream, 'zlib.deflate', STREAM_FILTER_WRITE);
+                $this->writeCsv($stream);
+            }));
+        } finally {
+            ini_set('zend.exception_ignore_args', $ignoreArgs);
+        }
+
+        $this->assertSame(0, strlen($output), 'Bytes of the response body that escaped');
+        $this->assertLessThan(20, $this->produced);
         $this->assertCutAndQuiet();
     }
 
@@ -310,6 +387,28 @@ final class StreamedResponseAbortTest extends TestCase
 
         $this->assertStringEndsWith("\r\n\r\n4\r\nnext\r\n0\r\n\r\n", $sent);
         $this->assertSame($this->level, ob_get_level());
+    }
+
+    public function countItem(): void
+    {
+        ++$this->produced;
+    }
+
+    private function writeItems(): void
+    {
+        foreach ($this->items() as $item) {
+            echo $item;
+        }
+    }
+
+    /**
+     * @param resource $stream
+     */
+    private function writeCsv($stream): void
+    {
+        foreach ($this->items() as $item) {
+            fputcsv($stream, [base64_encode($item . random_bytes(8192))], ',', '"', '');
+        }
     }
 
     /**

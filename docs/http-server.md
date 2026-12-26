@@ -136,12 +136,19 @@ Your `finally` blocks run.
 Do not catch this error.
 A `catch (\Throwable)` block that continues lets the callback run to the end, and the server drops the output.
 
+The error also stops output from a function that a PHP function calls, for example an `array_map()` callback.
+
 The server cannot safely stop all output.
-A function such as `fpassthru()`, `readfile()`, `passthru()`, `stream_copy_to_stream()` or `curl_exec()` first runs to its end.
-The server drops its output.
+A function such as `fpassthru()`, `readfile()`, `passthru()` or `stream_copy_to_stream()` first runs to its end.
+The same applies to `curl_exec()` when it writes the body itself.
+The server drops the output.
 Your callback then stops at its next `echo`.
-The same applies to output from a function that a PHP function calls, for example an `array_map()` callback.
 If all the output of your callback is of these kinds, the callback runs to its end.
+
+In two rare cases, a part of a cut body can still reach the standard output of the worker.
+The first case is one write that gives more than 4 MB of output through a compression or decompression filter on `php://output`.
+The second case is a `curl_exec()` call that writes the body itself and also prints from a progress callback.
+
 A single chunk of 4 MB or more (or of two times `response_chunk_size`, if that is more) does not stop the callback.
 A later, smaller chunk stops it.
 
