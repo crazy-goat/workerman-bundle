@@ -76,6 +76,9 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         if ($this->isPharPath($rootDirectory)) {
             $this->rootRealPath = rtrim($rootDirectory, '\\/');
         } else {
+            if (trim($rootDirectory) === '') {
+                throw new StaticFileMiddlewareException('Root directory cannot be empty.');
+            }
             $resolved = realpath($rootDirectory);
             if ($resolved === false) {
                 throw new StaticFileMiddlewareException(
