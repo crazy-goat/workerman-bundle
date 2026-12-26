@@ -84,16 +84,17 @@ final readonly class ServerManager
      * @throws ServerStopFailedException
      * @throws InvalidRunOverrideException
      */
-    public function restart(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null, ?\Closure $beforeStop = null): int
+    public function restart(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null): int
     {
         if ($overrides instanceof RunOverrides) {
             $this->assertValidOverrides($overrides);
         }
 
         if ($this->isRunning()) {
-            $this->assertSslContexts($overrides);
-            if ($beforeStop instanceof \Closure) {
-                $beforeStop();
+            try {
+                $this->assertSslContexts($overrides);
+            } catch (\InvalidArgumentException $e) {
+                throw new \InvalidArgumentException($e->getMessage() . ' The running server was not stopped.', 0, $e);
             }
 
             try {

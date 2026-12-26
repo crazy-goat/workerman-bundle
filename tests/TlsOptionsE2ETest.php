@@ -127,7 +127,7 @@ final class TlsOptionsE2ETest extends TestCase
 
         self::assertStringContainsString('SSL CA certificate path must be a regular file', (string) \preg_replace('/\s+/', ' ', $output));
         self::assertStringNotContainsString(self::PASSPHRASE, $output);
-        self::assertStringNotContainsString('stopping', $output);
+        self::assertStringContainsString('The running server was not stopped', (string) \preg_replace('/\s+/', ' ', $output));
         self::assertSame($masterPid, \file_get_contents($this->dir . '/workerman.pid'));
         self::assertNotNull($this->request(null), 'The old server must still answer');
 
@@ -142,7 +142,7 @@ final class TlsOptionsE2ETest extends TestCase
         $cases = [
             'is encrypted' => ['WMB_TLS_PASSPHRASE' => ''],
             'does not open the SSL private key' => ['WMB_TLS_PASSPHRASE' => 'wrong-' . self::PASSPHRASE],
-            'OpenSSL rejects' => ['WMB_TLS_CIPHERS' => 'no-such-cipher'],
+            'OpenSSL rejects "ssl_options.ciphers"' => ['WMB_TLS_CIPHERS' => 'no-such-cipher'],
             'needs "ssl_options.cafile"' => ['WMB_TLS_CAFILE' => ''],
         ];
         $env = $this->env;

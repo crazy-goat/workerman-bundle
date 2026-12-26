@@ -371,9 +371,9 @@ final class ServerWorkerTest extends TestCase
         }
 
         $this->assertSame(
-            ['local_cert' => $certFile, 'local_pk' => $keyFile],
+            ['local_cert' => $certFile, 'local_pk' => $keyFile, 'passphrase' => ''],
             $sslOptions,
-            'The TLS context must contain only the configured certificate and key',
+            'The TLS context must contain only the configured certificate and key, and no passphrase prompt',
         );
         $this->assertArrayNotHasKey(
             'verify_peer',

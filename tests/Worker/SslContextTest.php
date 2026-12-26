@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\Worker;
 
 use CrazyGoat\WorkermanBundle\Test\TlsTestCertificates;
+use CrazyGoat\WorkermanBundle\Util\Wait;
 use CrazyGoat\WorkermanBundle\Worker\SslContext;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -66,7 +67,8 @@ final class SslContextTest extends TestCase
             'ciphers' => '',
         ]));
 
-        self::assertSame(['local_cert', 'local_pk'], \array_keys($context['ssl']));
+        self::assertSame(['local_cert', 'local_pk', 'passphrase'], \array_keys($context['ssl']));
+        self::assertSame('', $context['ssl']['passphrase']);
     }
 
     public function testTheMapCannotChangeTheCertificateOrTheKey(): void
@@ -93,8 +95,9 @@ final class SslContextTest extends TestCase
         yield 'symlinked cafile' => [['cafile' => '{dir}/link.pem'], 'SSL CA certificate path must not be a symlink'];
         yield 'cafile without a certificate' => [['cafile' => '{dir}/no-certificate.pem'], 'not a valid X.509 certificate'];
         yield 'cafile with a broken certificate' => [['cafile' => '{dir}/broken-bundle.pem'], 'not a valid X.509 certificate'];
-        yield 'unknown cipher' => [['ciphers' => 'no-such-cipher'], 'OpenSSL rejects'];
-        yield 'TLS 1.3 suite as a cipher' => [['ciphers' => 'TLS_AES_128_GCM_SHA256'], 'OpenSSL rejects'];
+        yield 'unknown cipher' => [['ciphers' => 'no-such-cipher'], 'OpenSSL rejects "ssl_options.ciphers" "no-such-cipher": no cipher match'];
+        yield 'only a security level' => [['ciphers' => '@SECLEVEL=0'], 'OpenSSL rejects "ssl_options.ciphers" "@SECLEVEL=0": no cipher match'];
+        yield 'TLS 1.3 suite as a cipher' => [['ciphers' => 'TLS_AES_128_GCM_SHA256'], 'no cipher match'];
     }
 
     /**
@@ -119,21 +122,107 @@ final class SslContextTest extends TestCase
         }
     }
 
-    public function testRootChecksTheCaFileForTheUserOfTheWorkers(): void
+    public function testWithoutALocalSocketTheCipherListIsNotChecked(): void
+    {
+        $log = self::$dir . '/error.log';
+        $previous = (string) \ini_set('error_log', $log);
+
+        try {
+            (new \ReflectionMethod(SslContext::class, 'assertOpenSslAcceptsCiphers'))->invoke(null, 'no-such-cipher', 'tcp://192.0.2.1:0');
+        } finally {
+            \ini_set('error_log', $previous);
+        }
+
+        self::assertStringContainsString('"ssl_options.ciphers" is not checked', (string) \file_get_contents($log));
+    }
+
+    public function testAReplacedEncryptedKeyFailsTheHandshakeWithoutAPrompt(): void
+    {
+        $key = self::$dir . '/rotated.key';
+        \copy(self::$dir . '/server.key', $key);
+        $context = SslContext::fromServerConfig($this->server([], 'rotated.key'));
+        \copy(self::$dir . '/server.enc.key', $key);
+
+        $script = <<<'PHP'
+            $server = stream_socket_server('tcp://127.0.0.1:0', context: stream_context_create(json_decode($argv[1], true)));
+            $client = stream_socket_client('tcp://' . stream_socket_get_name($server, false));
+            $peer = stream_socket_accept($server);
+            stream_set_blocking($client, false);
+            stream_set_blocking($peer, false);
+            stream_socket_enable_crypto($client, true, STREAM_CRYPTO_METHOD_TLS_CLIENT);
+            echo @stream_socket_enable_crypto($peer, true, STREAM_CRYPTO_METHOD_TLS_SERVER) === false ? 'refused' : 'accepted';
+            PHP;
+        $process = \proc_open(
+            [\PHP_BINARY, '-r', $script, (string) \json_encode($context)],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+        );
+        self::assertIsResource($process);
+        $ended = Wait::until(static fn(): bool => !\proc_get_status($process)['running'], 10);
+        if (!$ended) {
+            \proc_terminate($process, \SIGKILL);
+        }
+        $output = \stream_get_contents($pipes[1]) . \stream_get_contents($pipes[2]);
+        \proc_close($process);
+
+        self::assertTrue($ended, 'The handshake blocks, on a passphrase prompt');
+        self::assertSame('refused', $output);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function workerFiles(): iterable
+    {
+        yield 'certificate' => ['server.pem', 'certificate'];
+        yield 'private key' => ['server.key', 'private key'];
+        yield 'CA file' => ['ca.pem', 'CA certificate'];
+    }
+
+    #[DataProvider('workerFiles')]
+    public function testRootRefusesAFileThatTheWorkersCannotRead(string $file, string $label): void
+    {
+        $server = $this->rootServer();
+        self::assertArrayHasKey('cafile', SslContext::fromServerConfig($server, 'nobody')['ssl']);
+
+        \chmod(self::$dir . '/' . $file, 0600);
+        try {
+            self::assertArrayHasKey('cafile', SslContext::fromServerConfig($server)['ssl']);
+            $this->expectExceptionMessage(\sprintf('SSL %s file is not readable by the user "nobody"', $label));
+            SslContext::fromServerConfig($server, 'nobody');
+        } finally {
+            \chmod(self::$dir . '/' . $file, 0644);
+        }
+    }
+
+    public function testRootAcceptsARootOnlyFileWhenWorkermanKeepsTheWorkersAsRoot(): void
+    {
+        $server = $this->rootServer();
+        \chmod(self::$dir . '/server.key', 0600);
+
+        try {
+            self::assertArrayHasKey('cafile', SslContext::fromServerConfig($server, 'nobody', 'no-such-group-923')['ssl']);
+            self::assertArrayHasKey('cafile', SslContext::fromServerConfig($server, 'no-such-user-923')['ssl']);
+        } finally {
+            \chmod(self::$dir . '/server.key', 0644);
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function rootServer(): array
     {
         if (!\function_exists('posix_geteuid') || \posix_geteuid() !== 0 || \posix_getpwnam('nobody') === false) {
             self::markTestSkipped('Needs root and the user "nobody".');
         }
 
-        $server = $this->server(['cafile' => self::$dir . '/ca.pem']);
         \chmod(self::$dir, 0755);
-        \chmod(self::$dir . '/ca.pem', 0644);
-        self::assertArrayHasKey('cafile', SslContext::fromServerConfig($server, 'nobody')['ssl']);
+        foreach (['server.pem', 'server.key', 'ca.pem'] as $file) {
+            \chmod(self::$dir . '/' . $file, 0644);
+        }
 
-        \chmod(self::$dir . '/ca.pem', 0600);
-        self::assertArrayHasKey('cafile', SslContext::fromServerConfig($server)['ssl']);
-        $this->expectExceptionMessage('not readable by the user "nobody"');
-        SslContext::fromServerConfig($server, 'nobody');
+        return $this->server(['cafile' => self::$dir . '/ca.pem']);
     }
 
     /**

@@ -62,15 +62,18 @@ final class SslContext
         }
 
         self::assertCertificateAndKey($cert, $key, $passphrase);
+        self::assertReadableByWorkerUser($cert, 'certificate', $user, $group);
+        self::assertReadableByWorkerUser($key, 'private key', $user, $group);
         if ($cafile !== null) {
-            self::assertCaFile($cafile, $user, $group);
+            self::assertCaFile($cafile);
+            self::assertReadableByWorkerUser($cafile, 'CA certificate', $user, $group);
         }
 
         $context = array_filter(
             [
                 'local_cert' => $cert,
                 'local_pk' => $key,
-                'passphrase' => $passphrase,
+                'passphrase' => $passphrase ?? '',
                 'cafile' => $cafile,
                 'verify_peer' => $verifyPeer,
                 'min_proto_version' => $version === null ? null : self::CRYPTO_METHODS[$version],
@@ -80,8 +83,8 @@ final class SslContext
             static fn(mixed $value): bool => $value !== null,
         );
 
-        if ($ciphers !== null || $cafile !== null) {
-            self::assertOpenSslAccepts(array_filter(['ciphers' => $ciphers, 'cafile' => $cafile]));
+        if ($ciphers !== null) {
+            self::assertOpenSslAcceptsCiphers($ciphers);
         }
 
         return ['ssl' => $context];
@@ -150,13 +153,12 @@ final class SslContext
         }
     }
 
-    private static function assertCaFile(string $cafile, ?string $user, ?string $group): void
+    private static function assertCaFile(string $cafile): void
     {
         self::assertNotSymlink($cafile, 'CA certificate');
         self::assertRegularFile($cafile, 'CA certificate');
         self::assertReadable($cafile, 'CA certificate');
         self::assertEveryCertificateParses($cafile);
-        self::assertReadableByWorkerUser($cafile, $user, $group);
     }
 
     private static function assertEveryCertificateParses(string $cafile): void
@@ -219,42 +221,44 @@ final class SslContext
         return $x509;
     }
 
-    private static function assertReadableByWorkerUser(string $path, ?string $user, ?string $group): void
+    /**
+     * @throws \InvalidArgumentException
+     */
+    private static function assertReadableByWorkerUser(string $path, string $label, ?string $user, ?string $group): void
     {
         if ($user === null || $user === '' || posix_geteuid() !== 0) {
             return;
         }
 
         $account = posix_getpwnam($user);
-        if ($account === false || $account['uid'] === 0) {
+        $groupInfo = $group === null || $group === '' ? null : posix_getgrnam($group);
+        if ($account === false || $account['uid'] === 0 || $groupInfo === false) {
             return;
         }
 
-        $groupInfo = $group === null || $group === '' ? false : posix_getgrnam($group);
-        $gid = $groupInfo === false ? $account['gid'] : $groupInfo['gid'];
-
+        $gid = $groupInfo['gid'] ?? $account['gid'];
         $pid = pcntl_fork();
         if ($pid === 0) {
-            $readable = posix_setgid($gid)
-                && posix_initgroups($user, $gid)
+            $unreadable = posix_setgid($gid)
+                && posix_initgroups($account['name'], $gid)
                 && posix_setuid($account['uid'])
-                && is_readable($path);
+                && !is_readable($path);
             pcntl_signal(\SIGTERM, \SIG_DFL);
-            posix_kill(posix_getpid(), $readable ? \SIGKILL : \SIGTERM);
+            posix_kill(posix_getpid(), $unreadable ? \SIGTERM : \SIGKILL);
         }
 
         $status = 0;
-        if ($pid === -1 || pcntl_waitpid($pid, $status) !== $pid || !pcntl_wifsignaled($status) || pcntl_wtermsig($status) !== \SIGKILL) {
+        if ($pid > 0 && pcntl_waitpid($pid, $status) === $pid && pcntl_wifsignaled($status) && pcntl_wtermsig($status) === \SIGTERM) {
             throw new \InvalidArgumentException(
-                sprintf('SSL CA certificate file is not readable by the user "%s" of the workers: %s', $user, $path),
+                sprintf('SSL %s file is not readable by the user "%s" of the workers: %s', $label, $user, $path),
             );
         }
     }
 
     /**
-     * @param array<string, string> $options
+     * @throws \InvalidArgumentException
      */
-    private static function assertOpenSslAccepts(array $options): void
+    private static function assertOpenSslAcceptsCiphers(string $ciphers, string $loopback = 'tcp://127.0.0.1:0'): void
     {
         $warnings = [];
         set_error_handler(static function (int $type, string $message) use (&$warnings): bool {
@@ -264,23 +268,30 @@ final class SslContext
         });
 
         try {
-            $server = stream_socket_server('tcp://127.0.0.1:0');
+            $server = stream_socket_server($loopback);
             $client = $server === false ? false : stream_socket_client(
                 'tcp://' . stream_socket_get_name($server, false),
                 timeout: 5,
-                context: stream_context_create(['ssl' => $options]),
+                context: stream_context_create(['ssl' => ['ciphers' => $ciphers]]),
             );
-            $accepted = $client !== false
-                && stream_set_blocking($client, false)
-                && stream_socket_enable_crypto($client, true, \STREAM_CRYPTO_METHOD_TLS_CLIENT) !== false;
+            $result = $client !== false && stream_set_blocking($client, false)
+                ? stream_socket_enable_crypto($client, true, \STREAM_CRYPTO_METHOD_TLS_CLIENT)
+                : null;
         } finally {
             restore_error_handler();
         }
 
-        if (!$accepted) {
+        if ($result === null) {
+            error_log(sprintf('[WARN] "ssl_options.ciphers" is not checked, no local socket for the check: %s', implode(' ', $warnings)));
+
+            return;
+        }
+
+        if ($result === false) {
             throw new \InvalidArgumentException(sprintf(
-                'OpenSSL rejects "ssl_options.ciphers" or "ssl_options.cafile": %s',
-                implode(' ', $warnings),
+                'OpenSSL rejects "ssl_options.ciphers" "%s": %s',
+                $ciphers,
+                $warnings === [] ? 'no cipher match, the list selects no cipher for TLS 1.2 or older.' : implode(' ', $warnings),
             ));
         }
     }

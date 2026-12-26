@@ -378,7 +378,7 @@ workerman:
 | `cafile` | string | A PEM file with CA certificates. See [client certificates](#client-certificates). |
 | `verify_peer` | bool | `true` requires a client certificate. It needs `cafile`. |
 | `crypto_method` | `TLSv1.2` or `TLSv1.3` | The minimum TLS version. The server refuses older clients. Without it, the OpenSSL configuration of the system decides. |
-| `ciphers` | string | An [OpenSSL cipher list](https://docs.openssl.org/master/man1/openssl-ciphers/) for TLS 1.2 and older. It does not change the TLS 1.3 cipher suites. A list that OpenSSL rejects stops the start. |
+| `ciphers` | string | An [OpenSSL cipher list](https://docs.openssl.org/master/man1/openssl-ciphers/) for TLS 1.2 and older. It does not change the TLS 1.3 cipher suites. A list that OpenSSL rejects stops the start. `@SECLEVEL=0` in the list can turn TLS 1.0 and 1.1 on again, so set `crypto_method` then. |
 | `disable_compression` | bool | Has no effect in practice: OpenSSL 1.1 and newer never compress. |
 
 The server checks `ssl_options` before it starts, and before `restart` stops the old server.
@@ -406,11 +406,27 @@ Know these limits before you use client certificates:
 - **Every** certificate that a CA of `cafile` signed is accepted. A certificate without the "extended key usage" extension is also accepted. Use a CA that signs only your clients.
 - Your application cannot see which client connected. The server does not pass the client certificate to the request.
 - There is no revocation check (CRL or OCSP). To block a client, replace the CA and issue new certificates.
-- If an intermediate CA signs the clients, `cafile` must hold the whole chain up to the root.
+- If an intermediate CA signs the clients, the server needs that certificate. The client can send it, or `cafile` can hold it. `cafile` always needs the root.
 
-The workers read `cafile`, `local_cert` and `local_pk` at each handshake, as the [`user`](configuration.md) of the server.
+### File permissions and replacement
+
+The workers read `cafile`, `local_cert` and `local_pk` again at each handshake, as the [`user`](configuration.md) of the server.
 So these files must be readable by that user.
-When root starts the server, the start fails if that user cannot read `cafile`.
+When root starts the server, the start fails if that user cannot read one of them.
+
+**Nothing checks these files after the start**, and `reload` does not check them.
+A new file takes effect at the next handshake. So a `cafile` with more CAs trusts more clients at once.
+A broken or unreadable file makes every handshake fail, and the server continues to run.
+
+Replace a file in this way:
+
+1. Write the new file in the same directory, with the owner and the mode of the old file.
+2. Check the new file, for example `openssl x509 -in new.pem -noout -subject -enddate`.
+3. Rename it over the old file (`mv new.pem client-ca.pem`). A rename is atomic. Do not use a symbolic link.
+4. Connect to the server and check the answer, for example with `openssl s_client -connect host:8443`.
+
+A certificate and its key are two files. Handshakes between the two renames fail.
+If a new key is encrypted, `passphrase` must open it. Restart the server to change the passphrase.
 
 ### Where the passphrase is stored
 
