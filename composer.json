@@ -54,6 +54,7 @@
         "rector/rector": "2.6.2",
         "symfony/dotenv": "^6.4|^7.0|^8.0",
         "symfony/framework-bundle": "^6.4|^7.0|^8.0",
+        "symfony/lock": "^6.4|^7.0|^8.0",
         "symfony/messenger": "^6.4|^7.0|^8.0",
         "symfony/scheduler": "^6.4|^7.0|^8.0",
         "symfony/stopwatch": "^6.4|^7.0|^8.0",
@@ -69,6 +70,7 @@
         "dragonmantank/cron-expression": "For parse cron expressions",
         "ext-zip": "For workerman:build:bin (unpacking the downloaded SFX archive)",
         "ext-zlib": "For CompressionMiddleware (gzip responses)",
+        "symfony/lock": "For scheduled tasks with a lock that several replicas share",
         "symfony/messenger": "For the Messenger consumers of the workerman.messenger block",
         "symfony/mime": "For MIME type auto-detection in binary file responses"
     },
