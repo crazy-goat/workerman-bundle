@@ -12,8 +12,11 @@ use CrazyGoat\WorkermanBundle\Util\ProcStatParser;
  */
 final readonly class Predecessor
 {
+    private int $processGroup;
+
     public function __construct(public HandoverState $state)
     {
+        $this->processGroup = (int) posix_getpgid($state->pid);
     }
 
     public function isMasterAlive(): bool
@@ -29,9 +32,9 @@ final readonly class Predecessor
     public function workerPids(): array
     {
         $pids = [];
-        foreach ($this->state->processGroup > 1 ? (glob('/proc/[0-9]*', \GLOB_ONLYDIR) ?: []) : [] as $directory) {
+        foreach ($this->processGroup > 1 ? (glob('/proc/[0-9]*', \GLOB_ONLYDIR) ?: []) : [] as $directory) {
             $pid = (int) basename($directory);
-            if ((int) ($this->fields($pid)[2] ?? 0) !== $this->state->processGroup) {
+            if ((int) ($this->fields($pid)[2] ?? 0) !== $this->processGroup) {
                 continue;
             }
 

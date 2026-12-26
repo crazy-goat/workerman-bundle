@@ -267,7 +267,8 @@ then the command kills it and ends with exit code 1. The old server keeps runnin
   The lock ends with the process of the restart, so a killed command does not block them.
 - `systemctl`, `kill` and other signals still work. If the old master stops or dies during the wait,
   the command cancels the switch, stops the new server, and says what happened to the old one.
-- If you kill the command after the switch, the new master stops the old server by itself.
+- If you press Ctrl+C or send `SIGTERM` to the command before the switch, it stops the new server and ends with exit code 1.
+- If you stop or kill the command after the switch, the new master stops the old server by itself.
 - If the new master dies directly after the switch, the command ends with exit code 1.
 - A master that is killed with `SIGKILL` leaves its workers running. This is true for every master, not only here.
   They still answer on the port, but `stop` and `status` do not see them.
@@ -292,7 +293,8 @@ A connection that completes between these two steps is reset, unless `net.ipv4.t
 With `1`, Linux moves it to another worker. The command prints a warning when the value is not `1`.
 In Docker, set it with `--sysctl net.ipv4.tcp_migrate_req=1`.
 
-In load tests with many parallel clients, up to about 40 requests in a million failed with `0`, and none with `1`.
+In load tests with many parallel clients, up to about 40 requests in a million failed with `0`.
+With `1`, 38 of 39 runs had no failure. One keep-alive run had 32 failures, one for each client. The cause is not known.
 This is a measurement, not a proof. A request that runs longer than `graceful_stop_timeout` is still cut.
 A client that reuses an idle keep-alive connection can meet the moment when the server closes it, as with any restart or keep-alive timeout.
 Pipelined requests after the first answer with `Connection: close` get no answer.

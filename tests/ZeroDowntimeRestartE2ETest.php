@@ -168,6 +168,45 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         self::assertSame('1', $this->body());
         self::assertStringNotContainsString('hands over', (string) \file_get_contents($this->dir . '/workerman.log'));
         self::assertSame(0600, \fileperms($this->dir . '/workerman.pid.handover') & 0777);
+
+        $foreign = \proc_open([\PHP_BINARY, '-r', 'sleep(60);'], [], $pipes);
+        self::assertIsResource($foreign);
+        \file_put_contents($this->dir . '/workerman.pid', (string) \proc_get_status($foreign)['pid']);
+        \posix_kill($master, \SIGURG);
+        \usleep(1_500_000);
+        \file_put_contents($this->dir . '/workerman.pid', (string) $master);
+        \proc_terminate($foreign, \SIGKILL);
+        \proc_close($foreign);
+
+        self::assertSame('1', $this->body());
+        self::assertStringNotContainsString('hands over', (string) \file_get_contents($this->dir . '/workerman.log'));
+    }
+
+    public function testAnInterruptedCommandStopsTheNewServer(): void
+    {
+        $this->requireLinux();
+        $this->startServer();
+        $master = $this->masterPid();
+        $processes = $this->countProcesses();
+
+        foreach ([\SIGINT, \SIGTERM] as $signal) {
+            $restart = $this->startRestart('2', ['WMB_ZDT_BOOT' => 'hang']);
+            \usleep(500_000);
+            \proc_terminate($restart, $signal);
+            $status = ['running' => true, 'exitcode' => -1];
+            self::assertTrue(Wait::until(static function () use ($restart, &$status): bool {
+                $status = \proc_get_status($restart);
+
+                return !$status['running'];
+            }, 20));
+
+            $output = (string) \preg_replace('/\s+/', ' ', (string) \file_get_contents($this->dir . '/restart.log'));
+            self::assertSame(1, $status['exitcode'], $output);
+            self::assertStringContainsString('The restart was interrupted. The old server keeps running.', $output);
+            self::assertSame($master, $this->masterPid());
+            self::assertSame('1', $this->body());
+            self::assertTrue(Wait::until(fn(): bool => $this->countProcesses() === $processes, 10), 'Nothing of the new server may stay');
+        }
     }
 
     public function testCommandsAreRefusedAndOtherAddressesToo(): void
@@ -222,6 +261,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
 
         $restart = $this->startRestart('2');
         $this->waitForSwitch($master);
+        self::assertTrue(Wait::until(fn(): bool => \str_contains((string) \file_get_contents($this->dir . '/workerman.log'), 'hands over to the new master'), 10));
         self::assertStringContainsStringIgnoringCase('Connection: close', $this->send($socket, '/release'), 'A draining worker closes the connection');
         \posix_kill($master, \SIGKILL);
         self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($restart)['running'], 30));

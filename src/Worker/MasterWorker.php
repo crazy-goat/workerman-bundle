@@ -116,7 +116,7 @@ final class MasterWorker extends Worker
         }
 
         $successor = self::pidInFile();
-        if ($successor <= 0 || $successor === self::$masterPid || !\posix_kill($successor, 0)) {
+        if ($successor <= 0 || $successor === self::$masterPid || !\posix_kill($successor, 0) || !HandoverState::of(self::$pidFile, $successor) instanceof HandoverState) {
             self::log('Ignored SIGURG: no new master took over');
 
             return;

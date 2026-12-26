@@ -18,6 +18,8 @@ final class ZeroDowntimeRestart
 
     private ?HandoverState $successor = null;
 
+    private bool $interrupted = false;
+
     /** @var array<string, array<string, true>> */
     private array $slots = ['booted' => [], 'listening' => []];
 
@@ -78,6 +80,7 @@ final class ZeroDowntimeRestart
 
         fclose($successorChannel);
         stream_set_blocking($channel, false);
+        $handlers = $this->catchInterrupts();
 
         try {
             $deadline = microtime(true) + $this->readyTimeout;
@@ -88,13 +91,47 @@ final class ZeroDowntimeRestart
         } catch (ZeroDowntimeRestartException $e) {
             $this->killSuccessor($child);
 
-            throw new ZeroDowntimeRestartException($e->getMessage() . $this->oldServer(), 0, $e);
+            pcntl_signal_dispatch();
+            $reason = $this->interrupted ? 'The restart was interrupted.' : $e->getMessage();
+
+            throw new ZeroDowntimeRestartException($reason . $this->oldServer(), 0, $e);
         } finally {
+            foreach ($handlers as $signal => $handler) {
+                pcntl_signal($signal, $handler);
+            }
+
             pcntl_waitpid($child, $status, \WNOHANG);
         }
 
         $this->stopPredecessor();
         flock($lock, LOCK_UN);
+    }
+
+    /**
+     * @return array<int, callable|int>
+     */
+    private function catchInterrupts(): array
+    {
+        $previous = [];
+        foreach ([\SIGINT, \SIGTERM] as $signal) {
+            $previous[$signal] = pcntl_signal_get_handler($signal);
+            pcntl_signal($signal, function (): void {
+                $this->interrupted = true;
+            });
+        }
+
+        return $previous;
+    }
+
+    /**
+     * @throws ZeroDowntimeRestartException
+     */
+    private function assertNotInterrupted(): void
+    {
+        pcntl_signal_dispatch();
+        if ($this->interrupted) {
+            throw new ZeroDowntimeRestartException('The restart was interrupted.');
+        }
     }
 
     private function oldServer(): string
@@ -105,7 +142,7 @@ final class ZeroDowntimeRestart
 
         return $this->predecessor->workerPids() === []
             ? ' The old server was stopped during the restart.'
-            : ' The old master was killed during the restart, but its workers still run: stop them by hand.';
+            : ' The old master was killed during the restart, but its workers still run: kill them by hand: ps -ef | grep \'WorkerMan: worker process\', then kill.';
     }
 
     /**
@@ -131,6 +168,7 @@ final class ZeroDowntimeRestart
     private function waitFor(mixed $channel, string $step, float $deadline): void
     {
         while (!$this->successor instanceof HandoverState || \count($this->slots[$step]) < $this->successor->slots) {
+            $this->assertNotInterrupted();
             $left = $deadline - microtime(true);
             if ($left <= 0) {
                 throw new ZeroDowntimeRestartException(sprintf(
@@ -188,6 +226,7 @@ final class ZeroDowntimeRestart
             throw new ZeroDowntimeRestartException('The new server ended before the switch.');
         }
 
+        $this->assertNotInterrupted();
         clearstatcache(true);
         if (!$this->predecessor->isMasterAlive() || (int) @file_get_contents($this->pidFile) !== $this->predecessor->state->pid) {
             throw new ZeroDowntimeRestartException('The switch is cancelled and the new server is stopped.');
