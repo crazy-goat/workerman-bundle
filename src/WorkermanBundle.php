@@ -49,6 +49,7 @@ final class WorkermanBundle extends AbstractBundle
      *     event_loop?: string|null,
      *     pid_file?: string,
      *     log_file?: string,
+     *     log_file_max_size?: int|null,
      *     stdout_file?: string,
      *     max_package_size?: int,
      *     connection_timeout?: int,
