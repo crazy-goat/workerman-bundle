@@ -148,7 +148,72 @@ workerman:
 | `servers[].access_log.path` | string or null | `null` | The file of the [access log](access-log.md). `php://stdout` and `php://stderr` work in the foreground. `null` turns the log off. `access_log: /path` is the short form. |
 | `servers[].access_log.health_checks` | bool | `true` | Logs the requests that `health_check` answers. |
 | `servers[].early_hints` | bool | `false` | Sends `103 Early Hints` when a controller calls `sendEarlyHints()`. Check your proxy first. See [http-server.md](http-server.md#early-hints-103). |
+| `servers[].max_execution_time` | int, seconds, minimum 0 | `0` | The longest time for one request. `0` means no limit. See [Max execution time](#max-execution-time). |
 | `servers[].middlewares` | list of service IDs | `[]` | The middlewares of this server. The first one is the outermost. See [middlewares.md](middlewares.md). |
+
+## Max execution time
+
+`servers[].max_execution_time` stops a request that takes too long, so that it does not block its worker forever.
+It is off by default. It needs the `pcntl` functions. Without them, the worker writes a `[WARN]` line and has no limit.
+
+```yaml
+workerman:
+  servers:
+    - name: web
+      listen: http://0.0.0.0:8080
+      max_execution_time: 30
+```
+
+The time is wall-clock time in whole seconds. It covers the middlewares, the controller, a streamed response and `kernel.terminate`.
+
+When the time is over, the worker does these steps:
+
+1. It writes one `[ERROR]` line to the Workerman log file. The line has the server name, the method, the path without the query string and a short stack trace.
+2. It answers `503 Service Unavailable` with `Connection: close`. If a part of the response was sent (also a `103 Early Hints`), it only closes the connection.
+3. It tries for up to one second to write the responses that wait in a send buffer.
+4. It exits, and the master starts a new worker.
+
+The log line contains the path. Do not put secrets, such as reset or invite tokens, in a path.
+
+The limit throws no exception, so `catch (\Throwable $e)` cannot stop it. `finally` blocks do not run.
+`WorkerStoppingEvent` is not sent and the kernel is not shut down. Shutdown functions and destructors run.
+If they take more than 5 seconds, the system kills the worker.
+Workerman also writes a `process terminated` line.
+
+### Restart delay after an expiry
+
+An expiry counts for the [restart delay](#restart), when `restart.delay` is above `0`.
+A worker that ran at least `restart.healthy_after` seconds starts again at once.
+A worker that expires sooner after its start waits `delay` seconds, and the wait doubles after each such expiry.
+With `restart.delay: 0`, the new worker starts at once. Then a server where each request hangs starts a new worker about once in each limit period.
+
+### Other requests
+
+One worker handles one request at a time, so the other requests of this worker wait behind the slow one. When the worker exits:
+
+- Its other connections are closed. A client that sent a request there gets no answer, not a `503`.
+  In a test with 10 clients, one worker and a limit of 1 second, 60 requests gave 12 expiries (`503`) and 12 more requests without any answer.
+- Requests after the slow one on the same connection (pipelining) get no answer.
+- With `reuse_port: true`, connections that wait in the queue of this worker are lost too.
+
+Set `processes` above 1, so that other workers can answer in the meantime.
+
+### What the limit cannot stop
+
+PHP can act only when it has control.
+
+- PHP code, `sleep()`, `usleep()`, `stream_select()` and `flock()` end at the limit.
+- A read from a socket or an HTTP stream, `curl_exec()`, a SQLite lock wait and `shell_exec()` end only when the call itself returns.
+  The limit acts after that. Many database and Redis clients read from a socket in this way.
+- If such a call ends with an exception after the time is over, PHP drops the signal.
+  This happens, for example, when the busy timeout of SQLite ends and PDO throws.
+  The bundle then acts when the request ends: it writes the line, sends the response of the application in full and stops the worker.
+  This stop is a normal one, so `WorkerStoppingEvent` is sent and the kernel is shut down.
+  Code that catches the exception and never ends is not stopped.
+- So set a timeout on each network and database call. A call without a timeout can still block the worker forever.
+
+Do not use `pcntl_alarm()`, `SIGALRM` or `pcntl_async_signals()` in a request when this option is on. They replace or turn off the limit.
+Stop and reload act as without this option. A call that does not return to PHP is killed when [`stop_timeout`](#top-level-keys) ends.
 
 ## warm
 
@@ -336,6 +401,11 @@ workerman:
 | `reload_strategy.memory.limit` | int, bytes | `134217728` (128 MB) | The memory limit. The bundle measures PHP memory with `memory_get_usage()`. This is not the memory that `top` shows. |
 | `reload_strategy.memory.gc_limit` | int, bytes | `100663296` (96 MB) | Above this memory, the worker runs `gc_collect_cycles()` to free memory. |
 | `reload_strategy.memory.gc_cooldown` | int, seconds | `60` | The minimum time between two garbage collections. |
+| `reload_strategy.ttl.active` | bool | `false` | Reload the worker after a time, also without requests. See [ttl](reload-strategies.md#ttl). |
+| `reload_strategy.ttl.seconds` | int, seconds, minimum 1 | `3600` | The time from the start of a worker to its reload. |
+| `reload_strategy.ttl.jitter` | int, seconds, minimum 0 | `0` | Each worker adds a random time from 0 to this value. |
+| `reload_strategy.idle_ttl.active` | bool | `false` | Reload a worker that had no request for a time. See [idle_ttl](reload-strategies.md#idle_ttl). |
+| `reload_strategy.idle_ttl.seconds` | int, seconds, minimum 1 | `600` | The time without a request after which the worker reloads. |
 
 ## build
 

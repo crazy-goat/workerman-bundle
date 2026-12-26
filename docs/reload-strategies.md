@@ -16,6 +16,8 @@ The config keys and their defaults are in the [configuration reference](configur
 | `exception` | Reloads the worker after a request that threw an error. | In `prod`. It is on by default. |
 | `max_requests` | Reloads the worker after about N requests. | In `prod`, as a safety net against memory leaks and stale state. |
 | `memory` | Reloads the worker when it uses too much memory. | In `prod`, to stop a worker before the system kills it. |
+| `ttl` | Reloads the worker after a time. | To give each worker a maximum age. |
+| `idle_ttl` | Reloads a worker that had no request for a time. | To free the state of a worker after a quiet period. |
 | `file_monitor` | Reloads all workers when a file changes. | In `dev` only. |
 | `always` | Reloads the worker after each request. | To test, or when each request needs a clean worker. It is slow. |
 
@@ -47,6 +49,7 @@ when@prod:
 The server asks each strategy after it has sent the response and finished the request.
 If one says yes, the worker reloads itself.
 The next request goes to another worker.
+`ttl` and `idle_ttl` do not wait for a request. A timer in the HTTP worker checks them.
 Scheduler and supervisor processes do not use these strategies.
 
 ## exception
@@ -90,6 +93,53 @@ workerman:
       gc_limit: 201326592    # 192 MB
       gc_cooldown: 180       # at least 3 minutes between two collections
 ```
+
+## ttl
+
+The worker reloads `seconds` seconds after its start, also when it has no request.
+With `jitter`, each worker adds its own random time from 0 to `jitter` seconds.
+So the workers do not reload together. A new worker picks a new time from its own start, so the jitter does not add up.
+
+```yaml
+workerman:
+  reload_strategy:
+    ttl:
+      active: true
+      seconds: 3600
+      jitter: 300
+```
+
+The timer runs about one time each second, so the reload can be about one second late.
+It never stops a request: the event loop runs the timer only between two requests.
+It also waits while a response is not fully sent, for example a large file to a slow client.
+A client that reads slowly but steadily delays the reload until it has the whole response.
+A client that stops reading is closed after `keepalive_timeout` seconds (default 30), or about two times that on a keep-alive connection.
+Its response is then cut, and the worker reloads.
+
+## idle_ttl
+
+The worker reloads when it had no request for `seconds` seconds.
+The time starts at the end of the last request.
+A worker that never had a request does not reload, so new workers do not restart again and again.
+
+```yaml
+workerman:
+  reload_strategy:
+    idle_ttl:
+      active: true
+      seconds: 600
+```
+
+Both strategies accept `%env(int:NAME)%` for their numbers. Use the `int:` processor.
+With a missing variable or a value that is not an integer, the server does not start.
+With a number out of range, the server starts, but each worker fails at its start.
+
+### Connections at a reload
+
+A `ttl` or `idle_ttl` reload closes connections as the `reload` command does.
+It closes idle keep-alive connections, and also a new connection that has not sent its request yet.
+That client gets no answer. A load balancer that opens connections before it needs them can then report an error.
+Let it send such a request again, or run more than one worker.
 
 ## file_monitor
 
@@ -207,6 +257,7 @@ final class MaxAgeRebootStrategy implements RebootStrategyInterface
 
 Your code can reload the worker with `Utils::reload()`.
 The command `bin/console workerman:server reload` reloads all workers.
+A reload also closes a connection that has not sent its request yet. That client gets no answer.
 See [commands.md](commands.md#reload-from-your-code).
 
 ## See also

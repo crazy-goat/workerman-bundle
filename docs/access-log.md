@@ -91,7 +91,7 @@ These requests have no line:
 
 - Requests that Workerman rejects before your app, for example a wrong request line (400) or a body that is too big (413).
 - Connections that the PROXY protocol check closes.
-- A request that ends the worker, for example with `exit()` or a fatal error.
+- A request that ends the worker, for example with `exit()` or a fatal error, or a request that the [`max_execution_time`](configuration.md#max-execution-time) limit stops. The limit writes its own line to `log_file`.
 
 ## Where the log goes
 
