@@ -24,6 +24,26 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.35
+
+### Doctrine transactions end with the request
+
+This applies to applications with `doctrine/doctrine-bundle`.
+The bundle now rolls back a transaction that an HTTP request left open, and writes a warning to the log.
+Before, the transaction stayed open for the next request of the same worker.
+
+An open connection also gets one short query before a request, at most every 30 seconds.
+
+To get the old behavior, turn the integration off:
+
+```yaml
+workerman:
+    integrations:
+        doctrine: false
+```
+
+See [docs/configuration.md#doctrine](docs/configuration.md#doctrine).
+
 ## Upgrading to 0.34
 
 ### An unusable user or group stops the start
