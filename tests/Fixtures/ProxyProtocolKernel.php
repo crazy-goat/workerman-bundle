@@ -61,7 +61,7 @@ final class ProxyProtocolKernel extends Kernel
             'pid_file' => $this->runtimeDir . '/workerman.pid',
             'log_file' => $this->runtimeDir . '/workerman.log',
             'stdout_file' => $this->runtimeDir . '/stdout.log',
-            'connection_timeout' => 2,
+            'connection_timeout' => (int) \getenv('WMB_PROXY_CONNECTION_TIMEOUT'),
             'keepalive_timeout' => 30,
             'servers' => [[
                 'name' => 'behind-lb',

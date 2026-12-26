@@ -63,6 +63,29 @@ final class ProxyProtocol
         )), $serverName);
     }
 
+    /**
+     * @return list<string>
+     */
+    public static function startWarnings(mixed $config, mixed $connectionTimeout, string $serverName): array
+    {
+        if (!\is_array($config) || !($config['enabled'] ?? false)) {
+            return [];
+        }
+
+        $warnings = [];
+        if ($connectionTimeout === 0) {
+            $warnings[] = sprintf('[WARN] The server "%s" uses "proxy_protocol" with "connection_timeout: 0": a connection that does not finish its header stays open without limit.', $serverName);
+        }
+
+        foreach (\is_array($config['trusted_sources'] ?? null) ? $config['trusted_sources'] : [] as $source) {
+            if (\is_string($source) && str_ends_with($source, '/0')) {
+                $warnings[] = sprintf('[WARN] The server "%s" has "%s" in "proxy_protocol.trusted_sources": every client of this address family can choose its own address.', $serverName, $source);
+            }
+        }
+
+        return $warnings;
+    }
+
     public function accept(TcpConnection $connection): void
     {
         if (!$this->isTrusted($connection->getRemoteIp())) {

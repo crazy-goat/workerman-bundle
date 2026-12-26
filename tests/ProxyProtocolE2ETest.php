@@ -29,6 +29,8 @@ final class ProxyProtocolE2ETest extends TestCase
 
     private string $address = '';
 
+    private int $connectionTimeout = 2;
+
     /** @var resource|null */
     private $server;
 
@@ -213,6 +215,41 @@ final class ProxyProtocolE2ETest extends TestCase
         self::assertSame('203.0.113.7', $this->whoami($client)['address']);
     }
 
+    public function testWithoutAConnectionTimeoutAHeaderCanBeFinishedLaterAndTheStartWarns(): void
+    {
+        $this->connectionTimeout = 0;
+        $this->start();
+        $client = $this->connect();
+        $this->write($client, 'PROXY TCP4 ');
+        \sleep(4);
+        $this->write($client, "203.0.113.7 10.0.0.1 51234 80\r\n" . self::REQUEST);
+
+        self::assertSame('203.0.113.7', $this->whoami($client)['address']);
+        self::assertStringContainsString('with "connection_timeout: 0"', (string) \file_get_contents($this->dir . '/workerman.log'));
+    }
+
+    public function testTheConnectionsCommandShowsTheClientAddress(): void
+    {
+        $this->start();
+        $client = $this->connect();
+        $this->write($client, self::V1 . self::REQUEST);
+        $this->whoami($client);
+
+        $process = \proc_open(
+            [\PHP_BINARY, self::APP, 'connections'],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            null,
+            $this->environment('http://' . \substr($this->address, \strlen('tcp://')), '1', '127.0.0.1'),
+        );
+        self::assertIsResource($process);
+        $output = (string) \stream_get_contents($pipes[1]);
+        \fclose($pipes[1]);
+        \proc_close($process);
+
+        self::assertStringContainsString('203.0.113.7:51234', $output);
+    }
+
     public function testAGracefulStopEndsWhenAHeaderIsUnfinished(): void
     {
         $this->start();
@@ -338,6 +375,7 @@ final class ProxyProtocolE2ETest extends TestCase
             'WMB_PROXY_LISTEN' => $listen,
             'WMB_PROXY_ENABLED' => $enabled,
             'WMB_PROXY_TRUSTED' => $trusted,
+            'WMB_PROXY_CONNECTION_TIMEOUT' => (string) $this->connectionTimeout,
         ];
     }
 

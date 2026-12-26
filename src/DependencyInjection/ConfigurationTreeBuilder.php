@@ -259,7 +259,7 @@ final readonly class ConfigurationTreeBuilder
                             ->defaultNull()
                             ->end()
                         ->arrayNode('proxy_protocol')
-                            ->info('Read the PROXY protocol header (v1 and v2) that a TCP load balancer sends before the request. Only for http://. See docs/reverse-proxy.md#proxy-protocol.')
+                            ->info('Read the PROXY protocol header (v1 and v2) that a TCP load balancer sends before the request. Only for http://. See docs/http-server.md#proxy-protocol.')
                             ->canBeEnabled()
                             ->children()
                                 ->variableNode('trusted_sources')

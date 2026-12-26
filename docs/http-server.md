@@ -323,8 +323,16 @@ backend app
 Use `send-proxy` instead of `send-proxy-v2` for version 1.
 In nginx, the `stream` module sends version 1 with `proxy_protocol on;`.
 
-To test the server without a load balancer, add the address of your machine to `trusted_sources` and run `curl --haproxy-protocol http://127.0.0.1:8080/`.
-Remove the entry after the test.
+To test the server without a load balancer, add `127.0.0.1` to `trusted_sources` and add the route from [Check your setup](reverse-proxy.md#check-your-setup).
+Then send the header and a request yourself, on the host of the server:
+
+```
+printf 'PROXY TCP4 203.0.113.7 127.0.0.1 51234 8080\r\nGET /whoami HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' | nc 127.0.0.1 8080
+```
+
+`client_ip` in the answer must be `203.0.113.7`.
+`curl --haproxy-protocol` cannot show this, because it sends your own address in the header.
+Remove the entry and the route after the test.
 
 ### What the application sees
 
@@ -346,12 +354,41 @@ Symfony compares `trusted_proxies` with `REMOTE_ADDR`, and this is now the addre
 - With an HTTP proxy before the load balancer (for example a CDN), list the addresses of that HTTP proxy. Symfony then reads `X-Forwarded-*` only when the header gives such an address.
 - Do not use the value `REMOTE_ADDR`. It trusts each client, so each client can send its own `X-Forwarded-For`.
 
+### Scheme and host when you turn the option on
+
+An entry of `trusted_proxies` for your TCP load balancer no longer matches, because `REMOTE_ADDR` is now the client.
+Symfony then ignores `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port` from it.
+Without a new setting, `isSecure()`, generated URLs and secure cookies can change.
+
+- A load balancer that passes the bytes on sends the `Host` header of the client. Check [trusted hosts](reverse-proxy.md#trusted-hosts).
+- If the load balancer ends TLS, and only TLS clients can reach it, mark each request as HTTPS:
+
+```php
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+use Symfony\Component\HttpKernel\Event\RequestEvent;
+
+#[AsEventListener(priority: 4096)]
+final class HttpsBehindLoadBalancer
+{
+    public function __invoke(RequestEvent $event): void
+    {
+        $event->getRequest()->server->set('HTTPS', 'on');
+    }
+}
+```
+
+The listener applies to all servers of the application. If another server takes plain HTTP, check `SERVER_PORT` in the listener.
+
+- If the load balancer is an HTTP proxy that sets `X-Forwarded-*`, do not use `proxy_protocol`. Use [trusted proxies](reverse-proxy.md#trusted-proxies).
+
 ### Rules
 
 - The option works only with `http://`. With `https://` or `http+unix://`, the server does not start. The load balancer can end TLS and send plain HTTP with the header.
 - The header is read once, before the first request. All requests of a keep-alive connection have the same address. A second header is a bad request (400).
 - The server closes a connection at once, without an HTTP answer, when the peer is not trusted or the header is wrong or missing. It writes at most one warning in 10 seconds per worker to the log, with the number of the other closed connections.
-- `connection_timeout` starts when the server accepts the connection, so it also closes a connection with an incomplete header. With `connection_timeout: 0`, such a connection stays open.
+- A connection that waits for its header uses a slot of [`max_connections`](#connection-limit). A load balancer sends the header directly after the connect, so only a host in `trusted_sources` can leave it unfinished.
+- `connection_timeout` starts when the server accepts the connection, so it closes a connection with an incomplete header. With `connection_timeout: 0`, such a connection can stay open without limit. Do not use `proxy_protocol` with `connection_timeout: 0`; `start` and `restart` write a warning to the log file.
+- A range with the prefix `0` (`0.0.0.0/0` or `::/0`) is allowed, but each client of that address family can then choose its address. `start` and `restart` write a warning to the log file.
 - A version 2 header can have at most 4096 bytes after its first 16 bytes. The bundle skips the TLV fields, and does not check their checksum.
 
 ## Files and streamed responses
