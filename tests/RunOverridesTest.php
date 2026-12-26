@@ -6,8 +6,10 @@ namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\Command\WorkermanCommand;
 use CrazyGoat\WorkermanBundle\ConfigLoader;
+use CrazyGoat\WorkermanBundle\DependencyInjection\RequestHandlerCompilerPass;
 use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
+use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\ProcessInspector;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\RebootStrategyInterface;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\StackRebootStrategy;
@@ -21,6 +23,7 @@ use Symfony\Component\Config\Definition\Configuration;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\HttpKernel\KernelInterface;
 
 /**
@@ -101,6 +104,9 @@ final class RunOverridesTest extends TestCase
         yield 'fraction processes' => ['processes', '1.5', '1.5'];
         yield 'zero max requests' => ['requests', '0', 0];
         yield 'empty max requests' => ['requests', '', ''];
+        yield 'plus sign' => ['processes', '+2', '+2'];
+        yield 'leading space' => ['processes', ' 2', ' 2'];
+        yield 'leading zero' => ['requests', '02', '02'];
     }
 
     #[DataProvider('invalidNumbers')]
@@ -126,11 +132,75 @@ final class RunOverridesTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string}>
+     */
+    public static function invalidAddresses(): iterable
+    {
+        foreach (['http://127.0.0.1', 'http://127.0.0.1:0', 'http://127.0.0.1:65536', 'http://127.0.0.1:abc', 'https://:443', 'http://127.0.0.1:80/', 'http://a b:80'] as $listen) {
+            yield $listen => [$listen];
+        }
+    }
+
+    #[DataProvider('invalidAddresses')]
+    public function testListenNeedsAHostAndAPort(string $listen): void
+    {
+        $this->expectException(InvalidRunOverrideException::class);
+        $this->expectExceptionMessage('Invalid listen address "' . $listen . '"');
+
+        (new RunOverrides($listen, server: 'web'))->applyTo(self::CONFIG);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function validAddresses(): iterable
+    {
+        foreach (['http://0.0.0.0:1', 'http://localhost:65535', 'http://my_host.example-1.com:80', 'http://[::1]:8080', 'http://::1:8080', 'http+unix:///run/app.sock'] as $listen) {
+            yield $listen => [$listen];
+        }
+    }
+
+    #[DataProvider('validAddresses')]
+    public function testAcceptsAListenAddress(string $listen): void
+    {
+        $config = (new RunOverrides($listen, server: 'web'))->applyTo(self::CONFIG);
+
+        self::assertSame($listen, $config['servers'][0]['listen']);
+    }
+
+    public function testHttpsNeedsACertificate(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('requires "local_cert"');
+
+        (new RunOverrides('https://127.0.0.1:443', server: 'web'))->applyTo(self::CONFIG);
+    }
+
+    public function testCompilerPassMarksACustomRequestHandler(): void
+    {
+        foreach ([HttpRequestHandler::class => false, \stdClass::class => true] as $class => $custom) {
+            $container = new ContainerBuilder();
+            $container->register('workerman.http_request_handler', $class);
+            $container->register('workerman.config_loader', ConfigLoader::class)->addMethodCall('setWorkermanConfig', [[]]);
+
+            (new RequestHandlerCompilerPass())->process($container);
+
+            self::assertSame(
+                [['setWorkermanConfig', [['custom_request_handler' => $custom]]]],
+                $container->getDefinition('workerman.config_loader')->getMethodCalls(),
+            );
+        }
+    }
+
+    /**
      * @return iterable<string, array{array<string, mixed>, string}>
      */
     public static function rejectedCommands(): iterable
     {
         yield 'two servers without a name' => [['action' => 'start', '--processes' => '2'], 'Add "--server=<name>"'];
+        yield 'bad number' => [['action' => 'start', '--processes' => '0', '--server' => 'web'], 'too small'];
+        yield 'bad scheme' => [['action' => 'restart', '--listen' => 'ws://127.0.0.1:1', '--server' => 'web'], 'WebSocket listeners'];
+        yield 'name with max requests' => [['action' => 'start', '--max-requests' => '5', '--server' => 'web'], 'applies to all HTTP servers'];
         yield 'restart with an unknown name' => [['action' => 'restart', '--processes' => '2', '--server' => 'api'], 'There is no server "api"'];
         foreach (['stop', 'reload', 'status', 'connections'] as $action) {
             yield $action => [['action' => $action, '--max-requests' => '5'], 'work only with start and restart'];

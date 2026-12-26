@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
+use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
+use CrazyGoat\WorkermanBundle\Worker\SslContext;
+use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
 use Symfony\Component\Config\Definition\Configuration;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Processor;
@@ -27,13 +30,19 @@ final readonly class RunOverrides
      * @throws InvalidRunOverrideException
      * @throws InvalidConfigurationException
      * @throws UnsupportedListenSchemeException
+     * @throws UnixSocketException
+     * @throws \InvalidArgumentException
      */
     public function applyTo(array $config): array
     {
         if ($this->listen !== null || $this->processes !== null) {
             $config = $this->applyToServer($config);
         } elseif ($this->server !== null) {
-            throw new InvalidRunOverrideException('The "--server" option needs "--listen" or "--processes".');
+            throw new InvalidRunOverrideException('The "--server" option needs "--listen" or "--processes". "--max-requests" applies to all HTTP servers, so you cannot limit it to one server.');
+        }
+
+        if ($this->maxRequests !== null && ($config['custom_request_handler'] ?? false) === true) {
+            throw new InvalidRunOverrideException('"--max-requests" has no effect in this application, because the service "workerman.http_request_handler" is replaced or decorated. Set "reload_strategy.max_requests" in the YAML config.');
         }
 
         return $this->maxRequests !== null ? $this->applyMaxRequests($config, $this->maxRequests) : $config;
@@ -51,7 +60,7 @@ final readonly class RunOverrides
         \assert(\is_array($server));
 
         if ($this->listen !== null) {
-            ListenScheme::fromListen($this->listen);
+            $this->assertListenAddress($this->listen);
             $server['listen'] = $this->listen;
         }
 
@@ -63,10 +72,38 @@ final readonly class RunOverrides
             $server['processes'] = $processed['servers'][$index]['processes'];
         }
 
+        $this->assertServerCanListen($server);
         $servers[$index] = $server;
         $config['servers'] = $servers;
 
         return $config;
+    }
+
+    private function assertListenAddress(string $listen): void
+    {
+        if (ListenScheme::fromListen($listen) === ListenScheme::HttpUnix) {
+            return;
+        }
+
+        $pattern = '#^https?://(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+|[0-9A-Fa-f]*:[0-9A-Fa-f:.]+):([0-9]{1,5})$#D';
+        if (preg_match($pattern, $listen, $matches) !== 1 || (int) $matches[1] < 1 || (int) $matches[1] > 65535) {
+            throw new InvalidRunOverrideException(sprintf('Invalid listen address "%s". Use a host and a port from 1 to 65535, for example http://127.0.0.1:8000.', $listen));
+        }
+    }
+
+    /**
+     * @param mixed[] $server
+     */
+    private function assertServerCanListen(array $server): void
+    {
+        $listen = \is_string($server['listen'] ?? null) ? $server['listen'] : '';
+        $scheme = ListenScheme::fromListen($listen);
+
+        if ($scheme->requiresSslContext()) {
+            SslContext::fromServerConfig($server);
+        } elseif ($scheme === ListenScheme::HttpUnix) {
+            UnixSocketWorker::parseOptions(substr($listen, \strlen($scheme->value . '://')), $server);
+        }
     }
 
     /**
@@ -121,6 +158,10 @@ final readonly class RunOverrides
 
     private function toInteger(int|string $value): int|string
     {
+        if (\is_int($value) || preg_match('/^-?(?:0|[1-9][0-9]*)$/D', $value) !== 1) {
+            return $value;
+        }
+
         $integer = filter_var($value, \FILTER_VALIDATE_INT);
 
         return $integer === false ? $value : $integer;

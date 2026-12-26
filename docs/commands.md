@@ -91,24 +91,30 @@ The values apply only to the run that you start:
 * The command fails if no server has this name, if two servers have this name, or if no server is configured.
 * `--server` needs `--listen` or `--processes`.
 
-Write `--server=NAME` with the `=` sign.
-Workerman searches the command line for its command words, such as `status` or `reload`.
-Thus `--server status` with a space can run the wrong command.
+Write an option value with the `=` sign, for example `--server=stop`.
+Workerman takes the first command word of the command line as its command.
+Thus `--server stop start` would run `stop`. `start` and `restart` refuse such a command line with an error.
 
-`--max-requests` is not bound to one server. It applies to all HTTP servers.
+`--max-requests` applies to all HTTP servers, not to one server.
+Thus `--server` with `--max-requests` alone is an error.
 The other keys of `reload_strategy.max_requests` stay, for example `dispersion`.
 With the default `dispersion` of 20 and `--max-requests=500`, each worker reloads after 400 to 500 requests.
+If your application replaces or decorates the service `workerman.http_request_handler`, the option cannot work.
+The command then fails with an error.
 
-The values follow the same rules as the YAML values. For example, `processes` must be 1 or more.
+The numbers follow the same rules as the YAML values. For example, `processes` must be 1 or more, and `+2` is not a number.
+`--listen` has one more rule than the YAML value: an `http://` or `https://` address needs a host and a port from 1 to 65535.
 `--listen` changes only the address. All other options of the server stay:
 
 * An `https://` address needs `local_cert` and `local_pk` of this server.
 * An `http://` address turns TLS off, also if the server has a certificate.
-* An `http+unix://` address does not work with `reuse_port: true`.
+* An `http+unix://` address needs an absolute path, and does not work with `reuse_port: true`.
 
-The command checks the address scheme and the numbers before `restart` stops the old server.
-It does not check the port, the certificate or the socket path at that time.
-If one of them is wrong, the new server does not start and the old server is already stopped.
+The command checks these values before it starts, and before `restart` stops the old server.
+If a check fails, the command prints one error and the old server continues.
+Some errors show only when the new server binds its socket, for example a port in use or an unknown host.
+In this case `restart` has already stopped the old server.
+The same is true for errors that do not come from these options, for example a missing static files root.
 
 You can also start the server through the runtime, without the console:
 

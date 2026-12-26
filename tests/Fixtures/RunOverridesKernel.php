@@ -49,6 +49,9 @@ final class RunOverridesKernel extends Kernel
     private function configureContainer(ContainerConfigurator $container): void
     {
         $container->extension('framework', ['test' => true]);
+        if (\getenv('WMB_OVERRIDES_DECORATE') === '1') {
+            $container->services()->set('app.request_handler', \stdClass::class)->decorate('workerman.http_request_handler');
+        }
         $container->extension('workerman', [
             'pid_file' => $this->runtimeDir . '/workerman.pid',
             'log_file' => $this->runtimeDir . '/workerman.log',

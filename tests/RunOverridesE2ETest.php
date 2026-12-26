@@ -22,8 +22,24 @@ final class RunOverridesE2ETest extends TestCase
 
     private int $port = 0;
 
+    /** @var array<string, string> */
+    private array $env = [];
+
+    /** @var resource|null */
+    private $command;
+
+    /** @var list<int> */
+    private array $handledSignals = [];
+
+    private bool $asyncSignals = false;
+
     protected function setUp(): void
     {
+        if (!\extension_loaded('pcntl') || !\extension_loaded('posix')) {
+            self::markTestSkipped('pcntl and posix extensions are required.');
+        }
+
+        $this->cleanUpOnSignal();
         $this->dir = \sys_get_temp_dir() . '/wmb1010-' . \bin2hex(\random_bytes(4));
         \mkdir($this->dir, 0700);
         $this->yamlPort = $this->freePort();
@@ -32,11 +48,64 @@ final class RunOverridesE2ETest extends TestCase
 
     protected function tearDown(): void
     {
-        if (\is_file($this->dir . '/workerman.pid')) {
-            $this->console(['stop']);
+        $this->cleanUp();
+
+        foreach ($this->handledSignals as $signal) {
+            \pcntl_signal($signal, SIG_DFL);
+        }
+        $this->handledSignals = [];
+
+        if (\extension_loaded('pcntl')) {
+            \pcntl_async_signals($this->asyncSignals);
+        }
+    }
+
+    public function testRefusedRestartKeepsTheRunningServer(): void
+    {
+        $output = $this->console(['start', '-d', '--listen=http://127.0.0.1:' . $this->port]);
+        $this->waitForServer($this->port, $output);
+        $masterPid = $this->masterPid();
+        \file_put_contents($this->dir . '/file', '');
+
+        $refused = [
+            '--listen=http://127.0.0.1:70000' => 'Invalid listen address',
+            '--listen=http://127.0.0.1:0' => 'Invalid listen address',
+            '--listen=http://127.0.0.1:abc' => 'Invalid listen address',
+            '--listen=http://127.0.0.1' => 'Invalid listen address',
+            '--listen=https://127.0.0.1:' . $this->port => 'local_cert',
+            '--listen=http+unix://relative.sock' => 'must be absolute',
+            '--listen=http+unix://' . $this->dir . '/missing/app.sock' => 'does not exist',
+            '--listen=http+unix://' . $this->dir . '/file' => 'is not a socket',
+            '--listen=tcp://127.0.0.1:9000' => 'Unsupported listen scheme',
+            '--processes=+2' => 'Invalid type',
+        ];
+        foreach ($refused as $option => $message) {
+            $output = $this->console(['restart', '-d', $option]);
+            $this->assertRefused($message, $output, $option);
+            $this->assertStillRunning($masterPid, $option);
         }
 
-        \exec('rm -rf ' . \escapeshellarg($this->dir));
+        foreach ([['--server', 'stop', 'restart', '-d', '--processes=1'], ['--server', 'stop', 'start', '-d']] as $arguments) {
+            $this->assertRefused('Workerman would run "stop"', $this->console($arguments), \implode(' ', $arguments));
+            $this->assertStillRunning($masterPid, \implode(' ', $arguments));
+        }
+        foreach (['-d', '-g'] as $value) {
+            self::assertStringContainsString('requires a value', $this->console(['restart', '--server', $value, '--processes=1']));
+            $this->assertStillRunning($masterPid, '--server ' . $value);
+        }
+
+        $this->assertRefused('refused:', $this->script(['restart-through-server-manager']), 'ServerManager::restart()');
+        $this->assertStillRunning($masterPid, 'ServerManager::restart()');
+    }
+
+    public function testMaxRequestsIsRefusedForADecoratedRequestHandler(): void
+    {
+        $this->env['WMB_OVERRIDES_DECORATE'] = '1';
+
+        $output = $this->console(['start', '-d', '--max-requests=3']);
+
+        $this->assertRefused('"--max-requests" has no effect', $output, '--max-requests');
+        self::assertFileDoesNotExist($this->dir . '/workerman.pid');
     }
 
     public function testOverridesApplyToThisRunOnly(): void
@@ -71,6 +140,59 @@ final class RunOverridesE2ETest extends TestCase
         $cache = $this->readCache();
         self::assertStringContainsString((string) $this->yamlPort, $cache, 'The changed env var must re-warm the cache');
         self::assertStringNotContainsString((string) $this->port, $cache);
+    }
+
+    private function cleanUpOnSignal(): void
+    {
+        $this->asyncSignals = \pcntl_async_signals(true);
+        foreach ([SIGINT, SIGTERM] as $signal) {
+            if (\pcntl_signal_get_handler($signal) !== SIG_DFL) {
+                continue;
+            }
+            \pcntl_signal($signal, function (int $signal): void {
+                $this->cleanUp();
+                \pcntl_signal($signal, SIG_DFL);
+                \posix_kill((int) \getmypid(), $signal);
+            });
+            $this->handledSignals[] = $signal;
+        }
+    }
+
+    private function cleanUp(): void
+    {
+        $command = $this->command;
+        if ($command !== null) {
+            Wait::until(static fn(): bool => !\proc_get_status($command)['running'], 20);
+            $this->command = null;
+        }
+
+        if ($this->dir === '' || !\is_dir($this->dir)) {
+            return;
+        }
+
+        if (\is_file($this->dir . '/workerman.pid')) {
+            $this->console(['stop']);
+        }
+
+        \exec('rm -rf ' . \escapeshellarg($this->dir));
+    }
+
+    private function masterPid(): int
+    {
+        return (int) \file_get_contents($this->dir . '/workerman.pid');
+    }
+
+    private function assertRefused(string $message, string $output, string $case): void
+    {
+        self::assertStringContainsString($message, (string) \preg_replace('/\s+/', ' ', $output), $case);
+        self::assertStringNotContainsString('[critical]', $output, $case);
+    }
+
+    private function assertStillRunning(int $masterPid, string $case): void
+    {
+        self::assertSame($masterPid, $this->masterPid(), $case);
+        self::assertTrue(\posix_kill($masterPid, 0), $case);
+        self::assertNotNull($this->requestPid($this->port), $case);
     }
 
     private function assertWorkersAreReplaced(): void
@@ -121,9 +243,17 @@ final class RunOverridesE2ETest extends TestCase
      */
     private function console(array $arguments): string
     {
+        return $this->script(['workerman:server', ...$arguments]);
+    }
+
+    /**
+     * @param list<string> $arguments
+     */
+    private function script(array $arguments): string
+    {
         $output = $this->dir . '/command.log';
         $process = \proc_open(
-            [\PHP_BINARY, self::CONSOLE, 'workerman:server', ...$arguments],
+            [\PHP_BINARY, self::CONSOLE, ...$arguments],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', $output, 'w'], 2 => ['file', $output, 'a']],
             $pipes,
             null,
@@ -132,10 +262,13 @@ final class RunOverridesE2ETest extends TestCase
                 'APP_CACHE_DIR' => $this->dir . '/cache',
                 'WMB_OVERRIDES_RUNTIME_DIR' => $this->dir,
                 'WMB_OVERRIDES_YAML_PORT' => (string) $this->yamlPort,
+                ...$this->env,
             ],
         );
         self::assertIsResource($process);
+        $this->command = $process;
         self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($process)['running'], 20), 'The command did not finish');
+        $this->command = null;
         \proc_close($process);
 
         return (string) \file_get_contents($output);

@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Command;
 
-use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
+use CrazyGoat\WorkermanBundle\Exception\WorkermanExceptionInterface;
 use CrazyGoat\WorkermanBundle\RunOverrides;
 use CrazyGoat\WorkermanBundle\ServerManager;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
@@ -75,6 +76,14 @@ final class WorkermanCommand extends Command
             return Command::FAILURE;
         }
 
+        $startsWorkers = $serverAction === ServerAction::START || $serverAction === ServerAction::RESTART;
+        $error = ($startsWorkers ? $this->commandWordError($serverAction) : null) ?? $this->overridesError($overrides);
+        if ($error !== null) {
+            $io->error($error);
+
+            return Command::FAILURE;
+        }
+
         try {
             return match ($serverAction) {
                 ServerAction::START => $this->handleStart($io, $daemon, $graceful, $overrides),
@@ -84,7 +93,7 @@ final class WorkermanCommand extends Command
                 ServerAction::STATUS => $this->handleOutput($io, $this->serverManager->getStatus(), 'No status data available.'),
                 ServerAction::CONNECTIONS => $this->handleOutput($io, $this->serverManager->getConnections(), 'No connection data available.'),
             };
-        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidRunOverrideException $e) {
+        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException $e) {
             $io->error($e->getMessage());
 
             return Command::FAILURE;
@@ -109,6 +118,38 @@ final class WorkermanCommand extends Command
         return new RunOverrides($listen, $processes, $maxRequests, $server);
     }
 
+    private function commandWordError(ServerAction $action): ?string
+    {
+        foreach (\is_array($_SERVER['argv'] ?? null) ? $_SERVER['argv'] : [] as $argument) {
+            if (!\is_string($argument) || ServerAction::tryFrom($argument) === null) {
+                continue;
+            }
+
+            return $argument === $action->value ? null : \sprintf(
+                'Workerman would run "%1$s" instead of "%2$s", because it takes the first command word of the command line. Write an option value with "=", for example --server=%1$s.',
+                $argument,
+                $action->value,
+            );
+        }
+
+        return null;
+    }
+
+    private function overridesError(?RunOverrides $overrides): ?string
+    {
+        if (!$overrides instanceof RunOverrides) {
+            return null;
+        }
+
+        try {
+            $this->serverManager->assertValidOverrides($overrides);
+        } catch (InvalidConfigurationException | WorkermanExceptionInterface | \InvalidArgumentException $e) {
+            return $e->getMessage();
+        }
+
+        return null;
+    }
+
     private function handleStart(SymfonyStyle $io, bool $daemon, bool $graceful, ?RunOverrides $overrides): int
     {
         $io->text('Workerman is starting...');
@@ -131,10 +172,6 @@ final class WorkermanCommand extends Command
 
     private function handleRestart(SymfonyStyle $io, bool $daemon, bool $graceful, ?RunOverrides $overrides): int
     {
-        if ($overrides instanceof RunOverrides) {
-            $this->serverManager->assertValidOverrides($overrides);
-        }
-
         if ($this->serverManager->isRunning()) {
             $io->text(\sprintf('Workerman is %s...', $graceful ? 'gracefully stopping' : 'stopping'));
         }

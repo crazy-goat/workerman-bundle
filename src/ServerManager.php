@@ -9,7 +9,10 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
+use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
+use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
+use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
@@ -166,10 +169,20 @@ final readonly class ServerManager
      * @throws InvalidRunOverrideException
      * @throws InvalidConfigurationException
      * @throws UnsupportedListenSchemeException
+     * @throws UnixSocketException
+     * @throws \InvalidArgumentException
      */
     public function assertValidOverrides(RunOverrides $overrides): void
     {
         $overrides->applyTo($this->configLoader->getWorkermanConfig());
+
+        $unixPrefix = ListenScheme::HttpUnix->value . '://';
+        if ($overrides->listen !== null && str_starts_with($overrides->listen, $unixPrefix) && $this->isRunning()) {
+            UnixSocketWorker::assertSocketLocation(PharHelper::resolveRuntimePath(
+                substr($overrides->listen, \strlen($unixPrefix)),
+                $this->kernel->getProjectDir(),
+            ));
+        }
     }
 
     public function isRunning(): bool
