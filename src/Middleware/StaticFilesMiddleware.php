@@ -198,32 +198,37 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
                 continue;
             }
             $variantPath = $filePath . self::PRECOMPRESSED_SUFFIXES[$encoding];
-            if (!is_file($variantPath) || !$this->isVariantInsideRoot($variantPath)) {
+            if (!is_file($variantPath) || $this->isFilePathBlocked($variantPath, false)) {
                 continue;
             }
-            if ($this->isFilePathBlocked($variantPath)) {
+            $servedPath = $this->resolveVariantTarget($variantPath);
+            if ($servedPath === false) {
                 continue;
             }
 
-            return ['path' => $variantPath, 'encoding' => $encoding];
+            return ['path' => $servedPath, 'encoding' => $encoding];
         }
 
         return null;
     }
 
-    private function isVariantInsideRoot(string $variantPath): bool
+    private function resolveVariantTarget(string $variantPath): string|false
     {
         if ($this->isPharPath($this->rootRealPath)) {
-            return true;
+            return $variantPath;
         }
 
         if (!$this->followSymlinks && is_link($variantPath)) {
             return false;
         }
 
-        $resolved = realpath($variantPath);
+        $resolved = $this->resolveLinkFree($variantPath);
 
-        return $resolved !== false && str_starts_with($resolved, $this->rootRealPath . DIRECTORY_SEPARATOR);
+        if ($resolved === false || !str_starts_with($resolved, $this->rootRealPath . DIRECTORY_SEPARATOR)) {
+            return false;
+        }
+
+        return $this->isFilePathBlocked($resolved, false) ? false : $resolved;
     }
 
     /**
@@ -299,7 +304,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         return gmdate('D, d M Y H:i:s', $timestamp) . ' GMT';
     }
 
-    private function isFilePathBlocked(string $filePath): bool
+    private function isFilePathBlocked(string $filePath, bool $applyAllowlist = true): bool
     {
         $relativePath = substr($filePath, strlen($this->rootRealPath));
         $relativePath = str_replace('\\', '/', $relativePath);
@@ -310,7 +315,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             if ($component === '') {
                 continue;
             }
-            if ($this->isComponentBlocked($component, $index === $lastIndex)) {
+            if ($this->isComponentBlocked($component, $index === $lastIndex, $applyAllowlist)) {
                 return true;
             }
         }
@@ -318,7 +323,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         return false;
     }
 
-    private function isComponentBlocked(string $name, bool $isFile = false): bool
+    private function isComponentBlocked(string $name, bool $isFile = false, bool $applyAllowlist = true): bool
     {
         if (str_starts_with($name, '.')) {
             return true;
@@ -348,7 +353,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             return true;
         }
 
-        return $isFile && $this->allowedExtensions !== [] && !in_array($ext, $this->allowedExtensions, true);
+        return $isFile && $applyAllowlist && $this->allowedExtensions !== [] && !in_array($ext, $this->allowedExtensions, true);
     }
 
     private function getPublicPathFile(string $path): string|false
@@ -406,7 +411,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         if (isset($cache[$cacheIndex])) {
             $cached = $cache[$cacheIndex];
             $ttl = $cached['path'] === false ? self::CACHE_NEGATIVE_TTL : self::CACHE_TTL;
-            if ($now - $cached['time'] < $ttl) {
+            if ($now - $cached['time'] < $ttl && !$this->isReplacedByLink($cached['path'])) {
                 return $this->cacheStore($cache, $cacheIndex, $cached['path'], $cached['time']);
             }
             unset($cache[$cacheIndex]);
@@ -423,20 +428,53 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             return file_exists($path) ? $path : false;
         }
 
-        if (!$this->followSymlinks) {
-            $checkPath = $this->rootRealPath;
-            foreach (explode('/', ltrim($cacheKey, '/')) as $component) {
-                if ($component === '' || $component === '.') {
-                    continue;
-                }
-                $checkPath .= DIRECTORY_SEPARATOR . $component;
-                if (is_link($checkPath)) {
-                    return false;
-                }
+        if (!$this->followSymlinks && $this->containsLink($cacheKey)) {
+            return false;
+        }
+
+        return $this->resolveLinkFree($path);
+    }
+
+    private function resolveLinkFree(string $path): string|false
+    {
+        $resolved = realpath($path);
+        if (!$this->isReplacedByLink($resolved)) {
+            return $resolved;
+        }
+
+        clearstatcache(true);
+        $resolved = realpath($path);
+
+        return $this->isReplacedByLink($resolved) ? false : $resolved;
+    }
+
+    private function isReplacedByLink(string|false $cachedPath): bool
+    {
+        if ($cachedPath === false || $this->isPharPath($this->rootRealPath)
+            || !str_starts_with($cachedPath, $this->rootRealPath . DIRECTORY_SEPARATOR)
+        ) {
+            return false;
+        }
+
+        $relativePath = substr($cachedPath, strlen($this->rootRealPath));
+
+        return $this->containsLink(str_replace(DIRECTORY_SEPARATOR, '/', $relativePath));
+    }
+
+    private function containsLink(string $relativePath): bool
+    {
+        $checkPath = $this->rootRealPath;
+        foreach (explode('/', ltrim($relativePath, '/')) as $component) {
+            if ($component === '' || $component === '.') {
+                continue;
+            }
+            $checkPath .= DIRECTORY_SEPARATOR . $component;
+            if (is_link($checkPath)) {
+                return true;
             }
         }
 
-        return realpath($path);
+        return false;
     }
 
     /**

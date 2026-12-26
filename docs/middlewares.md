@@ -169,9 +169,11 @@ each encoding gets its own `ETag`, and every response carries `Vary: Accept-Enco
 the option is on. When the client advertises no supported encoding — or the variant file is
 missing — the plain file is served exactly as before.
 
-The variant files pass the same block checks as the plain file: a `.gz`/`.br` variant is
-never served when the plain file does not exist, and e.g. an allowlisted `app.js` never
-serves `app.js.gz` (whose final extension is not allowlisted).
+The middleware serves a variant only when the plain file exists and passes all checks.
+`$allowedExtensions` applies to the plain file only, so `br` and `gz` are not necessary in the list.
+The list of blocked files applies to the plain file and to the variant.
+When the variant is a symlink, the list also applies to its target.
+A request for `/build/app.js.br` still needs `br` in the list, when the list is not empty.
 
 The `static_files` key of a server does not work for a middleware that you register as a service.
 It only works for the deprecated `serve_files` and `root_dir` options.

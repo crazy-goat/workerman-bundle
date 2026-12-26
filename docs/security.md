@@ -225,13 +225,17 @@ workerman:
 
 When `$followSymlinks` is `false` (default), any path component inside the root directory that is a symlink will cause the request to be treated as a non-existent file, passing control to the next middleware.
 
+The middleware keeps the resolved path of a file in a cache for 60 seconds. Before each answer from the cache, it checks that no component of this path under the root is a symlink. This applies to both values of `$followSymlinks`. When a component became a symlink, the middleware resolves the request again.
+
+Workerman opens the file by name after this check. A change between these two steps is not detected. Do not let users or programs that you do not trust create symlinks in the root.
+
 ### Security Considerations
 
 - **Keep `$rootDirectory` isolated**: Point `$rootDirectory` to a dedicated public directory (e.g., `%kernel.project_dir%/public`). Never set it to the project root or a directory containing `.env`, source code, or VCS metadata.
 - **Prefer the allowlist over the denylist**: without `$allowedExtensions`, the default posture is "serve everything except the denylist above" — safe for a directory that contains only public assets, but the denylist is a last line of defence, not a guarantee. Configure `$allowedExtensions` to only permit the file types your application actually serves as static assets.
 - **Disable symlinks**: Keep `$followSymlinks: false` (default) to prevent symlink-based file disclosure unless your application explicitly requires symlinks inside the public directory.
 - **404 for blocked files**: For `GET` and `HEAD`, denied files always return a 404 response (identical to non-existent files). This prevents attackers from probing whether a blocked file exists.
-- **Pre-compressed variants are checked like plain files**: with `$precompressed` enabled, a `.br`/`.gz` variant passes the same denylist and allowlist checks as the plain file before it is served, and a variant is never served when the plain file does not exist. Each encoding gets its own `ETag`, so a poisoned or stale cache entry for one encoding cannot be served for another.
+- **Pre-compressed variants**: with `$precompressed` enabled, a variant is served only when the plain file exists and passes all checks. The denylist applies to both files, and also to the target of a variant that is a symlink. The allowlist applies to the plain file. A direct request for `app.js.br` still needs `br` in the allowlist. Each encoding gets its own `ETag`, so a poisoned or stale cache entry for one encoding cannot be served for another.
 
 ## X-Sendfile and X-Accel-Redirect
 
@@ -516,8 +520,8 @@ catastrophically and hang the build. Two layers prevent that:
 - **Rejected at compile time**: patterns with nested unbounded quantifiers, and patterns PCRE
   refuses to compile, fail with `InvalidArgumentException` before the source tree is traversed.
 - **Bounded at match time**: for the whole filtering pass the PCRE backtrack and recursion limits
-  are lowered to fixed ceilings and restored afterwards. A pattern that hits a limit is treated
-  as "no match" instead of hanging the build.
+  are lowered to fixed ceilings and restored afterwards. A pattern that hits a limit stops the
+  build with an error that names the pattern and the path.
 
 The threat is an accidental denial of service by the person configuring the build, not a remote
 attacker: patterns come from your own configuration. Details and safe idioms:

@@ -17,6 +17,8 @@ final readonly class ExcludePattern
 
     private string $regex;
 
+    private string $raw;
+
     /**
      * @throws \InvalidArgumentException
      */
@@ -57,16 +59,23 @@ final readonly class ExcludePattern
         }
 
         $this->regex = $regex;
+        $this->raw = $raw;
     }
 
     /**
      * @see PcreLimitGuard
+     * @throws \RuntimeException
      */
     public function matches(string $path): bool
     {
         $result = @preg_match($this->regex, $path);
         if ($result === false) {
-            return false;
+            throw new \RuntimeException(sprintf(
+                'Exclude pattern "%s" failed on path "%s": %s. The build cannot decide whether to exclude this file. Rewrite the pattern.',
+                $this->raw,
+                $path,
+                preg_last_error_msg(),
+            ));
         }
 
         return $result === 1;
@@ -119,6 +128,10 @@ final readonly class ExcludePattern
         $marker = $inner[$open + 2] ?? '';
         if (in_array($marker, [':', '=', '!'], true)) {
             return $open + 3;
+        }
+
+        if ($marker === '<' && in_array($inner[$open + 3] ?? '', ['=', '!'], true)) {
+            return $open + 4;
         }
 
         if ($marker === '<') {

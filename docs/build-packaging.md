@@ -112,7 +112,8 @@ build performs defense-in-depth:
    nested unbounded quantifiers — a group whose body already contains a
    quantifier and is itself followed by a quantifier (`+`, `*`, `?`,
    `{n,m}`). Such patterns are rejected with `InvalidArgumentException`
-   before the build ever traverses the source tree.
+   before the build ever traverses the source tree. The scan also reads
+   lookbehind groups and the groups after them.
 2. **PCRE compile check.** Each compiled regex is dry-run against a
    short probe string to confirm PCRE accepts it. Patterns that PCRE
    itself rejects are surfaced with a clear error message.
@@ -123,8 +124,8 @@ build performs defense-in-depth:
    afterwards, even when the build fails. Setting them once instead of
    around every `preg_match` call keeps the filter cheap on large trees
    (#568). If a limit still trips (catastrophic backtracking on a
-   pattern the structural lint allowed through), `matches()` returns
-   `false` (the file is not excluded) instead of hanging the build.
+   pattern the structural lint allowed through), the build stops with a
+   `RuntimeException` that names the pattern and the path (#1110).
 
 Recommended safe idioms:
 
