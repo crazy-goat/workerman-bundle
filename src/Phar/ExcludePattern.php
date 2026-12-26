@@ -201,11 +201,9 @@ final readonly class ExcludePattern
     {
         return new \InvalidArgumentException(sprintf(
             'Exclude pattern "%s" contains a nested unbounded quantifier '
-            . '(e.g. "(a+)+", "(.+)*", "(a|a)+"). Such patterns can trigger '
+            . '(e.g. "(a+)+", "(.+)*"). Such patterns can trigger '
             . 'catastrophic PCRE backtracking and would hang the PHAR build. '
-            . 'Please rewrite the pattern using atomic groups ("(?>...)") '
-            . 'or possessive quantifiers supported by PCRE, or constrain it '
-            . 'with explicit non-nested bounds.',
+            . 'Remove the outer quantifier.',
             $raw,
         ));
     }

@@ -2394,6 +2394,29 @@ final class StaticFilesMiddlewareTest extends TestCase
         }
     }
 
+    public function testTargetOfALinkReplacedByALinkToABlockedFileIsNotServed(): void
+    {
+        $tree = $this->rootDirectory . '/linked-tree';
+        mkdir($tree, 0777, true);
+        file_put_contents($tree . '/a.txt', 'public');
+        file_put_contents($tree . '/.env', 'secret');
+        symlink($tree . '/a.txt', $tree . '/alias.txt');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], true);
+            $this->assertServes($middleware, '/linked-tree/alias.txt', $tree . '/a.txt');
+
+            $this->replaceWithLinkFromOutside($tree . '/a.txt', $tree . '/.env', $tree . '/moved.txt');
+
+            for ($attempt = 0; $attempt < 2; $attempt++) {
+                $response = $middleware($this->createRequest('/linked-tree/alias.txt'), fn(Request $req): Response => new Response(418));
+                $this->assertSame(404, $response->getStatusCode());
+            }
+        } finally {
+            $this->removeTree($tree);
+        }
+    }
+
     public function testExpiredCacheEntryDoesNotTrustTheRealpathCacheOfPhp(): void
     {
         $file = $this->rootDirectory . '/stale.txt';
@@ -2424,11 +2447,15 @@ final class StaticFilesMiddlewareTest extends TestCase
     {
         yield 'dotfile' => ['.env', 'app.js', null];
         yield 'blocked extension' => ['secret.php', 'app.js', null];
-        yield 'file outside of the allowlist' => ['packed.bin', 'app.js', 'br'];
+        yield 'file outside of the allowlist' => ['packed.bin', 'app.js', null];
+        yield 'compressed file outside of the allowlist' => ['packed.bin.br', 'app.js', null];
+        yield 'compressed file without a type' => ['packed.br', 'app.js', null];
+        yield 'versioned compressed file' => ['app.3f2a.js.br', 'app.js', 'br'];
+        yield 'file in the allowlist' => ['other.js', 'app.js', 'br'];
     }
 
     #[DataProvider('linkedVariantProvider')]
-    public function testLinkedVariantIsCheckedAgainstTheBlockedFiles(string $target, string $plain, ?string $encoding): void
+    public function testLinkedVariantIsCheckedAgainstTheBlockedAndAllowedFiles(string $target, string $plain, ?string $encoding): void
     {
         $tree = $this->rootDirectory . '/linked-tree';
         mkdir($tree, 0777, true);

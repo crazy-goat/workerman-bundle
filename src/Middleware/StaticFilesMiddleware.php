@@ -201,7 +201,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             if (!is_file($variantPath) || $this->isFilePathBlocked($variantPath, false)) {
                 continue;
             }
-            $servedPath = $this->resolveVariantTarget($variantPath);
+            $servedPath = $this->resolveVariantTarget($variantPath, self::PRECOMPRESSED_SUFFIXES[$encoding]);
             if ($servedPath === false) {
                 continue;
             }
@@ -212,7 +212,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         return null;
     }
 
-    private function resolveVariantTarget(string $variantPath): string|false
+    private function resolveVariantTarget(string $variantPath, string $suffix): string|false
     {
         if ($this->isPharPath($this->rootRealPath)) {
             return $variantPath;
@@ -228,7 +228,24 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             return false;
         }
 
-        return $this->isFilePathBlocked($resolved, false) ? false : $resolved;
+        if ($resolved === $variantPath) {
+            return $resolved;
+        }
+
+        return $this->isLinkTargetBlocked($resolved, $suffix) ? false : $resolved;
+    }
+
+    private function isLinkTargetBlocked(string $target, string $suffix): bool
+    {
+        if ($this->isFilePathBlocked($target, false)) {
+            return true;
+        }
+
+        if (!$this->isFilePathBlocked($target)) {
+            return false;
+        }
+
+        return !str_ends_with($target, $suffix) || $this->isFilePathBlocked(substr($target, 0, -strlen($suffix)));
     }
 
     /**
