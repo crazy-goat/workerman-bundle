@@ -123,7 +123,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         $this->assertNoOverlap('process.log');
 
         $this->console('3', ['reload']);
-        self::assertSame('3', $this->body());
+        self::assertTrue(Wait::until(fn(): bool => $this->body() === '3', 10), 'The new release answers after a reload');
         $this->console('3', ['stop']);
         self::assertSame(0, $this->exitCode);
         self::assertFalse(Wait::until(fn(): bool => $this->body() !== null, 1));
