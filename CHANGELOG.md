@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-26
+
 ### Added
 
 - New page [migration-from-php-fpm.md](docs/migration-from-php-fpm.md): what changes for an application that moves from php-fpm (#892)
