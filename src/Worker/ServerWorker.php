@@ -190,7 +190,7 @@ final readonly class ServerWorker
             );
 
             $worker->log(sprintf('%s "%s" started', $worker->name, $serverConfig['name']));
-            $kernel = $kernelFactory->bootKernel();
+            $kernel = $kernelFactory->bootKernel('web=1&worker=1');
 
             $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
             $this->applyMaxRequestsOverride($handler, $worker);

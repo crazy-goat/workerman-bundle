@@ -34,10 +34,10 @@ Start the server:
 
 ```bash
 bin/console cache:clear
-APP_RUNTIME_MODE=web=1 bin/console workerman:server start
+bin/console workerman:server start
 ```
 
-The two next sections explain `APP_RUNTIME_MODE` and `cache:clear`.
+The next section explains `cache:clear`.
 
 ### Changes that a reload does not load
 
@@ -48,6 +48,7 @@ A reload makes new copies, so a class that the main process has loaded does not 
 This occurs when you change a file and then start the server.
 `bin/console cache:clear` before the start prevents it.
 The same applies to an env value that the main process already used.
+The HTTP workers build a new service container, so this does not apply to the env values in that container.
 Your `Kernel` class and your bundle classes are always in the main process.
 After you change one of them, stop the server and start it again.
 
@@ -60,12 +61,10 @@ Install them as in each Symfony application:
 composer require --dev symfony/profiler-pack
 ```
 
-Set `APP_RUNTIME_MODE=web=1` when you start the server.
-The workers run on the command line, so Symfony does not know that they serve web pages.
-Without the variable:
-
-- the log panel of the profiler is empty,
-- the error page is plain text, not the Symfony HTML page.
+The HTTP workers run on the command line, so the bundle sets `APP_RUNTIME_MODE=web=1&worker=1` in each of them.
+Thus Symfony fills the log panel of the profiler and shows its HTML error page.
+A value of `APP_RUNTIME_MODE` that you set wins.
+Tasks, supervised processes and console commands stay in CLI mode.
 
 With `bin/console`, the default Symfony logger (without MonologBundle) records only errors.
 

@@ -245,6 +245,7 @@ Only `WORKERMAN_CACHE_WARMUP_TIMEOUT` and `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` 
 | `APP_CACHE_DIR` | not set | The base cache directory. The bundle adds the environment name to it. | `$_SERVER` |
 | `APP_LOG_DIR` | not set | The log directory of Symfony. The PHAR stub tries to set it to `<runtime dir>/var/log`, but see the note below. | `$_SERVER` |
 | `APP_RUNTIME` | not set | Set it to `CrazyGoat\WorkermanBundle\Runtime` to start the server through `public/index.php`. The PHAR stub sets it for you. | Symfony Runtime |
+| `APP_RUNTIME_MODE` | `web=1&worker=1` in HTTP workers | The runtime mode of Symfony. The bundle sets this value only in an HTTP worker, and only if you did not set the variable. | `$_SERVER`, `$_ENV`, `getenv()` |
 | `APP_ENV` | the environment of the build (PHAR) | The Symfony environment. | `$_SERVER` |
 | `APP_DEBUG` | `false` (PHAR) | The Symfony debug mode. | `$_SERVER` |
 

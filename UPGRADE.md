@@ -26,6 +26,19 @@ forward-looking view; past migrations live in the sections below.
 
 ## Unreleased
 
+### HTTP workers run in web mode
+
+The HTTP workers now have `APP_RUNTIME_MODE=web=1&worker=1`. Before, Symfony saw them as CLI processes.
+So `kernel.runtime_mode.web` and `kernel.runtime_mode.worker` are true there, and `kernel.runtime_mode.cli`
+is false. Symfony then uses its web error pages, and in debug mode its default logger keeps the log
+records of the request for the profiler.
+
+After a `bin/console` start, each HTTP worker builds its own service container. It does not use the
+services of the main process.
+
+To keep the old mode, set `APP_RUNTIME_MODE=web=0`. Tasks, supervised processes and console commands do
+not change.
+
 ### A missing static files root stops the start
 
 `start` and `restart` now stop with a non-zero exit code in these cases:

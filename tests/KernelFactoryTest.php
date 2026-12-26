@@ -13,9 +13,27 @@ use Symfony\Component\HttpKernel\KernelInterface;
 
 final class KernelFactoryTest extends TestCase
 {
+    /** @var array{mixed, mixed, string|false} */
+    private array $runtimeMode = [null, null, false];
+
+    protected function setUp(): void
+    {
+        $this->runtimeMode = [$_SERVER['APP_RUNTIME_MODE'] ?? null, $_ENV['APP_RUNTIME_MODE'] ?? null, getenv('APP_RUNTIME_MODE')];
+        unset($_SERVER['APP_RUNTIME_MODE'], $_ENV['APP_RUNTIME_MODE']);
+        putenv('APP_RUNTIME_MODE');
+    }
+
     protected function tearDown(): void
     {
-        unset($_SERVER['WORKERMAN_RUNTIME_DIR']);
+        unset($_SERVER['WORKERMAN_RUNTIME_DIR'], $_SERVER['APP_RUNTIME_MODE'], $_ENV['APP_RUNTIME_MODE']);
+        [$server, $env, $process] = $this->runtimeMode;
+        if ($server !== null) {
+            $_SERVER['APP_RUNTIME_MODE'] = $server;
+        }
+        if ($env !== null) {
+            $_ENV['APP_RUNTIME_MODE'] = $env;
+        }
+        putenv($process === false ? 'APP_RUNTIME_MODE' : 'APP_RUNTIME_MODE=' . $process);
     }
 
     public function testCreateKernelReturnsKernel(): void
@@ -233,5 +251,44 @@ final class KernelFactoryTest extends TestCase
         $factory = new KernelFactory(static fn(): \PHPUnit\Framework\MockObject\MockObject => $kernel, []);
 
         self::assertFalse($factory->isPhar());
+    }
+
+    public function testBootKernelSetsTheDefaultRuntimeModeForAKernelThatDidNotBoot(): void
+    {
+        $kernel = $this->createMock(KernelInterface::class);
+        $kernel->method('getContainer')->willThrowException(new \LogicException());
+        $factory = new KernelFactory(static fn(): KernelInterface => $kernel, []);
+
+        self::assertSame($kernel, $factory->bootKernel('web=1&worker=1'));
+        self::assertSame('web=1&worker=1', $_SERVER['APP_RUNTIME_MODE']);
+        self::assertArrayNotHasKey('APP_RUNTIME_MODE', $_ENV);
+    }
+
+    public function testBootKernelReplacesAKernelThatBootedWithAnotherMode(): void
+    {
+        $kernel = $this->createMock(KernelInterface::class);
+        $factory = new KernelFactory(static fn(): KernelInterface => $kernel, []);
+
+        $booted = $factory->bootKernel('web=1&worker=1');
+
+        self::assertNotSame($kernel, $booted);
+        self::assertSame($booted, $factory->createKernel());
+    }
+
+    #[TestWith(['server'])]
+    #[TestWith(['env'])]
+    #[TestWith(['process'])]
+    public function testBootKernelKeepsTheRuntimeModeOfTheUser(string $source): void
+    {
+        match ($source) {
+            'server' => $_SERVER['APP_RUNTIME_MODE'] = 'web=0',
+            'env' => $_ENV['APP_RUNTIME_MODE'] = 'web=0',
+            default => putenv('APP_RUNTIME_MODE=web=0'),
+        };
+        $kernel = $this->createMock(KernelInterface::class);
+        $factory = new KernelFactory(static fn(): KernelInterface => $kernel, []);
+
+        self::assertSame($kernel, $factory->bootKernel('web=1&worker=1'));
+        self::assertNotSame('web=1&worker=1', $_SERVER['APP_RUNTIME_MODE'] ?? null);
     }
 }

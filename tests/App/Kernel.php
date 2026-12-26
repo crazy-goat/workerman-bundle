@@ -95,6 +95,7 @@ final class Kernel extends BaseKernel
             $container->autowire(ResponseTestController::class)->setAutoconfigured(true);
             $container->autowire(SessionTestController::class)->setAutoconfigured(true);
             $container->autowire(RequestTestController::class)->setAutoconfigured(true);
+            $container->autowire(RuntimeModeTestController::class)->setAutoconfigured(true)->addTag('controller.service_arguments');
             $container->autowire(TestTask::class)->setAutoconfigured(true);
             $container->autowire(SlowTestTask::class)->setAutoconfigured(true);
             $container->autowire(TestProcess::class)->setAutoconfigured(true);
