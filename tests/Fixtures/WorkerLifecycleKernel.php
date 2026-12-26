@@ -69,9 +69,12 @@ final class WorkerLifecycleKernel extends Kernel
             'servers' => [
                 ['name' => 'lifecycle', 'listen' => 'http+unix://' . $this->dir . '/app.sock', 'processes' => 1],
             ],
+            'warm' => ['warm.broken', 'warm.marker'],
             'reload_strategy' => ['max_requests' => ['active' => true, 'requests' => 4, 'dispersion' => 0]],
         ]);
         $container->services()
+            ->set('warm.broken', WarmBrokenService::class)
+            ->set('warm.marker', WarmMarkerService::class)->private()->args([$this->dir])
             ->set(WorkerLifecycleRecorder::class)
             ->args([$this->dir])
             ->tag('kernel.event_listener', ['event' => WorkerStartedEvent::class, 'method' => 'onStarted'])

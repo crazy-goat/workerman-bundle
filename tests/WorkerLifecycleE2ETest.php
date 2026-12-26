@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * @see https://github.com/crazy-goat/workerman-bundle/issues/920
+ * @see https://github.com/crazy-goat/workerman-bundle/issues/1009
  */
 #[Group('e2e')]
 final class WorkerLifecycleE2ETest extends TestCase
@@ -48,13 +49,13 @@ final class WorkerLifecycleE2ETest extends TestCase
         $first = $this->requestPid();
         $this->requestPid();
 
-        self::assertSame(["started lifecycle 0 $first", "request $first", "request $first"], $this->events());
+        self::assertSame(["built $first", "started lifecycle 0 $first", "request $first", "request $first"], $this->events());
 
         $this->command(['reload']);
         $second = $this->waitForNewWorker($first);
         self::assertSame(
-            ["stopping lifecycle 0 $first", "shutdown $first", "started lifecycle 0 $second"],
-            \array_slice($this->events(), 3, 3),
+            ["stopping lifecycle 0 $first", "shutdown $first", "built $second", "started lifecycle 0 $second"],
+            \array_slice($this->events(), 4, 4),
         );
 
         $this->command(['stop']);
@@ -74,6 +75,16 @@ final class WorkerLifecycleE2ETest extends TestCase
         self::assertContains("stopping lifecycle 0 $first", $this->events());
         self::assertContains("shutdown $first", $this->events());
         self::assertContains("started lifecycle 0 $second", $this->events());
+    }
+
+    public function testWarmServiceThatThrowsIsLoggedAndTheWorkerStays(): void
+    {
+        $this->start();
+        $first = $this->requestPid();
+
+        self::assertSame($first, $this->requestPid());
+        self::assertStringContainsString('Warm-up of service "warm.broken" failed: RuntimeException: this service cannot be built', $this->log());
+        self::assertContains("built $first", $this->events(), 'The services after the broken one are built');
     }
 
     public function testListenerThatThrowsIsLoggedAndTheWorkerStays(): void
