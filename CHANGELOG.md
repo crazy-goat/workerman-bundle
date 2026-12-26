@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-26
+
 ### Added
 
 - **Breaking**: on by default with `doctrine/doctrine-bundle`: HTTP workers now roll back a transaction that a request left open and close a dead database connection before a request. The new option `integrations.doctrine` sets the check interval or turns this off. See [configuration.md](docs/configuration.md#doctrine) and [UPGRADE.md](UPGRADE.md#doctrine-transactions-end-with-the-request) (#918)
