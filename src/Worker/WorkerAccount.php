@@ -111,18 +111,21 @@ final class WorkerAccount
         }
 
         $pid = pcntl_fork();
+        if ($pid === -1) {
+            throw new \InvalidArgumentException('Cannot check that the workers can switch to the configured account: the process cannot fork.');
+        }
         if ($pid === 0) {
             $switched = posix_setgid($ids['gid'])
                 && posix_initgroups($ids['name'], $ids['gid'])
                 && posix_setuid($ids['uid']);
             pcntl_signal(\SIGTERM, \SIG_DFL);
             posix_kill(posix_getpid(), $switched ? \SIGKILL : \SIGTERM);
+            exit(1);
         }
 
         $status = 0;
 
-        return $pid <= 0
-            || pcntl_waitpid($pid, $status) !== $pid
+        return pcntl_waitpid($pid, $status) !== $pid
             || !pcntl_wifsignaled($status)
             || pcntl_wtermsig($status) !== \SIGTERM;
     }
