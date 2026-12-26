@@ -147,6 +147,7 @@ You can also put a reverse proxy, such as nginx or Caddy, in front of the server
 
 - [Configuration](configuration.md): every config key and environment variable.
 - [Commands](commands.md): every console command with its options.
+- [Development](development.md): a `dev` config, the Symfony profiler and Xdebug.
 - [Security](security.md): trusted hosts, TLS and static files.
 - [Troubleshooting](troubleshooting.md): problems of long-running workers.
 - [PHAR and binary packaging](build-packaging.md): ship your application as one file.

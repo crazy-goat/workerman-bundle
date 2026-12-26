@@ -12,6 +12,7 @@ This directory contains documentation for the WorkermanBundle.
 - [commands.md](commands.md) — Every console command with its options
 - [http-server.md](http-server.md) — Listen address, workers, limits, keep-alive and streamed responses
 - [middlewares.md](middlewares.md) — Write and register middlewares, order, static files and their headers
+- [development.md](development.md) — `dev` config, Symfony profiler and toolbar, Xdebug
 - [reload-strategies.md](reload-strategies.md) — When a worker is replaced: exception, max_requests, memory, file_monitor, always and your own
 - [scheduler.md](scheduler.md) — `#[AsTask]`, the `workerman.task` tag, schedule formats, fixed-rate runs, jitter, locks and errors
 - [supervisor.md](supervisor.md) — `#[AsProcess]`, the `workerman.process` tag, restarts and errors
