@@ -1,6 +1,6 @@
 # Events
 
-The scheduler and the supervisor send Symfony events.
+The HTTP workers, the scheduler and the supervisor send Symfony events.
 You can listen to them, for example to send an alert when a task fails.
 The events are sent on the normal Symfony event dispatcher, so you use them like all other Symfony events.
 
@@ -8,6 +8,8 @@ The events are sent on the normal Symfony event dispatcher, so you use them like
 
 | Event | Sent | Methods |
 |---|---|---|
+| `CrazyGoat\WorkermanBundle\Event\WorkerStartedEvent` | When an HTTP worker has booted the kernel. | `getServerName()`, `getWorkerId()` |
+| `CrazyGoat\WorkermanBundle\Event\WorkerStoppingEvent` | When an HTTP worker stops. | `getServerName()`, `getWorkerId()` |
 | `CrazyGoat\WorkermanBundle\Event\TaskStartEvent` | Before a scheduled task method runs. | `getTaskName()`, `getServiceClass()` |
 | `CrazyGoat\WorkermanBundle\Event\TaskErrorEvent` | When a scheduled task method throws. | `getTaskName()`, `getServiceClass()`, `getError()` |
 | `CrazyGoat\WorkermanBundle\Event\ProcessStartEvent` | Before a supervised process method runs. | `getProcessName()`, `getServiceClass()` |
@@ -33,6 +35,59 @@ The exception is caught and not thrown again.
 If the service cannot be created, for example when its constructor throws, no event is sent.
 The start event and the error event are both sent only after the service exists.
 A task child then ends with exit code 1, and the scheduler writes a `Task "<name>" failed` line to the log.
+
+## HTTP worker events
+
+`getServerName()` is the `name` of the server.
+`getWorkerId()` is the number of the worker in that server, from 0.
+A new worker that replaces an old one has the same number.
+
+`WorkerStartedEvent` is sent one time in each worker, after the kernel boots and before the first request.
+
+`WorkerStoppingEvent` is sent when the worker stops: at `stop`, `restart` and `reload`, and when a
+[reload strategy](reload-strategies.md) (for example `max_requests`) replaces the worker.
+After the event, the worker shuts the kernel down.
+
+A listener that throws does not stop the worker.
+The worker writes an `[ERROR]` line to the Workerman log file.
+The listeners that come after it do not run for that event.
+An error in the kernel shutdown is logged in the same way.
+
+Keep these listeners short:
+
+- The worker accepts no request while a listener runs.
+- At a stop or reload that is not graceful, the worker has `stop_timeout` seconds (default 2). Then it is killed.
+- A worker that replaces itself (reload strategy) has no such limit. A listener that hangs blocks it.
+
+No stopping event is sent when the process is killed, ends with a fatal error or calls `exit()`.
+
+At a graceful stop or reload (`-g`), an open connection can still send a request after the event.
+The kernel then boots again for that request.
+No second `WorkerStartedEvent` is sent.
+
+### Example: flush a buffer before the worker stops
+
+```php
+<?php
+
+use CrazyGoat\WorkermanBundle\Event\WorkerStoppingEvent;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+
+#[AsEventListener]
+final class FlushMetrics
+{
+    public function __construct(private readonly MetricsBuffer $buffer)
+    {
+    }
+
+    public function __invoke(WorkerStoppingEvent $event): void
+    {
+        $this->buffer->flush();
+    }
+}
+```
+
+`MetricsBuffer` is a service of your application.
 
 ## Built-in listeners
 

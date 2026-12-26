@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- HTTP workers now send `WorkerStartedEvent` after the kernel boots and `WorkerStoppingEvent` when they stop. A listener that throws is logged and the worker continues. See [events.md](docs/events.md#http-worker-events) (#920)
+
+### Changed
+
+- An HTTP worker now shuts the kernel down when it stops or reloads, so the `shutdown()` method of each bundle runs (#920)
+
 ## [0.34.0] - 2026-12-26
 
 ### Changed

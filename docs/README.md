@@ -16,7 +16,7 @@ This directory contains documentation for the WorkermanBundle.
 - [reload-strategies.md](reload-strategies.md) — When a worker is replaced: exception, max_requests, memory, file_monitor, always and your own
 - [scheduler.md](scheduler.md) — `#[AsTask]`, the `workerman.task` tag, schedule formats, fixed-rate runs, jitter, locks and errors
 - [supervisor.md](supervisor.md) — `#[AsProcess]`, the `workerman.process` tag, restarts and errors
-- [events.md](events.md) — Task and process events, built-in listeners, an error listener example
+- [events.md](events.md) — HTTP worker, task and process events, built-in listeners, an error listener example
 - [extending.md](extending.md) — Tags, response strategies and where to find the other extension points
 - [deployment.md](deployment.md) — systemd unit, deploy script, user and group, OPcache, config cache owner, Docker, Kubernetes, logs and stop time
 - [reverse-proxy.md](reverse-proxy.md) — nginx and Caddy, trusted proxies, trusted hosts, HTTPS and HTTP/2, limits and keep-alive

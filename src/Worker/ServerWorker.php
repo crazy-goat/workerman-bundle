@@ -201,6 +201,7 @@ final readonly class ServerWorker
             $this->applyMaxRequestsOverride($handler, $worker);
 
             $worker->onMessage = $this->messageHandler($handler);
+            WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
 
             if ($limit instanceof ConnectionLimit) {
                 Timer::add(ConnectionLimit::RECHECK_INTERVAL, $limit->recheck(...));
