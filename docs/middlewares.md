@@ -281,6 +281,7 @@ Headers that the middleware changes:
 - A strong `ETag` of a compressed response becomes weak (`W/"..."`).
   `Response::isNotModified()` of Symfony accepts the weak value. Your own code must compare `If-None-Match` in the weak way too.
   A 304 answer to a client that has the weak value also has the weak value.
+  `If-Match` needs a strong value, so a weak `ETag` never matches it. If you use the `ETag` with `If-Match` (optimistic locking), send `Cache-Control: no-transform` with such a response.
 
 The compression uses CPU in the worker. A worker handles one request at a time, so a very big body delays the next requests.
 

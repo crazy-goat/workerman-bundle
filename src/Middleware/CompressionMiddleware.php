@@ -7,6 +7,7 @@ namespace CrazyGoat\WorkermanBundle\Middleware;
 use CrazyGoat\WorkermanBundle\Exception\CompressionMiddlewareException;
 use CrazyGoat\WorkermanBundle\Http\AcceptEncoding;
 use CrazyGoat\WorkermanBundle\Http\Request;
+use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
 use Workerman\Protocols\Http\Response;
 
 final readonly class CompressionMiddleware implements MiddlewareInterface
@@ -55,6 +56,7 @@ final readonly class CompressionMiddleware implements MiddlewareInterface
         $response = $next($request);
 
         if ($response->getStatusCode() === 304) {
+            $response = $this->copy($response);
             $this->handleNotModified($request, $response);
 
             return $response;
@@ -64,6 +66,7 @@ final readonly class CompressionMiddleware implements MiddlewareInterface
             return $response;
         }
 
+        $response = $this->copy($response);
         $this->addVary($response);
 
         if (strcasecmp($request->method(), 'HEAD') === 0
@@ -93,16 +96,27 @@ final readonly class CompressionMiddleware implements MiddlewareInterface
         return $normalized;
     }
 
+    private function copy(Response $response): Response
+    {
+        return clone $response;
+    }
+
     private function isCompressible(Response $response): bool
     {
         $status = $response->getStatusCode();
 
-        return $response->file === null
+        return !$this->isFile($response)
             && $status >= 200 && $status !== 204 && $status !== 206
             && $this->headerValues($response, 'Content-Encoding') === []
             && $this->headerValues($response, 'Content-Range') === []
             && !\in_array('no-transform', $this->tokens($response, 'Cache-Control'), true)
             && $this->hasListedType($response);
+    }
+
+    private function isFile(Response $response): bool
+    {
+        return $response->file !== null
+            || ($response instanceof HeadResponse && $this->headerValues($response, 'Accept-Ranges') !== []);
     }
 
     private function hasListedType(Response $response): bool

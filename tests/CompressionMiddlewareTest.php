@@ -12,6 +12,7 @@ use CrazyGoat\WorkermanBundle\Http\Response\Strategy\DefaultResponseStrategy;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\StreamedResponseStrategy;
 use CrazyGoat\WorkermanBundle\Middleware\CompressionMiddleware;
+use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
 use CrazyGoat\WorkermanBundle\Protocol\Http\Response\StreamedBinaryFileResponse;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -275,6 +276,67 @@ final class CompressionMiddlewareTest extends TestCase
 
         self::assertSame(['Content-Type' => 'text/plain'], $response->getHeaders());
         self::assertNotNull($response->file);
+    }
+
+    public function testAReusedResponseObjectIsNotChanged(): void
+    {
+        $body = $this->body();
+        $headers = ['Content-Type' => 'text/html', 'ETag' => '"abc"', 'Content-Length' => (string) self::BODY_SIZE];
+        $shared = new Response(200, $headers, $body);
+
+        $first = $this->handle($shared);
+        $second = $this->handle($shared, null);
+
+        self::assertSame('gzip', $first->getHeader('Content-Encoding'));
+        self::assertNull($second->getHeader('Content-Encoding'));
+        self::assertSame($body, $second->rawBody());
+        self::assertSame('"abc"', $second->getHeader('ETag'));
+        self::assertSame($headers, $shared->getHeaders());
+        self::assertSame($body, $shared->rawBody());
+    }
+
+    public function testAReused304ResponseObjectIsNotChanged(): void
+    {
+        $shared = new Response(304, ['ETag' => '"abc"']);
+
+        $first = $this->handle($shared, headers: ['If-None-Match' => 'W/"abc"']);
+        $second = $this->handle($shared, null, headers: ['If-None-Match' => '"abc"']);
+
+        self::assertSame('W/"abc"', $first->getHeader('ETag'));
+        self::assertSame('"abc"', $second->getHeader('ETag'));
+        self::assertSame(['ETag' => '"abc"'], $shared->getHeaders());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function fileMethodProvider(): iterable
+    {
+        yield 'GET' => ['GET'];
+        yield 'HEAD' => ['HEAD'];
+    }
+
+    #[DataProvider('fileMethodProvider')]
+    public function testStaticFileGetsNoVary(string $method): void
+    {
+        $static = new StaticFilesMiddleware(__DIR__ . '/Fixtures');
+        $response = (new CompressionMiddleware())(
+            new Request("{$method} /test_download.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\n\r\n"),
+            static fn(Request $request): Response => $static($request, static fn(): Response => new Response(404)),
+        );
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertNull($response->getHeader('Vary'));
+    }
+
+    #[DataProvider('fileMethodProvider')]
+    public function testBinaryFileResponseGetsNoVary(string $method): void
+    {
+        $converter = new ResponseConverter([new BinaryFileResponseStrategy(), new DefaultResponseStrategy()]);
+        $file = new BinaryFileResponse(__FILE__, \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['Content-Type' => 'text/plain']);
+        $converted = $converter->convert($file, $this->createMock(TcpConnection::class), '1.1', $method);
+
+        self::assertNull($this->handle($converted, method: $method)->getHeader('Vary'));
     }
 
     /**
