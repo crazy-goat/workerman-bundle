@@ -16,7 +16,7 @@ For the scripts of the bundle itself, see [`bin/README.md`](../bin/README.md).
 ## `workerman:server`
 
 ```bash
-bin/console workerman:server <action> [-d] [-g] [--listen=ADDRESS] [--processes=N] [--max-requests=N] [--server=NAME]
+bin/console workerman:server <action> [-d] [-g] [--listen=ADDRESS] [--processes=N] [--max-requests=N] [--server=NAME] [--format=text|json]
 ```
 
 The `action` argument is required.
@@ -43,6 +43,7 @@ These are the options:
 | `--processes=N` | `start`, `restart` | Replaces `processes` of one server for this run. |
 | `--max-requests=N` | `start`, `restart` | Turns on the `max_requests` reload strategy with `requests: N` for this run. |
 | `--server=NAME` | `start`, `restart` | Selects the server that `--listen` and `--processes` change. |
+| `--format=FORMAT` | `status` | `text` (default) or `json`. See [status as JSON](#status-as-json). |
 
 The `-d` option has no effect on `stop` and `reload`.
 On its own, the `-g` option has no effect on `start`.
@@ -152,6 +153,107 @@ The `status` action asks the master process to write a status file.
 Then it prints the content.
 It waits as long as the `status_timeout` setting (5 seconds by default).
 If no data arrives in time, it prints the warning `No status data available.`
+
+#### Status as JSON
+
+```bash
+bin/console workerman:server status --format=json
+```
+
+The command prints one JSON document to stdout, without other text.
+It works for a server in daemon mode and in the foreground.
+
+The exit code tells the state:
+
+| Exit code | `state` | Meaning |
+|-----------|---------|---------|
+| 0 | `running` | The master process answered. Some workers can be without an answer. |
+| 3 | `not_running` | No server runs. |
+| 1 | `error` | The command cannot tell the state, for example another user runs the server, or the master process gave no data in `status_timeout`. |
+
+Run the command as the user that started the server, or as `root`.
+Exit code 1 without a JSON document means that the command stopped before it read the status, for example because the application did not boot or an option is wrong.
+
+```json
+{
+    "schema_version": 1,
+    "state": "running",
+    "message": null,
+    "master": {
+        "pid": 100,
+        "mode": "daemon",
+        "started_at": "2026-10-03 18:11:22",
+        "workerman_version": "5.2.3",
+        "php_version": "8.4.1",
+        "load_average": [0.82, 0.77, 0.46]
+    },
+    "summary": {
+        "workers": 2,
+        "answered": 1,
+        "not_answered": 1,
+        "memory_bytes": 9248440,
+        "connections": 0,
+        "send_fail": 0,
+        "timers": 1,
+        "requests": 40
+    },
+    "workers": [
+        {
+            "pid": 115,
+            "name": "[Server] web",
+            "listen": "http://0.0.0.0:8080",
+            "answered": true,
+            "memory_bytes": 9248440,
+            "connections": 0,
+            "send_fail": 0,
+            "timers": 1,
+            "requests": 40
+        },
+        {
+            "pid": 130,
+            "name": "[Process]",
+            "listen": null,
+            "answered": false,
+            "memory_bytes": null,
+            "connections": null,
+            "send_fail": null,
+            "timers": null,
+            "requests": null
+        }
+    ],
+    "exits": [
+        {"name": "[Server] web", "status": 0, "count": 4}
+    ]
+}
+```
+
+All keys are always present.
+`schema_version` changes when a key changes its name or meaning. New keys can appear without a change of the version.
+When `state` is not `running`, `message` tells why, `master` and `summary` are `null`, and `workers` and `exits` are empty.
+
+| Key | Description |
+|-----|-------------|
+| `master.pid` | The process ID of the master process. |
+| `master.mode` | `daemon` or `foreground`. |
+| `master.started_at` | The start time, in the time zone of the server. |
+| `master.load_average` | The load of the machine for 1, 5 and 15 minutes, or `null`. |
+| `summary.workers` | The number of worker processes of the server. |
+| `summary.answered`, `summary.not_answered` | How many of them gave data, and how many did not. |
+| `summary.memory_bytes`, `connections`, `send_fail`, `timers`, `requests` | The sums of the workers that answered. |
+| `workers[].name` | The name of the worker group. All supervised processes have the name `[Process]`. |
+| `workers[].listen` | The listen address, or `null` for a worker without a socket. |
+| `workers[].answered` | `false` if the worker gave no data in `status_timeout`. Its numbers are `null`. |
+| `workers[].memory_bytes` | The memory that PHP uses, in steps of about 10 KB. |
+| `workers[].connections` | The number of open connections. |
+| `workers[].send_fail` | The number of failed sends since the worker started. |
+| `workers[].timers` | The number of timers. |
+| `workers[].requests` | The number of requests since the worker started. |
+| `exits[]` | How workers of one group ended since the server started. `status` is the raw wait status: `0` is a normal end (also a reload), `256` is exit code 1, `9` is a kill. One name can appear more than once. |
+
+A worker that runs a long task, or a supervised process that does not return to the event loop, cannot answer
+(see [issue 1296](https://github.com/crazy-goat/workerman-bundle/issues/1296)).
+The command then waits the full `status_timeout` and reports the worker with `answered: false`.
+Do not run two `status` commands at the same time: they use the same file.
 
 ### connections
 
