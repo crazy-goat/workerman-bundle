@@ -643,7 +643,8 @@ WorkermanExceptionInterface
 ├── SfxExtractionException (extends \RuntimeException)
 ├── ValidationException (extends \InvalidArgumentException)
 │   ├── FileUploadValidationException
-│   └── InvalidCacheWarmupTimeoutException
+│   ├── InvalidCacheWarmupTimeoutException
+│   └── InvalidRunOverrideException
 ├── SchedulerException (extends \InvalidArgumentException)
 │   ├── InvalidTriggerException
 │   └── InvalidCronExpressionException

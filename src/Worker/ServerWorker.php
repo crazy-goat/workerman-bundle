@@ -6,12 +6,14 @@ namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Http\EarlyHints;
+use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\PharHelper;
+use CrazyGoat\WorkermanBundle\Reboot\Strategy\MaxJobsRebootStrategy;
 use CrazyGoat\WorkermanBundle\Utils;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Workerman\Connection\TcpConnection;
@@ -51,6 +53,7 @@ final readonly class ServerWorker
     /**
      * @param ServerConfig $serverConfig
      * @param mixed[]      $restartConfig
+     * @param array{requests: int, dispersion?: int}|null $maxRequestsOverride
      */
     public function __construct(
         KernelFactory $kernelFactory,
@@ -61,6 +64,7 @@ final readonly class ServerWorker
         int           $keepaliveTimeout = 30,
         array         $restartConfig = [],
         string        $runtimeDir = '',
+        private ?array $maxRequestsOverride = null,
     ) {
         $this->restartBackoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig);
 
@@ -95,7 +99,7 @@ final readonly class ServerWorker
     private function createNetworkWorker(ListenScheme $scheme, string $listen, array $serverConfig): Worker
     {
         $listen = str_replace($scheme->value . '://', $scheme->workermanPrefix(), $listen);
-        $context = $scheme->requiresSslContext() ? $this->createSslContext($serverConfig) : [];
+        $context = $scheme->requiresSslContext() ? SslContext::fromServerConfig($serverConfig) : [];
 
         return new Worker($listen, $context);
     }
@@ -180,6 +184,7 @@ final readonly class ServerWorker
             $kernel = $kernelFactory->bootKernel();
 
             $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
+            $this->applyMaxRequestsOverride($handler, $worker);
 
             $worker->onMessage = $this->messageHandler($handler);
 
@@ -322,102 +327,21 @@ final readonly class ServerWorker
         return $callable;
     }
 
-    /**
-     * @param ServerConfig $serverConfig
-     * @return array{ssl: array{local_cert: string, local_pk: string}}
-     */
-    private function createSslContext(array $serverConfig): array
+    private function applyMaxRequestsOverride(callable $handler, Worker $worker): void
     {
-        $cert = $serverConfig['local_cert'] ?? null;
-        $key = $serverConfig['local_pk'] ?? null;
-
-        if (!is_string($cert) || $cert === '') {
-            throw new \InvalidArgumentException(
-                'SSL configuration requires "local_cert" option for HTTPS server.',
-            );
+        if ($this->maxRequestsOverride === null) {
+            return;
         }
 
-        if (!is_string($key) || $key === '') {
-            throw new \InvalidArgumentException(
-                'SSL configuration requires "local_pk" option for HTTPS server.',
-            );
+        if (!$handler instanceof HttpRequestHandler) {
+            $worker->log('[WARN] --max-requests has no effect: "workerman.http_request_handler" is not the handler of the bundle.');
+
+            return;
         }
 
-        if (is_link($cert)) {
-            throw new \InvalidArgumentException(
-                sprintf('SSL certificate path must not be a symlink: %s', $cert),
-            );
-        }
-
-        if (is_link($key)) {
-            throw new \InvalidArgumentException(
-                sprintf('SSL private key path must not be a symlink: %s', $key),
-            );
-        }
-
-        if (!is_file($cert)) {
-            throw new \InvalidArgumentException(
-                sprintf('SSL certificate path must be a regular file: %s', $cert),
-            );
-        }
-
-        if (!is_file($key)) {
-            throw new \InvalidArgumentException(
-                sprintf('SSL private key path must be a regular file: %s', $key),
-            );
-        }
-
-        if (!is_readable($cert)) {
-            throw new \InvalidArgumentException(
-                sprintf('SSL certificate file is not readable: %s', $cert),
-            );
-        }
-
-        if (!is_readable($key)) {
-            throw new \InvalidArgumentException(
-                sprintf('SSL private key file is not readable: %s', $key),
-            );
-        }
-
-        $certContents = file_get_contents($cert);
-        if ($certContents === false) {
-            throw new \InvalidArgumentException(
-                sprintf('SSL certificate file could not be read: %s', $cert),
-            );
-        }
-
-        $x509 = @\openssl_x509_read($certContents);
-        if ($x509 === false) {
-            throw new \InvalidArgumentException(
-                sprintf('SSL certificate is not a valid X.509 certificate: %s', $cert),
-            );
-        }
-
-        $keyContents = file_get_contents($key);
-        if ($keyContents === false) {
-            throw new \InvalidArgumentException(
-                sprintf('SSL private key file could not be read: %s', $key),
-            );
-        }
-
-        $privateKey = \openssl_pkey_get_private($keyContents);
-        if ($privateKey === false) {
-            throw new \InvalidArgumentException(
-                sprintf('SSL private key is not a valid private key: %s', $key),
-            );
-        }
-
-        if (!\openssl_x509_check_private_key($x509, $privateKey)) {
-            throw new \InvalidArgumentException(
-                sprintf('SSL certificate and private key do not match: %s and %s', $cert, $key),
-            );
-        }
-
-        return [
-            'ssl' => [
-                'local_cert' => $cert,
-                'local_pk' => $key,
-            ],
-        ];
+        $handler->overrideRebootStrategy('workerman.max_requests_reboot_strategy', new MaxJobsRebootStrategy(
+            $this->maxRequestsOverride['requests'],
+            $this->maxRequestsOverride['dispersion'] ?? 0,
+        ));
     }
 }

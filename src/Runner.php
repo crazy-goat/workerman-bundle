@@ -30,6 +30,7 @@ readonly class Runner implements RunnerInterface
         private KernelFactory $kernelFactory,
         ?int $cacheWarmupTimeout = null,
         private ?LoggerInterface $logger = null,
+        private ?RunOverrides $overrides = null,
     ) {
         if ($cacheWarmupTimeout === null) {
             $cacheWarmupTimeout = CacheWarmupTimeoutConfig::resolve();
@@ -62,6 +63,10 @@ readonly class Runner implements RunnerInterface
             $this->warmUpCache($configLoader, true);
             $configLoader = $this->createConfigLoader();
             $config = $configLoader->getWorkermanConfig();
+        }
+
+        if ($this->overrides instanceof RunOverrides) {
+            $config = $this->overrides->applyTo($config);
         }
 
         $schedulerConfig = $configLoader->getSchedulerConfig();
@@ -420,6 +425,7 @@ readonly class Runner implements RunnerInterface
             assert($restartGroup === null || is_string($restartGroup));
             RestartBackoff::prepare($runtimeDir, $restartUser, $restartGroup);
         }
+        $maxRequestsOverride = $this->overrides?->maxRequests !== null ? $config['reload_strategy']['max_requests'] : null;
         foreach ($config['servers'] as $serverConfig) {
             new ServerWorker(
                 kernelFactory: $this->kernelFactory,
@@ -430,6 +436,7 @@ readonly class Runner implements RunnerInterface
                 keepaliveTimeout: $config['keepalive_timeout'] ?? 30,
                 restartConfig: $restartConfig,
                 runtimeDir: $runtimeDir,
+                maxRequestsOverride: $maxRequestsOverride,
             );
         }
 
