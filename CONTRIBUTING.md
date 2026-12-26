@@ -148,7 +148,8 @@ The installer asks git where the hooks folder is (`git rev-parse --git-path hook
    - Add entry under `[Unreleased]` section
    - Follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format
    - Include issue number (e.g., `(#65)`)
-   - Use appropriate section: `Added`, `Changed`, `Fixed`, `Removed`, or `Deprecated`
+   - Use appropriate section: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`, or `Internal`
+   - Use `Internal` for changes that users do not notice (tests, CI, lint, refactoring). Put it last in the version
 
 ### Running tests in Docker (no local PHP needed)
 

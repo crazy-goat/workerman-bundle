@@ -39,7 +39,9 @@ In `CHANGELOG.md`:
 
 - Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`.
 - Add a fresh empty `## [Unreleased]` above it.
-- Group entries under Added, Changed, Deprecated, Removed, Fixed, Security.
+- Group entries under Added, Changed, Deprecated, Removed, Fixed, Security, Internal.
+  Internal holds changes that users do not notice (tests, CI, lint, refactoring). It is the
+  last subheading of a version. Do not regroup old versions.
 - Update the compare links at the bottom, if the file has them.
 - Check that every issue of the milestone is referenced in the new section; a merged pull
   request without a CHANGELOG entry is easy to miss:
