@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An HTTP worker now shuts the kernel down when it stops or reloads, so the `shutdown()` method of each bundle runs (#920)
 
+### Fixed
+
+- A scheduled task no longer starts while its previous run is still active, in the rare case that a third run ends at the same moment (#1230)
+
 ## [0.34.0] - 2026-12-26
 
 ### Changed

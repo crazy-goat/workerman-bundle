@@ -18,6 +18,8 @@ final class SchedulerWorker
 {
     private const PROCESS_TITLE = '[Scheduler]';
 
+    private const PID_FILE_ATTEMPTS = 3;
+
     private readonly Worker $worker;
 
     /** @var array<string, resource> */
@@ -198,11 +200,13 @@ final class SchedulerWorker
             return;
         }
 
+        $this->releaseLock($fp);
+
         $pid = \pcntl_fork();
         if ($pid === -1) {
-            $this->handleForkError($fp, $trigger, $service, $taskName, $handler);
+            $this->handleForkError($trigger, $service, $taskName, $handler);
         } elseif ($pid > 0) {
-            $this->handleParent($fp, $trigger, $service, $taskName, $handler);
+            $this->handleParent($trigger, $service, $taskName, $handler);
         } else {
             $this->handleChild($pidFile, $service, $taskName, $handler);
         }
@@ -291,16 +295,14 @@ final class SchedulerWorker
         fclose($fp);
     }
 
-    private function handleForkError(mixed $fp, TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler): void
+    private function handleForkError(TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler): void
     {
-        $this->releaseLock($fp);
         $this->worker->log(sprintf('%s Task "%s" call error!', $this->worker->name, $taskName));
         $this->scheduleCallback($trigger, $service, $taskName, $handler);
     }
 
-    private function handleParent(mixed $fp, TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler): void
+    private function handleParent(TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler): void
     {
-        $this->releaseLock($fp);
         $this->worker->log(sprintf('%s Task "%s" called', $this->worker->name, $taskName));
         $this->scheduleCallback($trigger, $service, $taskName, $handler);
     }
@@ -398,26 +400,29 @@ final class SchedulerWorker
      */
     private function openChildPidFile(string $pidFile): mixed
     {
-        if ($this->isPidFileSymlink($pidFile)) {
-            return null;
-        }
+        for ($attempt = 0; $attempt < self::PID_FILE_ATTEMPTS; ++$attempt) {
+            if ($this->isPidFileSymlink($pidFile)) {
+                return null;
+            }
 
-        $fp = @fopen($pidFile, 'c');
-        if ($fp === false) {
-            return null;
-        }
+            $fp = @fopen($pidFile, 'c');
+            if ($fp === false) {
+                return null;
+            }
 
-        if ($this->isPidFileInodeMismatch($fp, $pidFile)) {
+            if (!flock($fp, LOCK_EX | LOCK_NB)) {
+                fclose($fp);
+                return null;
+            }
+
+            if (!$this->isPidFileInodeMismatch($fp, $pidFile)) {
+                return $fp;
+            }
+
             fclose($fp);
-            return null;
         }
 
-        if (!flock($fp, LOCK_EX | LOCK_NB)) {
-            fclose($fp);
-            return null;
-        }
-
-        return $fp;
+        return null;
     }
 
     private function getTaskPidPath(ServiceMethod $service): string
