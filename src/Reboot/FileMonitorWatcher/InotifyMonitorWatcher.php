@@ -136,8 +136,9 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
                 || $this->isFlagSet($event['mask'], IN_MOVED_TO | IN_ISDIR)
             ) {
                 $parentPath = $this->pathByWd[$event['wd']] ?? null;
-                if ($parentPath !== null && isset($this->treeWds[$event['wd']])) {
-                    $this->watchDirTree($parentPath . '/' . $event['name']);
+                $path = $parentPath . '/' . $event['name'];
+                if ($parentPath !== null && (isset($this->treeWds[$event['wd']]) || in_array($path, $this->sourceDir, true))) {
+                    $this->watchDirTree($path);
                 }
                 continue;
             }

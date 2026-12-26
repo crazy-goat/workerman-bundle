@@ -129,9 +129,8 @@ class PollingMonitorWatcher extends FileMonitorWatcher
     {
         return array_map(static function (string $path): ?string {
             clearstatcache(true, $path);
-            $stat = is_file($path) ? @stat($path) : false;
 
-            return $stat === false ? null : $stat['mtime'] . ':' . $stat['size'] . ':' . $stat['ino'];
+            return is_file($path) ? @filemtime($path) . ':' . @hash_file('xxh128', $path) : null;
         }, $this->sourceFiles);
     }
 

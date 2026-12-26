@@ -60,12 +60,24 @@ $steps = [
         file_put_contents($dir . '/vendor/lib.php', '<?php');
     }],
     'save of a named file' => [true, static fn() => $save($dir . '/.env', 'A=22')],
+    'a change of a named file with the same size and time' => [true, static function () use ($dir): void {
+        $time = (int) filemtime($dir . '/.env');
+        file_put_contents($dir . '/.env', 'A=33');
+        touch($dir . '/.env', $time);
+    }],
     'creation of a named file' => [true, static fn() => $save($dir . '/.env.local', 'A=3')],
     'removal of a named file' => [true, static fn(): bool => unlink($dir . '/.env.local')],
     'creation of a named file outside file_pattern' => [true, static fn() => $save($dir . '/settings.txt', 'x')],
     'a file in a watched directory' => [true, static function () use ($dir): void {
         file_put_contents($dir . '/src/a.php', '<?php');
         touch($dir . '/src/a.php', time() + 5);
+    }],
+    'a file in a watched directory that was moved away and back' => [true, static function () use ($dir): void {
+        rename($dir . '/src', $dir . '/src.old');
+        rename($dir . '/src.old', $dir . '/src');
+        usleep(300_000);
+        file_put_contents($dir . '/src/b.php', '<?php');
+        touch($dir . '/src/b.php', time() + 20);
     }],
 ];
 
