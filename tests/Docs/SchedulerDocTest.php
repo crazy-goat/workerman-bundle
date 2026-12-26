@@ -12,6 +12,7 @@ use CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerFactory;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Yaml\Yaml;
 
 #[CoversNothing]
@@ -98,6 +99,16 @@ final class SchedulerDocTest extends TestCase
         foreach ($blocks[1] as $block) {
             $parsed = Yaml::parse($block);
             self::assertIsArray($parsed);
+            self::assertSame([], array_diff(array_keys($parsed), ['services', 'workerman', 'framework', 'parameters']), $block);
+            foreach (DocsHelper::workermanConfigsFromYaml($block) as $config) {
+                (new Processor())->process(DocsHelper::configTree(), [$config]);
+            }
+            foreach (array_keys($parsed['parameters'] ?? []) as $parameter) {
+                self::assertStringStartsWith('env(', (string) $parameter);
+            }
+            if (!isset($parsed['services'])) {
+                continue;
+            }
             foreach ($parsed['services'] as $definition) {
                 foreach ($definition['tags'] as $tag) {
                     $attributes = $tag['workerman.task'] ?? $tag;
@@ -107,9 +118,10 @@ final class SchedulerDocTest extends TestCase
                         self::assertContains('name', array_keys($tag['workerman.task']));
                     }
 
-                    self::assertSame([], array_diff(array_keys($attributes), ['schedule', 'method', 'jitter']));
+                    self::assertSame([], array_diff(array_keys($attributes), ['schedule', 'method', 'jitter', 'immediate', 'lock']));
                     self::assertTrue(is_int($attributes['schedule']) || is_string($attributes['schedule']));
                     self::assertIsInt($attributes['jitter'] ?? 0);
+                    self::assertIsBool($attributes['immediate'] ?? false);
                     self::assertNotSame('', (string) TriggerFactory::create($attributes['schedule'], $attributes['jitter'] ?? 0));
                 }
             }

@@ -124,6 +124,8 @@ final readonly class ServicesConfigurator
                 'schedule' => $attribute->schedule,
                 'method' => $attribute->method,
                 'jitter' => $attribute->jitter,
+                'immediate' => $attribute->immediate,
+                'lock' => $attribute->lock,
             ]);
         });
     }

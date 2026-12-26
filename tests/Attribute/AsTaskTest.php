@@ -163,7 +163,7 @@ final class AsTaskTest extends TestCase
         $constructor = $reflection->getConstructor();
         $this->assertNotNull($constructor, 'AsTask must have a constructor');
 
-        $this->assertCount(4, $constructor->getParameters(), 'AsTask constructor must have exactly 4 parameters');
+        $this->assertCount(6, $constructor->getParameters(), 'AsTask constructor must have exactly 6 parameters');
     }
 
     #[Depends('testConstructorParameterCountIsStable')]
@@ -178,7 +178,7 @@ final class AsTaskTest extends TestCase
             $constructor->getParameters(),
         );
 
-        $this->assertSame(['name', 'schedule', 'method', 'jitter'], $names);
+        $this->assertSame(['name', 'schedule', 'method', 'jitter', 'immediate', 'lock'], $names);
     }
 
     public function testConstructorParameterTypesAreStable(): void
@@ -194,6 +194,8 @@ final class AsTaskTest extends TestCase
             'schedule' => ['type' => 'string', 'allowsNull' => true],
             'method' => ['type' => 'string', 'allowsNull' => true],
             'jitter' => ['type' => 'int', 'allowsNull' => true],
+            'immediate' => ['type' => 'bool', 'allowsNull' => false],
+            'lock' => ['type' => 'string', 'allowsNull' => true],
         ];
 
         foreach ($params as $param) {

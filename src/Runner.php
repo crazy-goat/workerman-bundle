@@ -580,8 +580,15 @@ readonly class Runner implements RunnerInterface
         assert(is_array($config['servers']));
         $pidFile = $this->resolveRuntimePath((string) ($config['pid_file'] ?? ''));
         $runtimeDir = $pidFile !== '' ? dirname($pidFile) : '';
+        if (!$this->isSectionEnabled($config, 'scheduler', $schedulerConfig !== [])) {
+            $schedulerConfig = [];
+        }
+        if (!$this->isSectionEnabled($config, 'processes', $processConfig !== [])) {
+            $processConfig = [];
+        }
         if ($this->isStartOrRestart()) {
             RestartBackoff::reset($runtimeDir);
+            SchedulerWorker::forgetImmediateRuns($runtimeDir);
         }
         $restartConfig = $config['restart'] ?? [];
         assert(is_array($restartConfig));
@@ -697,6 +704,20 @@ readonly class Runner implements RunnerInterface
     protected function messengerInstalled(): bool
     {
         return class_exists(\Symfony\Component\Messenger\Worker::class);
+    }
+
+    /**
+     * @param mixed[] $config
+     */
+    private function isSectionEnabled(array $config, string $section, bool $inUse): bool
+    {
+        $options = $config[$section] ?? [];
+        $enabled = !\is_array($options) || ($options['enabled'] ?? true) !== false;
+        if (!$enabled && $inUse && $this->isStartOrRestart()) {
+            $this->logStartupWarning(\sprintf('[INFO] Not started: "workerman.%s.enabled" is false.', $section));
+        }
+
+        return $enabled;
     }
 
     protected function fork(): int
