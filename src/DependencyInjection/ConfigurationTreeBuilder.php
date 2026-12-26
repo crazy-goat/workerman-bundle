@@ -24,6 +24,7 @@ final readonly class ConfigurationTreeBuilder
         $children = $root->children();
 
         $this->configureTopLevelPrimitiveNodes($children);
+        $this->configureWarmNode($children);
         $this->configureRestartNode($children);
         $this->configureSchedulerNode($children);
         $this->configureProcessesNode($children);
@@ -175,6 +176,16 @@ final readonly class ConfigurationTreeBuilder
                         ->defaultTrue()
                         ->end()
                     ->end()
+                ->end();
+    }
+
+    private function configureWarmNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('warm')
+                ->info('IDs of services that each HTTP worker builds when it starts, before the first request. Private services work too.')
+                ->prototype('scalar')->cannotBeEmpty()->end()
+                ->defaultValue([])
                 ->end();
     }
 

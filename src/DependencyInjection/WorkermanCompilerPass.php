@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
+use CrazyGoat\WorkermanBundle\Event\WorkerStartedEvent;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\Response\ResponseConverter;
 use CrazyGoat\WorkermanBundle\Middleware\SymfonyController;
@@ -12,7 +13,9 @@ use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\PeriodicalTrigger;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerFactory;
 use CrazyGoat\WorkermanBundle\Supervisor\ProcessHandler;
+use CrazyGoat\WorkermanBundle\Worker\ServiceWarmer;
 use Symfony\Component\DependencyInjection\Alias;
+use Symfony\Component\DependencyInjection\Argument\ServiceLocatorArgument;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -54,6 +57,7 @@ final class WorkermanCompilerPass implements CompilerPassInterface
         $this->prepareMiddlewares($container, $configLoader);
         $this->prepareSchedulerLock($container, $configLoader, $tasks);
         $this->recordUsedEnvs($container, $configLoader);
+        $this->registerServiceWarmer($container, $configLoader);
 
         $container
             ->register('workerman.task_locator', ServiceLocator::class)
@@ -277,6 +281,34 @@ final class WorkermanCompilerPass implements CompilerPassInterface
                 }
             }
         }
+    }
+
+    private function registerServiceWarmer(ContainerBuilder $container, Definition $configLoader): void
+    {
+        $ids = [];
+        foreach ($configLoader->getMethodCalls() as [$method, $arguments]) {
+            if ($method === 'setWorkermanConfig' && is_array($arguments[0]['warm'] ?? null)) {
+                $ids = $arguments[0]['warm'];
+            }
+        }
+
+        $services = [];
+        foreach ($ids as $id) {
+            if (!is_string($id) || !$container->has($id)) {
+                throw new InvalidArgumentException(sprintf('The service "%s" from "workerman.warm" does not exist.', is_scalar($id) ? $id : get_debug_type($id)));
+            }
+
+            $services[$id] = new Reference($id);
+        }
+
+        if ($services === []) {
+            return;
+        }
+
+        $container
+            ->register('workerman.service_warmer', ServiceWarmer::class)
+            ->setArguments([new ServiceLocatorArgument($services), array_keys($services)])
+            ->addTag('kernel.event_listener', ['event' => WorkerStartedEvent::class, 'method' => '__invoke', 'priority' => 1024]);
     }
 
     private function recordUsedEnvs(ContainerBuilder $container, Definition $configLoader): void

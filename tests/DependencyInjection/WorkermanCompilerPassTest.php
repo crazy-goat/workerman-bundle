@@ -154,6 +154,25 @@ final class WorkermanCompilerPassTest extends TestCase
         $this->compilerPass->process($this->container);
     }
 
+    public function testWarmRegistersTheWarmerOnlyWhenSet(): void
+    {
+        $this->registerConfigLoaderWithConfig(['warm' => []]);
+
+        $this->compilerPass->process($this->container);
+
+        $this->assertFalse($this->container->has('workerman.service_warmer'));
+    }
+
+    public function testUnknownWarmServiceFailsAtContainerBuild(): void
+    {
+        $this->registerConfigLoaderWithConfig(['warm' => ['missing_service']]);
+
+        $this->expectException(\Symfony\Component\DependencyInjection\Exception\InvalidArgumentException::class);
+        $this->expectExceptionMessage('The service "missing_service" from "workerman.warm" does not exist.');
+
+        $this->compilerPass->process($this->container);
+    }
+
     /**
      * @return list<string>
      */
