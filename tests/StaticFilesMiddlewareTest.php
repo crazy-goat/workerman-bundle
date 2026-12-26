@@ -1579,6 +1579,155 @@ final class StaticFilesMiddlewareTest extends TestCase
         $this->assertEquals(200, $response->getStatusCode());
     }
 
+    /**
+     * @return iterable<string, array{list<string>, int}>
+     */
+    public static function conditionalRequestProvider(): iterable
+    {
+        $future = 'If-Modified-Since: Fri, 01 Jan 2100 00:00:00 GMT';
+
+        yield 'matching tag' => [['If-None-Match: {etag}'], 304];
+        yield 'weak tag' => [['If-None-Match: W/{etag}'], 304];
+        yield 'wildcard' => [['If-None-Match: *'], 304];
+        yield 'list' => [['If-None-Match: "a", W/{etag} ,"b"'], 304];
+        yield 'list with empty elements and no spaces' => [['If-None-Match: ,"a",,{etag},'], 304];
+        yield 'comma inside another tag' => [['If-None-Match: "a,b", {etag}'], 304];
+        yield 'several header lines' => [['If-None-Match: "a"', 'If-None-Match: {etag}'], 304];
+        yield 'other tag' => [['If-None-Match: "other"'], 200];
+        yield 'other tag and fresh date' => [['If-None-Match: "other"', $future], 200];
+        yield 'empty value and fresh date' => [['If-None-Match:', $future], 200];
+        yield 'unquoted tag and fresh date' => [['If-None-Match: {opaque}', $future], 200];
+        yield 'unterminated tag' => [['If-None-Match: "{opaque}'], 200];
+        yield 'matching tag and old date' => [['If-None-Match: {etag}', 'If-Modified-Since: Thu, 01 Jan 1970 00:00:00 GMT'], 304];
+        yield 'date in the future' => [[$future], 304];
+        yield 'rfc850 date' => [['If-Modified-Since: Friday, 01-Jan-38 00:00:00 GMT'], 304];
+        yield 'asctime date' => [['If-Modified-Since: Fri Jan  1 00:00:00 2100'], 304];
+        yield 'old date' => [['If-Modified-Since: Thu, 01 Jan 1970 00:00:00 GMT'], 200];
+        yield 'not a date' => [['If-Modified-Since: garbage'], 200];
+        yield 'empty date' => [['If-Modified-Since:'], 200];
+        yield 'relative time' => [['If-Modified-Since: tomorrow'], 200];
+        yield 'two date lines' => [[$future, $future], 200];
+        yield 'impossible date' => [['If-Modified-Since: Fri, 99 Foo 2100 00:00:00 GMT'], 200];
+    }
+
+    /**
+     * @param list<string> $headerLines
+     */
+    #[DataProvider('conditionalRequestProvider')]
+    public function testConditionalRequest(array $headerLines, int $expectedStatus): void
+    {
+        $middleware = new StaticFilesMiddleware($this->rootDirectory);
+        $next = fn(): Response => new Response(404);
+        $etag = $middleware($this->createRequest('/test.txt'), $next)->getHeader('ETag');
+        assert(is_string($etag));
+
+        $lines = strtr(implode("\r\n", $headerLines), ['{etag}' => $etag, '{opaque}' => trim($etag, '"')]);
+        $response = $middleware(new Request("GET /test.txt HTTP/1.1\r\nHost: localhost\r\n{$lines}\r\n\r\n"), $next);
+
+        $this->assertSame($expectedStatus, $response->getStatusCode());
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, string|null}>
+     */
+    public static function notModifiedRepresentationProvider(): iterable
+    {
+        yield 'GET' => ['GET', [], null];
+        yield 'HEAD' => ['HEAD', [], null];
+        yield 'precompressed plain' => ['GET', ['br'], null];
+        yield 'precompressed br' => ['GET', ['br'], 'br'];
+    }
+
+    /**
+     * @param list<string> $precompressed
+     */
+    #[DataProvider('notModifiedRepresentationProvider')]
+    public function testNotModifiedHasTheValidatorsOfTheOkResponse(string $method, array $precompressed, ?string $acceptEncoding): void
+    {
+        file_put_contents($this->rootDirectory . '/test.txt.br', 'fake-br-bytes');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], false, $precompressed);
+            $next = fn(): Response => new Response(404);
+            $request = $this->createRequest('/test.txt', $method);
+            if ($acceptEncoding !== null) {
+                $request->setHeader('Accept-Encoding', $acceptEncoding);
+            }
+            $ok = $middleware($request, $next);
+            $etag = $ok->getHeader('ETag');
+            assert(is_string($etag));
+
+            $request->setHeader('If-None-Match', $etag);
+            $notModified = $middleware($request, $next);
+
+            $this->assertSame(304, $notModified->getStatusCode());
+            foreach (['ETag', 'Last-Modified', 'Cache-Control', 'Vary'] as $name) {
+                $this->assertSame($ok->getHeader($name), $notModified->getHeader($name), $name);
+            }
+            $wire = (string) $notModified;
+            $this->assertStringNotContainsString('Content-', $wire);
+            $this->assertStringEndsWith("\r\n\r\n", $wire);
+            $this->assertSame(1, substr_count($wire, "\r\n\r\n"));
+        } finally {
+            unlink($this->rootDirectory . '/test.txt.br');
+        }
+    }
+
+    public function testEtagOfAPrecompressedVariantDoesNotValidateThePlainFile(): void
+    {
+        file_put_contents($this->rootDirectory . '/test.txt.br', 'fake-br-bytes');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], false, ['br']);
+            $next = fn(): Response => new Response(404);
+            $request = $this->createRequest('/test.txt');
+            $request->setHeader('Accept-Encoding', 'br');
+            $etag = $middleware($request, $next)->getHeader('ETag');
+            assert(is_string($etag));
+
+            $plain = $this->createRequest('/test.txt');
+            $plain->setHeader('If-None-Match', $etag);
+
+            $this->assertSame(200, $middleware($plain, $next)->getStatusCode());
+        } finally {
+            unlink($this->rootDirectory . '/test.txt.br');
+        }
+    }
+
+    public function testEtagChangesWithTheSizeWhenTheModificationTimeIsTheSame(): void
+    {
+        $file = $this->rootDirectory . '/test.txt';
+        $middleware = new StaticFilesMiddleware($this->rootDirectory);
+        $next = fn(): Response => new Response(404);
+        touch($file, 1_600_000_000);
+        $before = $middleware($this->createRequest('/test.txt'), $next)->getHeader('ETag');
+        assert(is_string($before));
+
+        file_put_contents($file, 'a longer test file content');
+        touch($file, 1_600_000_000);
+        $request = $this->createRequest('/test.txt');
+        $request->setHeader('If-None-Match', $before);
+        $response = $middleware($request, $next);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertNotSame($before, $response->getHeader('ETag'));
+    }
+
+    public function testRewrittenFileIsSeenAfterANotModifiedResponse(): void
+    {
+        $middleware = new StaticFilesMiddleware($this->rootDirectory);
+        $next = fn(): Response => new Response(404);
+        $etag = $middleware($this->createRequest('/test.txt'), $next)->getHeader('ETag');
+        assert(is_string($etag));
+        $request = $this->createRequest('/test.txt');
+        $request->setHeader('If-None-Match', $etag);
+        $this->assertSame(304, $middleware($request, $next)->getStatusCode());
+
+        file_put_contents($this->rootDirectory . '/test.txt', 'a longer test file content');
+
+        $this->assertSame(200, $middleware($request, $next)->getStatusCode());
+    }
+
     public function testHeadReturnsHeadersOnlyWithContentLength(): void
     {
         $middleware = new StaticFilesMiddleware($this->rootDirectory);
@@ -1853,7 +2002,7 @@ final class StaticFilesMiddlewareTest extends TestCase
             assert(is_string($brPath));
             $brMtime = filemtime($brPath);
             assert(is_int($brMtime));
-            $this->assertSame(sprintf('"%x-%x-br"', $brMtime, crc32($brPath)), $response->getHeader('ETag'));
+            $this->assertSame(sprintf('"%x-%x-%x-br"', $brMtime, filesize($brPath), crc32($brPath)), $response->getHeader('ETag'));
 
             $plainResponse = $middleware($this->createRequest('/app.js'), $next);
             $this->assertNotSame($plainResponse->getHeader('ETag'), $response->getHeader('ETag'));
@@ -1884,7 +2033,7 @@ final class StaticFilesMiddlewareTest extends TestCase
             assert(is_string($plainPath));
             $plainMtime = filemtime($plainPath);
             assert(is_int($plainMtime));
-            $this->assertSame(sprintf('"%x-%x"', $plainMtime, crc32($plainPath)), $response->getHeader('ETag'));
+            $this->assertSame(sprintf('"%x-%x-%x"', $plainMtime, filesize($plainPath), crc32($plainPath)), $response->getHeader('ETag'));
         } finally {
             @unlink($this->rootDirectory . '/app.js');
             @unlink($this->rootDirectory . '/app.js.br');

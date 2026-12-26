@@ -195,19 +195,32 @@ A 200 answer has these headers:
 | Header | Value |
 |--------|-------|
 | `Last-Modified` | The time of the last change of the file, in GMT. |
-| `ETag` | A quoted value made from the change time and a hash of the file path. |
+| `ETag` | A quoted value made from the change time, the size and a hash of the path of the file. |
 | `Cache-Control` | `public, max-age=3600, must-revalidate` |
-| `Vary` | `Accept-Encoding`, only when `$precompressed` is not empty. A 304 answer has it too. |
+| `Vary` | `Accept-Encoding`, only when `$precompressed` is not empty. |
 | `Content-Encoding` | `br` or `gzip`, only for a pre-compressed file. |
 
 The client can keep the file for one hour.
 After that, the client asks again with `If-None-Match` or `If-Modified-Since`.
 The answer is 304 when:
 
-- `If-None-Match` is `*`, or it has the `ETag` of the file (a list with commas is fine), or
-- `If-Modified-Since` is the same as or later than the change time of the file.
+- `If-None-Match` is `*`, or one of its entity tags is the `ETag` of the file. A list and several header lines are fine. A `W/` prefix has no effect.
+- There is no `If-None-Match`, and the `If-Modified-Since` date is the same as or later than the change time of the file.
 
-A 304 answer has no `ETag`, `Last-Modified` or `Cache-Control` headers.
+The rules follow RFC 9110:
+
+- When the request has `If-None-Match`, the middleware ignores `If-Modified-Since`. This is also true for an empty or wrong value.
+- An entity tag without quotes does not match.
+- The middleware ignores an `If-Modified-Since` value that is not an HTTP date, for example `tomorrow`.
+
+A 304 answer has the same `ETag`, `Last-Modified`, `Cache-Control` and `Vary` as the 200 answer.
+It has no `Content-Type` and no `Content-Length`.
+Each pre-compressed file has its own `ETag`.
+
+The `ETag` does not use the inode. Two servers with the same file, path, size and change time give the same `ETag`.
+A file with new content, but with the same size and the same change time, keeps its `ETag`.
+
+The middleware does not support `Range` or `If-Range`. It sends the whole file.
 
 The middleware remembers the result of the path lookup for a short time.
 It is 60 seconds for a file and 5 seconds for a missing file.
@@ -281,6 +294,7 @@ Headers that the middleware changes:
 - A strong `ETag` of a compressed response becomes weak (`W/"..."`).
   `Response::isNotModified()` of Symfony accepts the weak value. Your own code must compare `If-None-Match` in the weak way too.
   A 304 answer to a client that has the weak value also has the weak value.
+  The middleware does not change a 304 answer of a static file.
   `If-Match` needs a strong value, so a weak `ETag` never matches it. If you use the `ETag` with `If-Match` (optimistic locking), send `Cache-Control: no-transform` with such a response.
 
 The compression uses CPU in the worker. A worker handles one request at a time, so a very big body delays the next requests.

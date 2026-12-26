@@ -8,6 +8,7 @@ use CrazyGoat\WorkermanBundle\Exception\StaticFileMiddlewareException;
 use CrazyGoat\WorkermanBundle\Http\AcceptEncoding;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
+use CrazyGoat\WorkermanBundle\Http\Response\Strategy\NotModifiedResponse;
 use Workerman\Protocols\Http\Response;
 
 final readonly class StaticFilesMiddleware implements MiddlewareInterface
@@ -56,6 +57,10 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         'gzip' => '.gz',
     ];
 
+    private const HTTP_DATE_PATTERN = '/^(?:[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT'
+        . '|[A-Z][a-z]{5,8}, \d{2}-[A-Z][a-z]{2}-\d{2} \d{2}:\d{2}:\d{2} GMT'
+        . '|[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/D';
+
     private const CACHE_MAX_SIZE = 1024;
     private const CACHE_TTL = 60;
     private const CACHE_NEGATIVE_TTL = 5;
@@ -102,6 +107,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         }
 
         $path = rawurldecode($request->path());
+        clearstatcache();
 
         if ($this->isAllowlistExtensionMismatch($path)) {
             $filePath = $this->getPublicPathFile($path);
@@ -134,15 +140,15 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         $etag = $this->generateEtag($servePath, $serveMtime, $contentEncoding);
         $vary = $this->precompressed === [] ? [] : ['Vary' => 'Accept-Encoding'];
 
-        if ($this->isNotModified($request, $etag, $serveMtime)) {
-            return new Response(304, $vary);
-        }
-
         $headers = [
             'Last-Modified' => $this->formatHttpDate($serveMtime),
             'ETag' => $etag,
             'Cache-Control' => 'public, max-age=3600, must-revalidate',
         ] + $vary;
+
+        if ($this->isNotModified($request, $etag, $serveMtime)) {
+            return new NotModifiedResponse($headers);
+        }
 
         if ($contentEncoding !== null) {
             $headers['Content-Encoding'] = $contentEncoding;
@@ -245,39 +251,42 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
     private function isNotModified(Request $request, string $etag, int $fileMtime): bool
     {
         $ifNoneMatch = $request->header('if-none-match');
-        if (is_string($ifNoneMatch) && $ifNoneMatch !== '') {
-            $trimmed = trim($ifNoneMatch);
-            if ($trimmed === '*') {
+        if (is_string($ifNoneMatch)) {
+            if (trim($ifNoneMatch) === '*') {
                 return true;
             }
 
-            $stripped = trim($etag, '"');
-            $matchValues = explode(',', $trimmed);
-            foreach ($matchValues as $value) {
-                if (trim($value, '" ') === $stripped) {
-                    return true;
-                }
-            }
+            preg_match_all('/"[^"]*"/', $ifNoneMatch, $matches);
+
+            return in_array($etag, $matches[0], true);
         }
 
         $ifModifiedSince = $request->header('if-modified-since');
-        if (is_string($ifModifiedSince) && $ifModifiedSince !== '') {
-            $ifModifiedSinceTime = strtotime($ifModifiedSince);
-            if ($ifModifiedSinceTime !== false && $ifModifiedSinceTime >= $fileMtime) {
-                return true;
-            }
+        if (!is_string($ifModifiedSince)) {
+            return false;
         }
 
-        return false;
+        $since = $this->parseHttpDate($ifModifiedSince);
+
+        return $since !== null && $since >= $fileMtime;
+    }
+
+    private function parseHttpDate(string $value): ?int
+    {
+        if (preg_match(self::HTTP_DATE_PATTERN, $value) !== 1) {
+            return null;
+        }
+
+        $date = date_create_immutable($value, new \DateTimeZone('UTC'));
+
+        return $date === false ? null : $date->getTimestamp();
     }
 
     private function generateEtag(string $filePath, int $fileMtime, ?string $contentEncoding = null): string
     {
-        if ($contentEncoding !== null) {
-            return sprintf('"%x-%x-%s"', $fileMtime, crc32($filePath), $contentEncoding);
-        }
+        $validator = sprintf('%x-%x-%x', $fileMtime, (int) filesize($filePath), crc32($filePath));
 
-        return sprintf('"%x-%x"', $fileMtime, crc32($filePath));
+        return $contentEncoding === null ? "\"{$validator}\"" : "\"{$validator}-{$contentEncoding}\"";
     }
 
     private function formatHttpDate(int $timestamp): string
