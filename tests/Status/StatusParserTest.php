@@ -37,7 +37,7 @@ final class StatusParserTest extends TestCase
                 'started_at' => '2026-10-03 18:11:22',
                 'workerman_version' => '5.2.2',
                 'php_version' => '8.3.35',
-                'load_average' => [0.82, 0.77, 0.46],
+                'load_average' => [1.0, 0.77, 0.46],
             ],
             'summary' => [
                 'workers' => 4,

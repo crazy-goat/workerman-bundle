@@ -201,7 +201,7 @@ final class WorkermanCommand extends Command
     private function handleJsonStatus(OutputInterface $output): int
     {
         $report = $this->serverManager->getStatusReport();
-        $output->writeln($report->toJson(), OutputInterface::OUTPUT_RAW);
+        $output->writeln($report->toJson(), OutputInterface::OUTPUT_RAW | OutputInterface::VERBOSITY_QUIET);
 
         return $report->state->exitCode();
     }

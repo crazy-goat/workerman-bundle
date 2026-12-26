@@ -2,7 +2,7 @@ a:4:{i:118;a:2:{s:4:"name";s:11:"[Scheduler]";s:6:"listen";s:4:"none";}i:115;a:2
 Start worker in DAEMON mode.
 ---------------------------------------------------GLOBAL STATUS---------------------------------------------------------
 Workerman/5.2.2         PHP/8.3.35 (JIT off)          Linux/6.8.0-117-generic
-start time:2026-10-03 18:11:22   run 0 days 0 hours   load average: 0.82, 0.77, 0.46
+start time:2026-10-03 18:11:22   run 0 days 0 hours   load average: 1, 0.77, 0.46
 3 workers    4 processes
 name                       event-loop     exit_status     exit_count
 [Scheduler]                event          0               0               

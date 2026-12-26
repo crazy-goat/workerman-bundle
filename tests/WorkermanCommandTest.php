@@ -63,6 +63,14 @@ final class WorkermanCommandTest extends KernelTestCase
         }
     }
 
+    public function testStatusAsJsonIsPrintedInQuietMode(): void
+    {
+        [$exitCode, $stdout] = $this->runConsole('status --format=json -q');
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertStringContainsString('"state": "running"', $stdout);
+    }
+
     public function testFormatJsonIsRefusedForOtherActions(): void
     {
         $tester = $this->createCommandTester();
