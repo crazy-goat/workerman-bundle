@@ -72,6 +72,17 @@ final class MasterWorker extends Worker
         }, [], false);
     }
 
+    protected static function checkPortAvailable(): void
+    {
+        parent::checkPortAvailable();
+
+        foreach (self::$workers as $worker) {
+            if ($worker instanceof UnixSocketWorker) {
+                $worker->assertSocketAvailable();
+            }
+        }
+    }
+
     private static function refusesReload(int $signal): bool
     {
         if (($signal !== \SIGUSR1 && $signal !== \SIGUSR2) || self::$masterPid !== \posix_getpid()) {

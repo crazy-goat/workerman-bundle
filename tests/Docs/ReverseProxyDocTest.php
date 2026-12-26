@@ -37,11 +37,14 @@ final class ReverseProxyDocTest extends TestCase
     {
         $page = DocsHelper::read(self::PAGE);
 
-        self::assertSame(1, preg_match_all('/```nginx\n(.*?)```/s', $page, $blocks));
-        $nginx = $blocks[1][0];
+        self::assertSame(2, preg_match_all('/```nginx\n(.*?)```/s', $page, $blocks));
+        [$nginx, $unixSocket] = $blocks[1];
 
-        self::assertSame(1, preg_match_all('/upstream app \{.*?keepalive_timeout (\d+)s;/s', $nginx, $upstream));
-        self::assertLessThan(DocsHelper::configLeaves()['keepalive_timeout']->getDefaultValue(), (int) $upstream[1][0]);
+        foreach ([$nginx, $unixSocket] as $config) {
+            self::assertSame(1, preg_match_all('/upstream app \{.*?keepalive_timeout (\d+)s;/s', $config, $upstream));
+            self::assertLessThan(DocsHelper::configLeaves()['keepalive_timeout']->getDefaultValue(), (int) $upstream[1][0]);
+        }
+        self::assertStringContainsString('server unix:/run/app/app.sock;', $unixSocket);
 
         foreach (['proxy_http_version 1.1;', 'proxy_set_header Connection "";', 'X-Forwarded-For $remote_addr;', 'X-Forwarded-Proto $scheme;', 'X-Forwarded-Host $host;', 'X-Forwarded-Port $server_port;', 'proxy_set_header Host $host;'] as $needle) {
             self::assertStringContainsString($needle, $nginx);
@@ -66,7 +69,7 @@ final class ReverseProxyDocTest extends TestCase
     {
         $page = DocsHelper::read(self::PAGE);
         $blocks = DocsHelper::yamlBlocks($page);
-        self::assertCount(3, $blocks);
+        self::assertCount(4, $blocks);
 
         $server = Yaml::parse($blocks[0]);
         self::assertIsArray($server);
@@ -84,6 +87,11 @@ final class ReverseProxyDocTest extends TestCase
         $hosts = Yaml::parse($blocks[2]);
         self::assertIsArray($hosts);
         self::assertSame(['^example\.com$'], $hosts['workerman']['trusted_hosts']);
+
+        $unixSocket = Yaml::parse($blocks[3]);
+        self::assertIsArray($unixSocket);
+        self::assertStringStartsWith('http+unix:///', $unixSocket['workerman']['servers'][0]['listen']);
+        self::assertSame('0660', $unixSocket['workerman']['servers'][0]['socket_mode']);
     }
 
     public function testPageIsLinkedFromTheIndexAndTheOtherPages(): void

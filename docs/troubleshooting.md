@@ -248,7 +248,7 @@ unavailable or fails.
 
 ### The problem
 
-A `StreamedResponse` writes its chunks in one event-loop tick. The client cannot read in between, so the send buffer of the connection fills up. When more than about 1 MB is waiting (`maxSendBufferSize`), Workerman drops the next chunk.
+A `StreamedResponse` writes its chunks in one event-loop tick. The client cannot read in between, so the send buffer of the connection fills up. When more than about 1 MB is waiting (`maxSendBufferSize`), Workerman drops the next chunk. On a Unix socket this can occur earlier than on TCP, because the kernel buffer is smaller.
 
 ### Detection
 
