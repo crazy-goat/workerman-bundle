@@ -15,6 +15,7 @@ final class ZeroDowntimeBootGate implements MiddlewareInterface
         match (\getenv('WMB_ZDT_BOOT')) {
             'fail' => throw new \RuntimeException('this release cannot boot'),
             'hang' => \sleep(60),
+            'slow' => \sleep(4),
             default => null,
         };
     }

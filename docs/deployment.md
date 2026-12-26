@@ -213,6 +213,9 @@ A running server writes what the command needs to know to `<pid_file>.handover`,
    The default is inside the project directory, so a new release directory does not find the old server.
    Put it in a shared directory (see the example below).
 3. Run the old and the new server as the same user. Linux lets only the same user share a port.
+   Keep the `listen` address of every server the same, also the values of `--listen`.
+   The command refuses a difference, because clients of a removed address would get no answer.
+   To change an address, use `restart` without this option.
 4. Set `net.ipv4.tcp_migrate_req=1` (Linux 5.14 or newer, see [the limit](#the-limit-of-this-restart)):
 
    ```bash
@@ -251,17 +254,30 @@ The command does this:
 2. It starts the new master. The new HTTP workers boot the application, but do not listen yet.
 3. When all of them are booted, they listen.
 4. The pid file now has the new master.
-5. Each old worker accepts the connections that wait in its queue, then closes its port.
+5. The command sends `SIGURG` to the old master. Each old HTTP worker accepts the connections that wait in its queue, then closes its port.
    It ends the running requests, and answers with `Connection: close`.
-6. It waits until the old master ends.
+6. It waits until the old master and its workers end.
 
 If the new server does not get ready in `--ready-timeout` seconds (default 30), or if it ends,
-then the command kills it, ends with exit code 1, and the old server keeps running.
+then the command kills it and ends with exit code 1. The old server keeps running.
+
+### While the restart runs, and when something fails
+
+- `start`, `stop`, `restart` and `reload` end with an error while the restart runs.
+  The lock ends with the process of the restart, so a killed command does not block them.
+- `systemctl`, `kill` and other signals still work. If the old master stops or dies during the wait,
+  the command cancels the switch, stops the new server, and says what happened to the old one.
+- If you kill the command after the switch, the new master stops the old server by itself.
+- If the new master dies directly after the switch, the command ends with exit code 1.
+- A master that is killed with `SIGKILL` leaves its workers running. This is true for every master, not only here.
+  They still answer on the port, but `stop` and `status` do not see them.
+  Stop them by hand: `ps -ef | grep 'WorkerMan: worker process'`, then `kill`.
+  Do this before the next `start`, or two releases answer on the same port.
 
 ### What happens to background work
 
-- Scheduled tasks, `#[AsProcess]` processes and Messenger consumers of the new server start only when the old master is gone.
-  So they do not run two times. For a short time they do not run at all, and a task that was due in that time is skipped.
+- Scheduled tasks, `#[AsProcess]` processes and Messenger consumers of the new server start only when the old master and all its workers are gone.
+  So they do not run two times. Workers that are left after `graceful_stop_timeout` plus 5 seconds are killed. For a short time they do not run at all, and a task that was due in that time is skipped.
 - The command does not check that these new workers can boot. Check the log after the restart.
 - A scheduled task that is still running goes on. Keep the same `pid_file` directory, so that its lock works.
 - A supervised process does not act on a graceful stop.
@@ -276,14 +292,7 @@ A connection that completes between these two steps is reset, unless `net.ipv4.t
 With `1`, Linux moves it to another worker. The command prints a warning when the value is not `1`.
 In Docker, set it with `--sysctl net.ipv4.tcp_migrate_req=1`.
 
-We measured this on Linux 6.8 in Docker, over the loopback interface, with 2 workers, 32 or 128 parallel clients, and 10 restarts in each run:
-
-| Setting | Failed requests |
-|---------|-----------------|
-| `tcp_migrate_req=0` | 4 of about 6.2 million |
-| `tcp_migrate_req=1` | 0 of about 6.4 million |
-| `tcp_migrate_req=0`, and an old worker that does not empty its queue (a test build) | about 0.2 % |
-
+In load tests with many parallel clients, up to about 40 requests in a million failed with `0`, and none with `1`.
 This is a measurement, not a proof. A request that runs longer than `graceful_stop_timeout` is still cut.
 A client that reuses an idle keep-alive connection can meet the moment when the server closes it, as with any restart or keep-alive timeout.
 Pipelined requests after the first answer with `Connection: close` get no answer.

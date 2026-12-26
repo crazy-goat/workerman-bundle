@@ -7,6 +7,7 @@ namespace CrazyGoat\WorkermanBundle\Worker;
 use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Handover\HandoverState;
 use CrazyGoat\WorkermanBundle\Handover\HandoverWorker;
+use CrazyGoat\WorkermanBundle\Handover\Predecessor;
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
 use Workerman\Timer;
 use Workerman\Worker;
@@ -26,7 +27,9 @@ final class MasterWorker extends Worker
     /** @var mixed[] */
     private static array $handoverConfig = [];
 
-    private static ?int $orphanCheck = null;
+    private static ?int $handoverTimer = null;
+
+    private static ?float $retireDeadline = null;
 
     /**
      * @param mixed[] $config
@@ -97,6 +100,10 @@ final class MasterWorker extends Worker
     private static function handOver(): void
     {
         if (self::$masterPid !== \posix_getpid()) {
+            if (self::pidInFile() === \posix_getppid()) {
+                return;
+            }
+
             Handover::drain(self::$workers);
             self::$gracefulStop = true;
             self::stopAll();
@@ -104,8 +111,19 @@ final class MasterWorker extends Worker
             return;
         }
 
+        if (self::$status === self::STATUS_SHUTDOWN) {
+            return;
+        }
+
+        $successor = self::pidInFile();
+        if ($successor <= 0 || $successor === self::$masterPid || !\posix_kill($successor, 0)) {
+            self::log('Ignored SIGURG: no new master took over');
+
+            return;
+        }
+
         self::log('Workerman hands over to the new master');
-        self::stopOrphanCheck();
+        self::stopHandoverTimer();
         self::$gracefulStop = true;
         self::$status = self::STATUS_SHUTDOWN;
         foreach (self::$pidMap as $workerId => $pids) {
@@ -305,31 +323,47 @@ final class MasterWorker extends Worker
             self::log('Unable to write master fingerprint: ' . $e->getMessage());
         }
 
-        @\file_put_contents(HandoverState::path($pidFile), self::handoverState()->toJson());
+        self::handoverState()->writeTo($pidFile);
     }
 
     private static function announceAsSuccessor(): void
     {
         self::$masterPid = \posix_getpid();
-        self::$orphanCheck = Timer::add(1, self::endIfOrphaned(...));
+        self::$handoverTimer = Timer::add(1, self::superviseHandover(...));
         Handover::report('master ' . self::handoverState()->toJson());
     }
 
-    private static function endIfOrphaned(): void
+    private static function superviseHandover(): void
     {
-        \clearstatcache(true);
-        if ((int) @\file_get_contents(self::$pidFile) === self::$masterPid) {
-            self::stopOrphanCheck();
-        } elseif (!\posix_kill(Handover::coordinatorPid(), 0)) {
-            \posix_kill(-\posix_getpgrp(), \SIGKILL);
+        $predecessor = Handover::predecessor();
+        if (self::pidInFile() !== self::$masterPid) {
+            if (!\posix_kill(Handover::coordinatorPid(), 0)) {
+                \posix_kill(-\posix_getpgrp(), \SIGKILL);
+            }
+        } elseif (!$predecessor instanceof Predecessor || $predecessor->isGone()) {
+            self::stopHandoverTimer();
+        } elseif (self::$retireDeadline === null) {
+            self::$retireDeadline = \microtime(true) + $predecessor->state->gracefulStopTimeout + 5;
+            if ($predecessor->isMasterAlive()) {
+                \posix_kill($predecessor->state->pid, \SIGURG);
+            }
+        } elseif (\microtime(true) > self::$retireDeadline) {
+            $predecessor->kill();
         }
     }
 
-    private static function stopOrphanCheck(): void
+    private static function pidInFile(): int
     {
-        if (self::$orphanCheck !== null) {
-            Timer::del(self::$orphanCheck);
-            self::$orphanCheck = null;
+        \clearstatcache(true);
+
+        return (int) @\file_get_contents(self::$pidFile);
+    }
+
+    private static function stopHandoverTimer(): void
+    {
+        if (self::$handoverTimer !== null) {
+            Timer::del(self::$handoverTimer);
+            self::$handoverTimer = null;
         }
     }
 
@@ -347,6 +381,7 @@ final class MasterWorker extends Worker
             self::$gracefulStopTimeout,
             $slots,
             HandoverState::blocker(self::$handoverConfig, self::$daemonize),
+            HandoverState::listens(self::$handoverConfig),
         );
     }
 }

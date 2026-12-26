@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Handover;
 
-use CrazyGoat\WorkermanBundle\Util\ProcFileReader;
-use CrazyGoat\WorkermanBundle\Util\ProcStatParser;
 use Workerman\Worker;
 
 /**
@@ -18,9 +16,7 @@ final class Handover
     /** @var resource|null */
     private static $channel;
 
-    private static int $predecessorPid = 0;
-
-    private static int $predecessorStartTime = 0;
+    private static ?Predecessor $predecessor = null;
 
     private static int $coordinatorPid = 0;
 
@@ -29,11 +25,10 @@ final class Handover
     /**
      * @param resource $channel
      */
-    public static function becomeSuccessor(mixed $channel, int $predecessorPid, int $predecessorStartTime, int $coordinatorPid): void
+    public static function becomeSuccessor(mixed $channel, Predecessor $predecessor, int $coordinatorPid): void
     {
         self::$channel = $channel;
-        self::$predecessorPid = $predecessorPid;
-        self::$predecessorStartTime = $predecessorStartTime;
+        self::$predecessor = $predecessor;
         self::$coordinatorPid = $coordinatorPid;
     }
 
@@ -53,6 +48,11 @@ final class Handover
     public static function coordinatorPid(): int
     {
         return self::$coordinatorPid;
+    }
+
+    public static function predecessor(): ?Predecessor
+    {
+        return self::$predecessor;
     }
 
     public static function report(string $message): void
@@ -101,8 +101,8 @@ final class Handover
             }
 
             $worker->onWorkerStart = static function (Worker $worker) use ($start): void {
-                while (self::isPredecessorAlive()) {
-                    usleep(100_000);
+                while (self::$predecessor?->isGone() === false) {
+                    usleep(200_000);
                     pcntl_signal_dispatch();
                 }
 
@@ -111,15 +111,5 @@ final class Handover
                 }
             };
         }
-    }
-
-    private static function isPredecessorAlive(): bool
-    {
-        $stat = ProcFileReader::read('/proc/' . self::$predecessorPid . '/stat');
-        $fields = $stat === null ? null : ProcStatParser::splitFields($stat);
-
-        return $fields !== null
-            && ($fields[0] ?? 'Z') !== 'Z'
-            && (int) ($fields[19] ?? 0) === self::$predecessorStartTime;
     }
 }

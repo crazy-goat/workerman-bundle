@@ -15,6 +15,7 @@ use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 use CrazyGoat\WorkermanBundle\Exception\ZeroDowntimeRestartException;
 use CrazyGoat\WorkermanBundle\Handover\HandoverState;
+use CrazyGoat\WorkermanBundle\Handover\Predecessor;
 use CrazyGoat\WorkermanBundle\Handover\ZeroDowntimeRestart;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
@@ -46,6 +47,7 @@ final readonly class ServerManager
      */
     public function start(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null): int
     {
+        $this->assertNoSwitchRuns();
         if ($this->isRunning()) {
             throw new ServerAlreadyRunningException();
         }
@@ -65,6 +67,7 @@ final readonly class ServerManager
      */
     public function stop(bool $graceful = false): bool
     {
+        $this->assertNoSwitchRuns();
         $masterPid = $this->getRunningMasterPid();
         $parentPid = $this->processInspector->getParentPid($masterPid);
         $fingerprint = $this->loadMasterFingerprint();
@@ -94,6 +97,7 @@ final readonly class ServerManager
      */
     public function restart(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null): int
     {
+        $this->assertNoSwitchRuns();
         if ($overrides instanceof RunOverrides) {
             $this->assertValidOverrides($overrides);
         }
@@ -160,7 +164,8 @@ final readonly class ServerManager
             }
             $this->assertCanStart($overrides);
             $config = $this->configLoader->getWorkermanConfig();
-            $blocker = HandoverState::serverBlocker($overrides instanceof RunOverrides ? $overrides->applyTo($config) : $config);
+            $config = $overrides instanceof RunOverrides ? $overrides->applyTo($config) : $config;
+            $blocker = HandoverState::serverBlocker($config);
         } catch (ServerNotRunningException $e) {
             throw new ZeroDowntimeRestartException($e->getMessage() . ' "--zero-downtime" needs a running server: use "start".', 0, $e);
         } catch (\Exception $e) {
@@ -182,7 +187,16 @@ final readonly class ServerManager
             throw new ZeroDowntimeRestartException(sprintf('"--zero-downtime" is not possible with the running server: %s.', $blocker) . $kept);
         }
 
-        return new ZeroDowntimeRestart($this->processInspector, $pidFile, $state, $readyTimeout);
+        $listens = HandoverState::listens($config);
+        if ($listens !== $state->listens) {
+            throw new ZeroDowntimeRestartException(sprintf(
+                '"--zero-downtime" needs the same listen addresses as the running server (running: %s, new: %s).',
+                implode(', ', $state->listens),
+                implode(', ', $listens),
+            ) . $kept);
+        }
+
+        return new ZeroDowntimeRestart($this->processInspector, $pidFile, new Predecessor($state), $readyTimeout);
     }
 
     /**
@@ -217,7 +231,18 @@ final readonly class ServerManager
      */
     public function reload(bool $graceful = false): void
     {
+        $this->assertNoSwitchRuns();
         posix_kill($this->getRunningMasterPid(), $graceful ? \SIGUSR2 : \SIGUSR1);
+    }
+
+    /**
+     * @throws ZeroDowntimeRestartException
+     */
+    private function assertNoSwitchRuns(): void
+    {
+        if (ZeroDowntimeRestart::isRunning($this->getConfiguredPidFile())) {
+            throw new ZeroDowntimeRestartException('A zero-downtime restart is running. Try again when it ends.');
+        }
     }
 
     /**

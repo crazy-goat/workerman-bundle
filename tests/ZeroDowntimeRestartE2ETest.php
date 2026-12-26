@@ -57,6 +57,11 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         if (\is_file($this->dir . '/workerman.pid')) {
             $this->console('1', ['stop']);
         }
+        if (PHP_OS_FAMILY === 'Linux') {
+            foreach ($this->processes() as $pid) {
+                \posix_kill($pid, \SIGKILL);
+            }
+        }
         \exec('rm -rf ' . \escapeshellarg($this->dir));
     }
 
@@ -147,6 +152,104 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         }
     }
 
+    public function testAStraySignalDoesNothing(): void
+    {
+        $this->requireLinux();
+        $this->startServer();
+        $master = $this->masterPid();
+        $processes = $this->countProcesses();
+
+        \posix_kill($master, \SIGURG);
+        \posix_kill(-(int) \posix_getpgid($master), \SIGURG);
+        \usleep(1_500_000);
+
+        self::assertSame($master, $this->masterPid());
+        self::assertSame($processes, $this->countProcesses());
+        self::assertSame('1', $this->body());
+        self::assertStringNotContainsString('hands over', (string) \file_get_contents($this->dir . '/workerman.log'));
+        self::assertSame(0600, \fileperms($this->dir . '/workerman.pid.handover') & 0777);
+    }
+
+    public function testCommandsAreRefusedAndOtherAddressesToo(): void
+    {
+        $this->requireLinux();
+        $this->startServer();
+        $master = $this->masterPid();
+
+        $this->assertRefused('same listen addresses', '2', ['WMB_ZDT_PORT' => (string) ($this->port === 65535 ? 1024 : $this->port + 1)]);
+        self::assertSame('1', $this->body());
+
+        $restart = $this->startRestart('3', ['WMB_ZDT_BOOT' => 'hang']);
+        foreach ([['stop'], ['reload'], ['start', '-d'], ['restart', '-d']] as $command) {
+            $output = $this->console('1', $command);
+            self::assertSame(1, $this->exitCode, $output);
+            self::assertStringContainsString('A zero-downtime restart is running', $output);
+        }
+
+        \proc_terminate($restart, \SIGKILL);
+        self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($restart)['running'], 10));
+        self::assertSame($master, $this->masterPid());
+        self::assertSame('1', $this->body());
+        $output = $this->console('1', ['stop']);
+        self::assertSame(0, $this->exitCode, $output);
+    }
+
+    public function testNoCommitWhenTheOldMasterDiesDuringTheWait(): void
+    {
+        $this->requireLinux();
+        $this->startServer();
+        $master = $this->masterPid();
+        $processes = $this->countProcesses();
+
+        $restart = $this->startRestart('2', ['WMB_ZDT_BOOT' => 'slow'], '--ready-timeout=20');
+        \posix_kill($master, \SIGKILL);
+        self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($restart)['running'], 30));
+
+        $output = (string) \preg_replace('/\s+/', ' ', (string) \file_get_contents($this->dir . '/restart.log'));
+        self::assertStringContainsString('The old master was killed during the restart', $output);
+        self::assertSame($master, $this->masterPid());
+        self::assertTrue(Wait::until(fn(): bool => $this->countProcesses() === $processes - 1, 10), 'Only the old workers may stay');
+    }
+
+    public function testAKilledOldMasterDuringTheDrainLeavesNoOldWorker(): void
+    {
+        $this->requireLinux();
+        $this->startServer();
+        $master = $this->masterPid();
+        $this->waitForLog('process.log');
+        $this->waitForLog('task.log');
+        $socket = $this->openKeepAlive();
+
+        $restart = $this->startRestart('2');
+        $this->waitForSwitch($master);
+        self::assertStringContainsStringIgnoringCase('Connection: close', $this->send($socket, '/release'), 'A draining worker closes the connection');
+        \posix_kill($master, \SIGKILL);
+        self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($restart)['running'], 30));
+
+        self::assertStringContainsString('Workerman restarted', (string) \file_get_contents($this->dir . '/restart.log'));
+        self::assertTrue(Wait::until(fn(): bool => \str_contains((string) \file_get_contents($this->dir . '/process.log'), "\n2 "), 20), 'The new process must start');
+        \usleep(1_500_000);
+        $this->assertNoOverlap('process.log', 2);
+        $this->assertNoOverlap('task.log', 2);
+    }
+
+    public function testAKilledCommandAfterTheSwitchStillRetiresTheOldServer(): void
+    {
+        $this->requireLinux();
+        $this->startServer();
+        $master = $this->masterPid();
+        $socket = $this->openKeepAlive();
+
+        $restart = $this->startRestart('2');
+        $this->waitForSwitch($master);
+        \proc_terminate($restart, \SIGKILL);
+
+        self::assertTrue(Wait::until(fn(): bool => !$this->isAlive($master), 20), 'The old master must end');
+        self::assertSame('2', $this->body());
+        self::assertTrue(Wait::until(fn(): bool => \str_contains((string) @\file_get_contents($this->dir . '/process.log'), "\n2 "), 20));
+        \fclose($socket);
+    }
+
     public function testRefusesWhenTheNewOrTheRunningServerCannotHandOver(): void
     {
         $this->requireLinux();
@@ -176,6 +279,67 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
             self::assertSame($pid, $this->masterPid());
             self::assertTrue($this->isAlive($pid));
         }
+    }
+
+    /**
+     * @param array<string, string> $env
+     * @return resource
+     */
+    private function startRestart(string $release, array $env = [], string ...$options)
+    {
+        $process = \proc_open(
+            [\PHP_BINARY, self::CONSOLE, 'workerman:server', ...self::RESTART, ...\array_values($options)],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', $this->dir . '/restart.log', 'w'], 2 => ['file', $this->dir . '/restart.log', 'a']],
+            $pipes,
+            $this->dir,
+            $this->env($release, $env),
+        );
+        self::assertIsResource($process);
+        $this->loads[] = $process;
+        self::assertTrue(Wait::until(function (): bool {
+            $lock = @\fopen($this->dir . '/workerman.pid.handover.lock', 'r');
+
+            return $lock !== false && !\flock($lock, LOCK_SH | LOCK_NB);
+        }, 20), 'The restart did not start');
+
+        return $process;
+    }
+
+    private function waitForSwitch(int $previous): void
+    {
+        $deadline = \microtime(true) + 20;
+        while ($this->masterPid() === $previous && \microtime(true) < $deadline) {
+            \usleep(5_000);
+        }
+        self::assertNotSame($previous, $this->masterPid());
+    }
+
+    /**
+     * @return resource
+     */
+    private function openKeepAlive()
+    {
+        $socket = \stream_socket_client('tcp://127.0.0.1:' . $this->port);
+        self::assertIsResource($socket);
+        \stream_set_timeout($socket, 5);
+        self::assertStringNotContainsStringIgnoringCase('Connection: close', $this->send($socket, '/release'));
+
+        return $socket;
+    }
+
+    /**
+     * @param resource $socket
+     */
+    private function send($socket, string $path): string
+    {
+        \fwrite($socket, 'GET ' . $path . " HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        $head = '';
+        while (($line = \fgets($socket)) !== false && $line !== "\r\n") {
+            $head .= $line;
+        }
+        \stream_get_contents($socket, 1);
+
+        return $head;
     }
 
     private function requireLinux(): void
@@ -213,16 +377,23 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
 
     private function countProcesses(): int
     {
-        $count = 0;
-        foreach (\glob('/proc/[0-9]*/environ') ?: [] as $environ) {
-            if (\str_contains((string) @\file_get_contents($environ), 'WMB_ZDT_DIR=' . $this->dir . "\0")
-                && $this->isAlive((int) \basename(\dirname($environ)))
-            ) {
-                ++$count;
+        return \count($this->processes());
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function processes(): array
+    {
+        $pids = [];
+        foreach (\glob('/proc/[0-9]*', \GLOB_ONLYDIR) ?: [] as $directory) {
+            $pid = (int) \basename($directory);
+            if (@\readlink($directory . '/cwd') === \realpath($this->dir) && $this->isAlive($pid)) {
+                $pids[] = $pid;
             }
         }
 
-        return $count;
+        return $pids;
     }
 
     private function body(): ?string
@@ -238,10 +409,10 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         self::assertTrue(Wait::until(fn(): bool => \is_file($this->dir . '/' . $file), 15), $file);
     }
 
-    private function assertNoOverlap(string $file): void
+    private function assertNoOverlap(string $file, int $last = 3): void
     {
         self::assertTrue(Wait::until(
-            fn(): bool => \str_contains("\n" . \file_get_contents($this->dir . '/' . $file), "\n3 "),
+            fn(): bool => \str_contains("\n" . \file_get_contents($this->dir . '/' . $file), "\n" . $last . ' '),
             10,
         ), $file . ' has no entry of the last release');
 
@@ -298,13 +469,12 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
     private function console(string $release, array $arguments, array $env = []): string
     {
         $output = $this->dir . '/command.log';
-        $release = \ctype_digit($release) ? $release : '2';
         $process = \proc_open(
             [\PHP_BINARY, self::CONSOLE, 'workerman:server', ...$arguments],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', $output, 'w'], 2 => ['file', $output, 'a']],
             $pipes,
-            null,
-            [...\getenv(), 'WMB_ZDT_DIR' => $this->dir, 'WMB_ZDT_PORT' => (string) $this->port, 'WMB_ZDT_RELEASE' => $release, 'APP_CACHE_DIR' => $this->dir . '/release-' . $release . '/cache', ...$env],
+            $this->dir,
+            $this->env($release, $env),
         );
         self::assertIsResource($process);
         $status = ['running' => true, 'exitcode' => -1];
@@ -317,5 +487,14 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         \proc_close($process);
 
         return (string) \file_get_contents($output);
+    }
+
+    /**
+     * @param array<string, string> $env
+     * @return array<string, string>
+     */
+    private function env(string $release, array $env): array
+    {
+        return [...\getenv(), 'WMB_ZDT_DIR' => $this->dir, 'WMB_ZDT_PORT' => (string) $this->port, 'WMB_ZDT_RELEASE' => $release, 'APP_CACHE_DIR' => $this->dir . '/release-' . $release . '/cache', ...$env];
     }
 }

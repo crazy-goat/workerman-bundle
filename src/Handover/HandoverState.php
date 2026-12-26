@@ -13,6 +13,9 @@ use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
  */
 final readonly class HandoverState
 {
+    /**
+     * @param list<string> $listens
+     */
     public function __construct(
         public int $pid,
         public int $startTime,
@@ -20,6 +23,7 @@ final readonly class HandoverState
         public int $gracefulStopTimeout,
         public int $slots,
         public ?string $blocker,
+        public array $listens,
     ) {
     }
 
@@ -93,6 +97,21 @@ final readonly class HandoverState
         return null;
     }
 
+    /**
+     * @param mixed[] $config
+     * @return list<string>
+     */
+    public static function listens(#[\SensitiveParameter] array $config): array
+    {
+        $listens = [];
+        foreach (\is_array($config['servers'] ?? null) ? $config['servers'] : [] as $server) {
+            $listens[] = \is_array($server) && \is_string($server['listen'] ?? null) ? $server['listen'] : '';
+        }
+        sort($listens);
+
+        return $listens;
+    }
+
     public static function path(string $pidFile): string
     {
         return $pidFile . '.handover';
@@ -117,7 +136,24 @@ final readonly class HandoverState
             (int) ($data['gracefulStopTimeout'] ?? 30),
             (int) ($data['slots'] ?? 0),
             \is_string($data['blocker'] ?? null) ? $data['blocker'] : null,
+            array_values(array_filter((array) ($data['listens'] ?? []), \is_string(...))),
         );
+    }
+
+    public function writeTo(string $pidFile): void
+    {
+        $path = self::path($pidFile);
+        $temporary = $path . '.' . bin2hex(random_bytes(8)) . '.tmp';
+        $handle = @fopen($temporary, 'x');
+        if ($handle === false) {
+            return;
+        }
+
+        $written = chmod($temporary, 0600) && fwrite($handle, $this->toJson()) !== false;
+        fclose($handle);
+        if (!$written || !@rename($temporary, $path)) {
+            @unlink($temporary);
+        }
     }
 
     public static function of(string $pidFile, int $pid): ?self
