@@ -104,8 +104,12 @@ final class StaticRootsCompilerPass implements CompilerPassInterface
         }
 
         $definition = $container->findDefinition($id);
-        $inner = $definition->getTag('container.decorator')[0]['inner'] ?? null;
-        if (is_string($inner) && $container->has($inner)) {
+        $visited = [];
+        while (is_string($inner = $definition->getTag('container.decorator')[0]['inner'] ?? null)
+            && !isset($visited[$inner])
+            && $container->has($inner)
+        ) {
+            $visited[$inner] = true;
             $definition = $container->findDefinition($inner);
         }
 

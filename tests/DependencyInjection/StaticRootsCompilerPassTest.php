@@ -6,12 +6,15 @@ namespace CrazyGoat\WorkermanBundle\Test\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\DependencyInjection\StaticRootsCompilerPass;
 use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
+use CrazyGoat\WorkermanBundle\WorkermanBundle;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ChildDefinition;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
+use Symfony\Component\HttpKernel\KernelInterface;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 final class StaticRootsCompilerPassTest extends TestCase
 {
@@ -69,6 +72,35 @@ final class StaticRootsCompilerPassTest extends TestCase
         $this->compile(['static_middleware']);
 
         $this->assertSame(['/does/not/exist/decorated'], $this->recorded('static_roots'));
+    }
+
+    public function testRootDirectoryBehindADecoratorOfADecoratorIsRecorded(): void
+    {
+        $this->register('static_middleware')->setArguments(['/does/not/exist/decorated']);
+        foreach (['first_decorator' => 'static_middleware', 'second_decorator' => 'first_decorator'] as $id => $decorated) {
+            $this->container->register($id, \ArrayObject::class)
+                ->setDecoratedService($decorated)
+                ->setArguments([[new Reference('.inner')]]);
+        }
+
+        $this->compile(['static_middleware']);
+
+        $this->assertSame(['/does/not/exist/decorated'], $this->recorded('static_roots'));
+    }
+
+    public function testBundleRegistersThePassSoABoundRootIsRecorded(): void
+    {
+        $this->container = new ContainerBuilder();
+        (new WorkermanBundle())->build($this->container);
+        $this->container->setParameter('workerman.trusted_hosts', []);
+        foreach ([KernelInterface::class, 'logger', EventDispatcherInterface::class] as $id) {
+            $this->container->register($id, \stdClass::class)->setSynthetic(true)->setPublic(true);
+        }
+        $this->register('static_middleware')->setBindings(['string $rootDirectory' => '/does/not/exist/bound']);
+
+        $this->compile(['static_middleware']);
+
+        $this->assertSame(['/does/not/exist/bound'], $this->recorded('static_roots'));
     }
 
     public function testRootDirectoryFromEnvVarIsListedAsUnchecked(): void
