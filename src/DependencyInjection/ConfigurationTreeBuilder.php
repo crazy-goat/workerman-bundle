@@ -358,15 +358,20 @@ final readonly class ConfigurationTreeBuilder
                         ->defaultFalse()
                         ->end()
                     ->arrayNode('source_dir')
-                        ->info('Source directories for file monitoring')
+                        ->info('Directories and single files to watch')
                         ->prototype('scalar')->end()
                         ->defaultValue([
                             '%kernel.project_dir%/src',
                             '%kernel.project_dir%/config',
+                            '%kernel.project_dir%/.env',
+                            '%kernel.project_dir%/.env.local',
+                            '%kernel.project_dir%/.env.local.php',
+                            '%kernel.project_dir%/.env.%kernel.environment%',
+                            '%kernel.project_dir%/.env.%kernel.environment%.local',
                         ])
                         ->end()
                     ->arrayNode('file_pattern')
-                        ->info('Monitored file patterns')
+                        ->info('File name patterns for the files inside the watched directories')
                         ->prototype('scalar')->end()
                         ->defaultValue([
                             '*.php',

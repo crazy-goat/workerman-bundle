@@ -42,8 +42,7 @@ final class SchedulerWorker
 
             $this->installSigchldHandler();
 
-            $kernel = $kernelFactory->createKernel();
-            $kernel->boot();
+            $kernel = $kernelFactory->bootKernel();
             $handler = $kernel->getContainer()->get('workerman.task_handler');
             assert($handler instanceof TaskHandler);
 

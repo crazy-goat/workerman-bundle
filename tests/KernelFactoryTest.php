@@ -6,6 +6,8 @@ namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\Exception\KernelCreationException;
 use CrazyGoat\WorkermanBundle\KernelFactory;
+use CrazyGoat\WorkermanBundle\Util\DotenvReloader;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpKernel\KernelInterface;
 
@@ -91,6 +93,37 @@ final class KernelFactoryTest extends TestCase
         $this->expectExceptionMessage('Closure failed');
 
         $factory->createKernel();
+    }
+
+    #[TestWith([false, 'old'])]
+    #[TestWith([true, 'new'])]
+    public function testBootKernelReadsTheDotenvFilesOnlyInDebugMode(bool $debug, string $expected): void
+    {
+        $server = $_SERVER;
+        $env = $_ENV;
+        $dir = \sys_get_temp_dir() . '/wmb1011-' . \bin2hex(\random_bytes(4));
+        \mkdir($dir, 0700);
+        \file_put_contents($dir . '/.env', "WMB_BOOT=new\n");
+        $_SERVER['WMB_BOOT'] = $_ENV['WMB_BOOT'] = 'old';
+        $_SERVER['SYMFONY_DOTENV_VARS'] = $_ENV['SYMFONY_DOTENV_VARS'] = 'WMB_BOOT';
+        DotenvReloader::configure([]);
+        unset($_SERVER['SYMFONY_DOTENV_PATH'], $_ENV['SYMFONY_DOTENV_PATH']);
+
+        $kernel = $this->createMock(KernelInterface::class);
+        $kernel->method('isDebug')->willReturn($debug);
+        $kernel->method('getProjectDir')->willReturn($dir);
+        $kernel->expects(self::once())->method('boot');
+
+        try {
+            (new KernelFactory(static fn(): KernelInterface => $kernel, []))->bootKernel();
+
+            self::assertSame($expected, $_SERVER['WMB_BOOT']);
+        } finally {
+            $_SERVER = $server;
+            $_ENV = $env;
+            \unlink($dir . '/.env');
+            \rmdir($dir);
+        }
     }
 
     public function testGetEnvironment(): void

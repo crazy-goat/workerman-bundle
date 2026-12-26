@@ -117,8 +117,8 @@ workerman:
 | `reload_strategy.max_requests.requests` | int, minimum 1 | `1000` | The number of requests after which the worker reloads. Must be at least 1. |
 | `reload_strategy.max_requests.dispersion` | int, percent, 0 to 100 | `20` | Makes the workers reload at different times. With 1000 requests and 20 percent, a worker reloads after 800 to 1000 requests. Values outside 0 to 100 fail with a configuration error. |
 | `reload_strategy.file_monitor.active` | bool | `false` | Reload all workers when a file changes. Use it in `dev` only. It works only in debug mode and not in a PHAR file. |
-| `reload_strategy.file_monitor.source_dir` | list of paths | `%kernel.project_dir%/src`, `%kernel.project_dir%/config` | The directories to watch. |
-| `reload_strategy.file_monitor.file_pattern` | list of patterns | `*.php`, `*.yaml` | The files to watch inside `source_dir`. |
+| `reload_strategy.file_monitor.source_dir` | list of paths | `%kernel.project_dir%/src`, `%kernel.project_dir%/config`, `%kernel.project_dir%/.env`, `%kernel.project_dir%/.env.local`, `%kernel.project_dir%/.env.local.php`, `%kernel.project_dir%/.env.%kernel.environment%`, `%kernel.project_dir%/.env.%kernel.environment%.local` | The directories and single files to watch. Your list replaces the defaults. See [reload strategies](reload-strategies.md#what-source_dir-takes). |
+| `reload_strategy.file_monitor.file_pattern` | list of patterns | `*.php`, `*.yaml` | The files to watch inside the directories of `source_dir`. It does not apply to a single file. |
 | `reload_strategy.file_monitor.polling_interval` | int, seconds, minimum 1 | `3` | The time between two checks. It is used only without `ext-inotify`. |
 | `reload_strategy.file_monitor.max_files_per_tick` | int, minimum 1 | `500` | The maximum number of directory entries that one check looks at. It is used only without `ext-inotify`. |
 | `reload_strategy.always.active` | bool | `false` | Reload the worker after each request. |
@@ -205,6 +205,8 @@ Only `WORKERMAN_CACHE_WARMUP_TIMEOUT` and `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` 
 | `WORKERMAN_CACHE_WARMUP_TIMEOUT` | not set | Seconds to wait for the cache warmup. It must be a whole number of 1 or more. It overrides `cache_warmup_timeout`. | `$_SERVER`, `$_ENV`, `getenv()` |
 | `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` | not set | `1`, `true`, `on` or `yes` turns the owner check of the config cache into a warning. This lowers security. Any other value keeps the strict check. See [security.md](security.md). | `$_SERVER`, `$_ENV`, `getenv()` |
 | `GRPC_ENABLE_FORK_SUPPORT` | not set | It must be `1` or `true` when `ext-grpc` is loaded. Otherwise the server logs a warning. See [troubleshooting.md](troubleshooting.md). | `$_ENV`, `getenv()` |
+| `SYMFONY_DOTENV_VARS` | not set | Symfony sets it to the names of the variables that came from the `.env` files. In debug mode, a worker reads the files again only when it is set. See [reload strategies](reload-strategies.md#changes-in-env-files). | `$_SERVER`, `getenv()` |
+| `SYMFONY_DOTENV_PATH` | not set | Newer Symfony versions set it to the path of the main `.env` file. The workers use it after a start without the bundle runtime. | `$_SERVER` |
 | `APP_CACHE_DIR` | not set | The base cache directory. The bundle adds the environment name to it. | `$_SERVER` |
 | `APP_LOG_DIR` | not set | The log directory of Symfony. The PHAR stub tries to set it to `<runtime dir>/var/log`, but see the note below. | `$_SERVER` |
 | `APP_RUNTIME` | not set | Set it to `CrazyGoat\WorkermanBundle\Runtime` to start the server through `public/index.php`. The PHAR stub sets it for you. | Symfony Runtime |
@@ -232,7 +234,11 @@ when@dev:
     reload_strategy:
       file_monitor:
         active: true
-        source_dir: ['%kernel.project_dir%/src', '%kernel.project_dir%/config']
+        source_dir:
+          - '%kernel.project_dir%/src'
+          - '%kernel.project_dir%/config'
+          - '%kernel.project_dir%/.env'
+          - '%kernel.project_dir%/.env.local'
         file_pattern: ['*.php', '*.yaml']
 ```
 

@@ -149,7 +149,7 @@ when@dev:
     reload_strategy:
       file_monitor:
         active: true
-        source_dir: ['%kernel.project_dir%/src']
+        source_dir: ['%kernel.project_dir%/src', '%kernel.project_dir%/.env', '%kernel.project_dir%/.env.local']
         file_pattern: ['*.php', '*.yaml']
         # Polling fallback (used only without ext-inotify):
         polling_interval: 3

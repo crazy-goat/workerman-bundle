@@ -52,6 +52,7 @@
         "phpstan/phpstan": "2.3.1",
         "phpunit/phpunit": "^10.4",
         "rector/rector": "2.6.2",
+        "symfony/dotenv": "^6.4|^7.0|^8.0",
         "symfony/framework-bundle": "^6.4|^7.0|^8.0",
         "symfony/stopwatch": "^6.4|^7.0|^8.0",
         "symfony/twig-bundle": "^6.4|^7.0|^8.0",
@@ -77,6 +78,11 @@
         "psr-4": {
             "CrazyGoat\\WorkermanBundle\\Test\\": "tests/",
             "CrazyGoat\\WorkermanBundle\\Benchmark\\": "benchmarks/"
+        }
+    },
+    "extra": {
+        "runtime": {
+            "disable_dotenv": true
         }
     },
     "config": {

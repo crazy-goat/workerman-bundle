@@ -16,6 +16,9 @@ abstract class FileMonitorWatcher
     /** @var string[] */
     protected readonly array $sourceDir;
 
+    /** @var list<string> */
+    protected array $sourceFiles = [];
+
     private readonly string $filePatternRegex;
 
     /**
@@ -41,7 +44,10 @@ abstract class FileMonitorWatcher
      */
     protected function __construct(protected readonly Worker $worker, array $sourceDir, array $filePattern)
     {
+        $sourceDir = array_map(static fn(string $path): string => rtrim($path, '/') ?: '/', $sourceDir);
         $this->sourceDir = array_filter($sourceDir, is_dir(...));
+        $this->sourceFiles = array_values(array_diff($sourceDir, $this->sourceDir));
+        $this->warnAboutMissingEntries();
         $this->filePatternRegex = $this->compilePatterns($filePattern);
     }
 
@@ -59,6 +65,19 @@ abstract class FileMonitorWatcher
         }
 
         return $result === 1;
+    }
+
+    private function warnAboutMissingEntries(): void
+    {
+        foreach ($this->sourceFiles as $path) {
+            if (!file_exists($path) && !str_starts_with(basename($path), '.env')) {
+                Worker::log(sprintf(
+                    'FileMonitorWatcher: the source_dir entry "%s" does not exist. If it is a file, it is watched '
+                    . 'when you create it. If it is a directory, create it and restart the server.',
+                    $path,
+                ));
+            }
+        }
     }
 
     /**

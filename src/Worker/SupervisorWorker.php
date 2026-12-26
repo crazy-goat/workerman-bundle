@@ -67,8 +67,7 @@ final readonly class SupervisorWorker
                     static fn(string $message) => $worker->log($message),
                 );
                 $worker->log(sprintf('%s "%s" started', $worker->name, $taskName));
-                $kernel = $kernelFactory->createKernel();
-                $kernel->boot();
+                $kernel = $kernelFactory->bootKernel();
                 /** @var ProcessHandler $handler */
                 $handler = $kernel->getContainer()->get('workerman.process_handler');
                 $handler(new ServiceMethod($serviceId, $method), $taskName);
