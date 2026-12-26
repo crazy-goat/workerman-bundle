@@ -26,6 +26,8 @@ final readonly class ConfigurationTreeBuilder
         $this->configureTopLevelPrimitiveNodes($children);
         $this->configureWarmNode($children);
         $this->configureRestartNode($children);
+        $this->configureSchedulerNode($children);
+        $this->configureProcessesNode($children);
         $this->configureServersNode($children);
         $this->configureMessengerNode($children);
         $this->configureReloadStrategyNode($children);
@@ -142,6 +144,38 @@ final readonly class ConfigurationTreeBuilder
                 ->info('A list of regular expression patterns that match trusted hostnames. When configured, requests with a Host header that does not match any pattern are rejected with SuspiciousOperationException. Each pattern is a regex without delimiters (e.g., "^example\\.com$"). Leave empty to accept all hosts (default).')
                 ->prototype('scalar')->end()
                 ->defaultValue([])
+                ->end();
+    }
+
+    private function configureSchedulerNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('scheduler')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->booleanNode('enabled')
+                        ->info('Set to false on a replica that must not run scheduled tasks. Read at start and restart.')
+                        ->defaultTrue()
+                        ->end()
+                    ->scalarNode('lock_factory')
+                        ->info('Service ID of a Symfony LockFactory with a store that all replicas share, for tasks with lock: "shared" (needs symfony/lock).')
+                        ->defaultNull()
+                        ->end()
+                    ->end()
+                ->end();
+    }
+
+    private function configureProcessesNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('processes')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->booleanNode('enabled')
+                        ->info('Set to false on a replica that must not run supervised processes. Read at start and restart.')
+                        ->defaultTrue()
+                        ->end()
+                    ->end()
                 ->end();
     }
 
