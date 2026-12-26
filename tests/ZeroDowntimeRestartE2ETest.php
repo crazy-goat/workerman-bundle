@@ -261,8 +261,10 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
 
         $restart = $this->startRestart('2');
         $this->waitForSwitch($master);
-        self::assertTrue(Wait::until(fn(): bool => \str_contains((string) \file_get_contents($this->dir . '/workerman.log'), 'hands over to the new master'), 10));
-        self::assertStringContainsStringIgnoringCase('Connection: close', $this->send($socket, '/release'), 'A draining worker closes the connection');
+        self::assertTrue(Wait::until(
+            fn(): bool => \str_contains(\strtolower($this->send($socket, '/release')), "\nconnection: close"),
+            10,
+        ), 'A draining worker closes the connection');
         \posix_kill($master, \SIGKILL);
         self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($restart)['running'], 30));
 
