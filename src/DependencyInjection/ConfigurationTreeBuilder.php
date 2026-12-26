@@ -24,6 +24,7 @@ final readonly class ConfigurationTreeBuilder
         $children = $root->children();
 
         $this->configureTopLevelPrimitiveNodes($children);
+        $this->configureWarmNode($children);
         $this->configureRestartNode($children);
         $this->configureServersNode($children);
         $this->configureMessengerNode($children);
@@ -140,6 +141,16 @@ final readonly class ConfigurationTreeBuilder
             ->arrayNode('trusted_hosts')
                 ->info('A list of regular expression patterns that match trusted hostnames. When configured, requests with a Host header that does not match any pattern are rejected with SuspiciousOperationException. Each pattern is a regex without delimiters (e.g., "^example\\.com$"). Leave empty to accept all hosts (default).')
                 ->prototype('scalar')->end()
+                ->defaultValue([])
+                ->end();
+    }
+
+    private function configureWarmNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('warm')
+                ->info('IDs of services that each HTTP worker builds when it starts, before the first request. Private services work too.')
+                ->prototype('scalar')->cannotBeEmpty()->end()
                 ->defaultValue([])
                 ->end();
     }
