@@ -1,0 +1,184 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CrazyGoat\WorkermanBundle\Worker;
+
+use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
+use Workerman\Worker;
+
+final class UnixSocketWorker extends Worker
+{
+    private const DEFAULT_MODE = '0660';
+
+    private readonly int $mode;
+
+    private readonly string|int|null $owner;
+
+    private readonly string|int|null $ownerGroup;
+
+    /**
+     * @param array{name: string, reuse_port?: bool, socket_mode?: mixed, socket_user?: mixed, socket_group?: mixed} $serverConfig
+     * @throws UnixSocketException
+     */
+    public function __construct(private readonly string $path, array $serverConfig)
+    {
+        $this->assertValidPath($path);
+        if ($serverConfig['reuse_port'] ?? false) {
+            throw new UnixSocketException(sprintf(
+                'The "reuse_port" option of the server "%s" does not work with a Unix socket. Remove it.',
+                $serverConfig['name'],
+            ));
+        }
+
+        $this->mode = $this->parseMode($serverConfig['socket_mode'] ?? self::DEFAULT_MODE);
+        $this->owner = $this->parseAccount('socket_user', $serverConfig['socket_user'] ?? null, posix_getpwnam(...));
+        $this->ownerGroup = $this->parseAccount('socket_group', $serverConfig['socket_group'] ?? null, posix_getgrnam(...));
+
+        parent::__construct('unix://' . $path);
+    }
+
+    /**
+     * @throws UnixSocketException
+     */
+    public function assertSocketAvailable(): void
+    {
+        clearstatcache(true);
+        if (!is_dir(\dirname($this->path))) {
+            throw new UnixSocketException(sprintf('The directory of the Unix socket "%s" does not exist.', $this->path));
+        }
+
+        if (!file_exists($this->path) && !is_link($this->path)) {
+            return;
+        }
+
+        if (filetype($this->path) !== 'socket') {
+            throw new UnixSocketException(sprintf('Cannot listen on "%s": the path exists and is not a socket.', $this->path));
+        }
+
+        $this->assertNobodyListens();
+    }
+
+    public function listen(bool $autoAccept = true): void
+    {
+        if ($this->getMainSocket() !== null) {
+            parent::listen($autoAccept);
+
+            return;
+        }
+
+        $this->assertSocketAvailable();
+        if (file_exists($this->path) && !unlink($this->path)) {
+            throw new UnixSocketException(sprintf('Cannot remove the old Unix socket "%s".', $this->path));
+        }
+
+        $umask = umask(0777 & ~$this->mode);
+        try {
+            parent::listen($autoAccept);
+        } finally {
+            umask($umask);
+        }
+
+        $this->applyPermissions();
+    }
+
+    private function assertNobodyListens(): void
+    {
+        $errno = 0;
+        $error = '';
+        $client = @stream_socket_client('unix://' . $this->path, $errno, $error, 1.0);
+        if ($client !== false) {
+            fclose($client);
+
+            throw new UnixSocketException(sprintf('Another server listens on the Unix socket "%s".', $this->path));
+        }
+
+        $refused = \defined('SOCKET_ECONNREFUSED') ? \SOCKET_ECONNREFUSED : (\PHP_OS_FAMILY === 'Linux' ? 111 : 61);
+        if ($errno !== $refused) {
+            throw new UnixSocketException(sprintf(
+                'Cannot check if a server listens on the Unix socket "%s": %s. Remove the file if no server uses it.',
+                $this->path,
+                $error,
+            ));
+        }
+    }
+
+    private function applyPermissions(): void
+    {
+        $this->apply('socket_mode', chmod(...), $this->mode);
+        if ($this->owner !== null) {
+            $this->apply('socket_user', chown(...), $this->owner);
+        }
+        if ($this->ownerGroup !== null) {
+            $this->apply('socket_group', chgrp(...), $this->ownerGroup);
+        }
+    }
+
+    private function apply(string $option, \Closure $change, string|int $value): void
+    {
+        if (@$change($this->path, $value)) {
+            return;
+        }
+
+        $error = error_get_last()['message'] ?? 'unknown error';
+        $this->unlisten();
+        @unlink($this->path);
+
+        throw new UnixSocketException(sprintf('Cannot apply "%s" to the Unix socket "%s": %s', $option, $this->path, $error));
+    }
+
+    private function assertValidPath(string $path): void
+    {
+        if (str_starts_with($path, 'phar://')) {
+            throw new UnixSocketException(sprintf(
+                'The Unix socket "%s" is inside a PHAR archive. Use a path on the filesystem.',
+                $path,
+            ));
+        }
+
+        if (!str_starts_with($path, '/')) {
+            throw new UnixSocketException(sprintf(
+                'The path of a Unix socket must be absolute, got "%s". Example: http+unix:///run/app/app.sock',
+                $path,
+            ));
+        }
+
+        $limit = \PHP_OS_FAMILY === 'Linux' ? 107 : 103;
+        if (\strlen($path) > $limit) {
+            throw new UnixSocketException(sprintf(
+                'The Unix socket path "%s" is too long: %d bytes, the limit of this system is %d.',
+                $path,
+                \strlen($path),
+                $limit,
+            ));
+        }
+    }
+
+    private function parseMode(mixed $mode): int
+    {
+        if (!\is_string($mode) || preg_match('/^0?[0-7]{3}\z/', $mode) !== 1) {
+            throw new UnixSocketException(sprintf(
+                'The "socket_mode" option must be a string with an octal file mode such as "0660", got %s.',
+                var_export($mode, true),
+            ));
+        }
+
+        return (int) octdec($mode);
+    }
+
+    /**
+     * @param \Closure(string): (array<mixed>|false) $lookup
+     */
+    private function parseAccount(string $option, mixed $account, \Closure $lookup): string|int|null
+    {
+        if ($account === null || \is_int($account) || (\is_string($account) && $lookup($account) !== false)) {
+            return $account;
+        }
+
+        throw new UnixSocketException(sprintf(
+            'The "%s" option must be an existing name or a numeric ID, got %s.',
+            $option,
+            var_export($account, true),
+        ));
+    }
+}

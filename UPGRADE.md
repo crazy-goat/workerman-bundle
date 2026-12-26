@@ -624,7 +624,8 @@ WorkermanExceptionInterface
 │   ├── ServerException
 │   │   ├── ServerAlreadyRunningException
 │   │   ├── ServerNotRunningException
-│   │   └── ServerStopFailedException
+│   │   ├── ServerStopFailedException
+│   │   └── UnixSocketException
 │   ├── KernelException
 │   │   ├── KernelCreationException
 │   │   ├── InvalidCacheDirectoryException

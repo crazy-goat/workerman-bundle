@@ -131,14 +131,16 @@ final class RequestConverter
         bool $isHttps,
         float $requestTimeFloat,
     ): array {
+        $connection = ($rawRequest->connection->transport ?? null) === 'unix' ? null : $rawRequest->connection;
+
         $server = [
             'REQUEST_URI' => $uri,
             'REQUEST_METHOD' => $method,
             'SERVER_PROTOCOL' => 'HTTP/' . $rawRequest->protocolVersion(),
-            'REMOTE_ADDR' => $rawRequest->connection?->getRemoteIp() ?? '127.0.0.1',
-            'REMOTE_PORT' => $rawRequest->connection?->getRemotePort() ?? 0,
-            'SERVER_PORT' => $rawRequest->connection?->getLocalPort() ?? ($isHttps ? 443 : 80),
-            'SERVER_NAME' => $rawRequest->connection?->getLocalIp() ?? 'localhost',
+            'REMOTE_ADDR' => $connection?->getRemoteIp() ?? '127.0.0.1',
+            'REMOTE_PORT' => $connection?->getRemotePort() ?? 0,
+            'SERVER_PORT' => $connection?->getLocalPort() ?? ($isHttps ? 443 : 80),
+            'SERVER_NAME' => $connection?->getLocalIp() ?? 'localhost',
             'QUERY_STRING' => $rawRequest->queryString(),
             'REQUEST_TIME' => (int) $requestTimeFloat,
             'REQUEST_TIME_FLOAT' => $requestTimeFloat,

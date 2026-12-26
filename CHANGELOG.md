@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A server can listen on a Unix socket: `listen: 'http+unix:///run/app/app.sock'`, with the new server options `socket_mode` (default `0660`), `socket_user` and `socket_group`. The server removes an old socket file at start, but never a socket that another server uses. See [reverse-proxy.md](docs/reverse-proxy.md#unix-socket) (#991)
 - `StaticFilesMiddleware` can serve pre-compressed `.br` and `.gz` files with the `$precompressed` argument. Thanks @rootsiemen (#1007)
 - New server option `early_hints` (default `false`). When it is on, `AbstractController::sendEarlyHints()` sends a `103 Early Hints` response with the `Link` headers to HTTP/1.1 clients before the final response. Check your proxy first. See [http-server.md](docs/http-server.md#early-hints-103). Thanks @rootsiemen (#1018)
 

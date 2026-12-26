@@ -340,6 +340,22 @@ final class RequestConverterTest extends TestCase
         }
     }
 
+    public function testUnixSocketConnectionLooksLikeALocalPeer(): void
+    {
+        $connection = $this->createMock(\Workerman\Connection\TcpConnection::class);
+        $connection->transport = 'unix';
+        $connection->expects(self::never())->method('getRemotePort');
+        $rawRequest = new \Workerman\Protocols\Http\Request("GET / HTTP/1.0\r\n\r\n");
+        $rawRequest->connection = $connection;
+
+        $server = RequestConverter::toSymfonyRequest($rawRequest)->server;
+
+        self::assertSame('127.0.0.1', $server->get('REMOTE_ADDR'));
+        self::assertSame(0, $server->get('REMOTE_PORT'));
+        self::assertSame(80, $server->get('SERVER_PORT'));
+        self::assertSame('localhost', $server->get('SERVER_NAME'));
+    }
+
     public function testControlByteInHeaderThrowsMalformedRequestException(): void
     {
         $buffer = "GET /boom HTTP/1.1\r\nHost: x\r\nX-A: \x01\r\n\r\n";
