@@ -320,6 +320,14 @@ final class ConfigLoader implements CacheWarmerInterface
         $this->config[ConfigSection::WORKERMAN->value] = $config;
     }
 
+    /**
+     * @param list<string> $names
+     */
+    public function setMessengerReceivers(array $names): void
+    {
+        $this->config[ConfigSection::WORKERMAN->value]['messenger_receivers'] = $names;
+    }
+
     /** @param mixed[] $config */
     public function setProcessConfig(array $config): void
     {

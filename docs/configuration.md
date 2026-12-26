@@ -115,6 +115,24 @@ workerman:
 | `servers[].early_hints` | bool | `false` | Sends `103 Early Hints` when a controller calls `sendEarlyHints()`. Check your proxy first. See [http-server.md](http-server.md#early-hints-103). |
 | `servers[].middlewares` | list of service IDs | `[]` | The middlewares of this server. The first one is the outermost. See [middlewares.md](middlewares.md). |
 
+## messenger
+
+Each item of this list runs `messenger:consume` in its own processes.
+See [messenger.md](messenger.md) for the behaviour.
+It needs `symfony/messenger`.
+
+| Key | Type | Default | What it does |
+|-----|------|---------|--------------|
+| `messenger[].transports` | list of strings | required | The transport names, in the order of priority. |
+| `messenger[].processes` | int, minimum 0 | `1` | The number of processes. |
+| `messenger[].limit` | int or null, minimum 1 | `null` | The process ends after this number of messages, then it starts again. |
+| `messenger[].memory_limit` | int or string or null | `null` | Bytes, or a value like `128M`. |
+| `messenger[].time_limit` | int or null, seconds, minimum 1 | `null` | The process ends after this time, then it starts again. |
+| `messenger[].failure_limit` | int or null, minimum 1 | `null` | The process ends after this number of failed messages. |
+| `messenger[].sleep` | int or null, seconds, minimum 0 | `null` | The wait when the transports are empty. `null` means the default of Messenger (1). |
+| `messenger[].bus` | string or null | `null` | The bus for the received messages. |
+| `messenger[].queues` | list of strings | `[]` | Consume only from these queues. |
+
 ## restart
 
 The restart backoff slows down a process or an HTTP worker that fails at once.

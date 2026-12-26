@@ -695,6 +695,7 @@ WorkermanExceptionInterface
 │   ├── FileUploadValidationException
 │   ├── InvalidCacheWarmupTimeoutException
 │   ├── InvalidRunOverrideException
+│   ├── InvalidMessengerConfigException
 │   └── InvalidEventLoopException
 ├── SchedulerException (extends \InvalidArgumentException)
 │   ├── InvalidTriggerException
