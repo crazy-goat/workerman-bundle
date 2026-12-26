@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The new `workerman.messenger` list runs Symfony Messenger consumers in their own processes, next to the HTTP server, also for `scheduler_default`. Each process runs `messenger:consume`, so retries, the failure transport and the service reset work. `symfony/messenger` stays optional. See [messenger.md](docs/messenger.md) (#995)
 - New option `log_file_max_size`: the size at which Workerman cuts `log_file` and deletes the older half. `0` never cuts the file, for use with logrotate. Without the option, the limit stays 10 MB. See [configuration.md](docs/configuration.md#log-file-size) (#1005)
 
 ## [0.34.0] - 2026-12-26

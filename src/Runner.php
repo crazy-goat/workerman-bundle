@@ -8,8 +8,10 @@ use CrazyGoat\WorkermanBundle\Exception\CacheWarmupException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheDirectoryException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheWarmupTimeoutException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
+use CrazyGoat\WorkermanBundle\Exception\InvalidMessengerConfigException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
 use CrazyGoat\WorkermanBundle\Http\XSendfile;
+use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
@@ -18,6 +20,7 @@ use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\FileMonitorWorker;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
+use CrazyGoat\WorkermanBundle\Worker\MessengerWorker;
 use CrazyGoat\WorkermanBundle\Worker\ProxyProtocol;
 use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
 use CrazyGoat\WorkermanBundle\Worker\SchedulerWorker;
@@ -76,6 +79,7 @@ readonly class Runner implements RunnerInterface
         if ($this->isStartOrRestart()) {
             WorkerAccount::assertUsable($config['user'] ?? null, $config['group'] ?? null);
         }
+        $consumers = $this->messengerConsumers($config);
         $this->checkStaticRoots($config);
         $this->checkXSendfileRoots($config);
         $this->applyEventLoop($config);
@@ -85,7 +89,7 @@ readonly class Runner implements RunnerInterface
         $this->logUncheckedStaticRoots($config);
         $this->logIgnoredServerOptions($config);
         $this->logProxyProtocolWarnings($config);
-        $this->createWorkers($config, $schedulerConfig, $processConfig);
+        $this->createWorkers($config, $schedulerConfig, $processConfig, $consumers);
         $this->configureMasterWorker($config);
 
         $this->runWorkers();
@@ -569,8 +573,9 @@ readonly class Runner implements RunnerInterface
      * @param mixed[] $config
      * @param mixed[] $schedulerConfig
      * @param mixed[] $processConfig
+     * @param list<ConsumerConfig> $consumers
      */
-    private function createWorkers(#[\SensitiveParameter] array $config, array $schedulerConfig, array $processConfig): void
+    private function createWorkers(#[\SensitiveParameter] array $config, array $schedulerConfig, array $processConfig, array $consumers = []): void
     {
         assert(is_array($config['servers']));
         $pidFile = $this->resolveRuntimePath((string) ($config['pid_file'] ?? ''));
@@ -580,7 +585,7 @@ readonly class Runner implements RunnerInterface
         }
         $restartConfig = $config['restart'] ?? [];
         assert(is_array($restartConfig));
-        $needsBackoff = (int) ($restartConfig['delay'] ?? 0) > 0;
+        $needsBackoff = $consumers !== [] || (int) ($restartConfig['delay'] ?? 0) > 0;
         if (!$needsBackoff) {
             foreach ($processConfig as $process) {
                 if (is_array($process) && (int) ($process['restart_delay'] ?? 0) > 0) {
@@ -652,6 +657,46 @@ readonly class Runner implements RunnerInterface
                 runtimeDir: $runtimeDir,
             );
         }
+
+        foreach ($consumers as $consumer) {
+            new MessengerWorker(
+                kernelFactory: $this->kernelFactory,
+                user: $config['user'],
+                group: $config['group'],
+                consumer: $consumer,
+                restartConfig: $restartConfig,
+                runtimeDir: $runtimeDir,
+            );
+        }
+    }
+
+    /**
+     * @param mixed[] $config
+     * @return list<ConsumerConfig>
+     * @throws InvalidMessengerConfigException
+     */
+    private function messengerConsumers(array $config): array
+    {
+        $entries = $config['messenger'] ?? [];
+        if (!\is_array($entries) || $entries === [] || !$this->isStartOrRestart()) {
+            return [];
+        }
+
+        if (!$this->messengerInstalled()) {
+            throw new InvalidMessengerConfigException('The "workerman.messenger" block is set, but symfony/messenger is not installed. Run "composer require symfony/messenger", or remove the block.');
+        }
+
+        $receivers = $config['messenger_receivers'] ?? null;
+        if (!\is_array($receivers)) {
+            throw new InvalidMessengerConfigException('The "workerman.messenger" block is set, but Messenger is not enabled in the framework. Configure "framework.messenger" with its transports, then run "cache:clear".');
+        }
+
+        return ConsumerConfig::listFromConfig($entries, array_values(array_filter($receivers, \is_string(...))));
+    }
+
+    protected function messengerInstalled(): bool
+    {
+        return class_exists(\Symfony\Component\Messenger\Worker::class);
     }
 
     protected function fork(): int
