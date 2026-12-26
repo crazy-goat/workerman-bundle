@@ -70,6 +70,31 @@ Then the process name is the service ID.
 
 Write `processes` as a number, not as a string.
 
+## Turn the processes off on a replica
+
+A replica can serve only HTTP:
+
+```yaml
+workerman:
+    processes:
+        enabled: false
+```
+
+With `false`, the server starts no supervised process.
+The value is a boolean. The default is `true`.
+
+To set it for each replica, use an environment variable: `enabled: '%env(bool:WORKERMAN_PROCESSES)%'`.
+Give the variable a default.
+In `config/services.yaml`, set the parameter `env(WORKERMAN_PROCESSES)` to `'1'`.
+The [scheduler page](scheduler.md#turn-the-scheduler-off-on-a-replica) shows the same setup in YAML.
+A replica without the variable uses the default.
+Without the default, the variable must be set on every replica and in every shell that runs a server command.
+If it is missing, `start`, `stop` and the other server commands fail with `Environment variable not found`.
+The server reads it at `start` and `restart`, and writes an `[INFO]` line to the log when it does not start the processes.
+The `bool` processor reads a text that it does not know as `false`.
+It does not stop [Messenger consumers](messenger.md). For them, set `processes: 0`.
+The same switch for tasks is [`scheduler.enabled`](scheduler.md#turn-the-scheduler-off-on-a-replica).
+
 ## What happens when the method ends
 
 Every process runs your method one time, in the worker.
