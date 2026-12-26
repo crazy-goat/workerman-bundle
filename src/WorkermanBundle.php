@@ -6,8 +6,10 @@ namespace CrazyGoat\WorkermanBundle;
 
 use CrazyGoat\WorkermanBundle\DependencyInjection\ConfigurationTreeBuilder;
 use CrazyGoat\WorkermanBundle\DependencyInjection\ServicesConfigurator;
+use CrazyGoat\WorkermanBundle\DependencyInjection\StaticRootsCompilerPass;
 use CrazyGoat\WorkermanBundle\DependencyInjection\WorkermanCompilerPass;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
+use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
@@ -31,6 +33,7 @@ final class WorkermanBundle extends AbstractBundle
     public function build(ContainerBuilder $container): void
     {
         $container->addCompilerPass(new WorkermanCompilerPass());
+        $container->addCompilerPass(new StaticRootsCompilerPass(), PassConfig::TYPE_BEFORE_REMOVING);
     }
 
     /**

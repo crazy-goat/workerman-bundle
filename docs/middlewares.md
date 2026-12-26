@@ -127,10 +127,24 @@ The constructor has four arguments:
 
 | Argument | Type | Default | What it does |
 |----------|------|---------|--------------|
-| `$rootDirectory` | string | required | The directory with the public files. It must exist when the server starts. If it does not, `start` and `restart` stop with one error message and a non-zero exit code. The check is skipped for a path with an `%env()%` value and in a PHAR. |
+| `$rootDirectory` | string | required | The directory with the public files. It must exist. Read [The check of the root directory](#the-check-of-the-root-directory). |
 | `$allowedExtensions` | list of strings | `[]` | Only files with these extensions are served. An empty list allows all extensions, except the blocked files. |
 | `$followSymlinks` | bool | `false` | When `false`, a file that you reach through a symbolic link is not served. |
 | `$precompressed` | list of strings | `[]` | Pre-compressed encodings to serve when the client advertises them via `Accept-Encoding`, in preference order. Supported values are `br` and `gzip`; unknown values are ignored. An empty list serves the plain file for every request. |
+
+### The check of the root directory
+
+The server does a check of the root directory before it starts or reloads the workers.
+It does this check for this middleware and for the `root_dir` of a server with `serve_files`.
+
+- If a directory is missing, `start` and `restart` show one error message and stop with a non-zero exit code.
+- If a directory is missing, a reload does not replace the workers. The old workers continue, and the log shows why. This also applies to a reload from the file monitor.
+- If you moved the directory, restart the server. A reload uses the list of directories from the start.
+- If the path of a middleware uses an `%env()%` value, the server does not do the check. The log shows a warning at start.
+- The server does not do the check for a `phar://` path.
+
+A worker that stops alone (for example from `max_requests` or a crash) is not a reload.
+If the directory is missing, its new worker cannot start. Create the directory again.
 
 ### Pre-compressed static files
 

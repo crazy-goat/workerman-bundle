@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking**: `start` and `restart` now stop with one error if the `root_dir` of a server with `serve_files` does not exist, or if the root of a `StaticFilesMiddleware` from `_defaults.bind` or a parent definition does not exist. Before, the workers of that server restarted again and again. See [UPGRADE.md](UPGRADE.md#a-missing-static-files-root-stops-the-start) (#977)
 - **Breaking**: `max_requests.requests` must be at least 1 and `dispersion` must be from 0 to 100. Other values now fail at boot. See [UPGRADE.md](UPGRADE.md#max_requests-values-are-validated). Thanks @rootsiemen (#1123)
 - **Breaking**: `Runner::run()` now throws `CacheWarmupException` if the cache re-warm fails after an environment change. A `WorkermanExceptionInterface` or `\RuntimeException` catch handles this exception. The exception keeps the original failure as its previous exception. See [UPGRADE.md](UPGRADE.md#runner-throws-cachewarmupexception-if-the-cache-re-warm-fails) (#1040)
 - `MasterFingerprintTest` now verifies that the code closes the stream before it removes the temporary file. (#1177)
@@ -17,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A cut `StreamedResponse` no longer runs its callback to the end. A refused chunk now stops the callback with an internal error, at the latest at its next `echo`, so a long generator no longer blocks the worker. A PHP function such as `fpassthru()` first runs to its end. See [http-server.md](docs/http-server.md#files-and-streamed-responses) (#955)
+- A reload (also from the file monitor) no longer starts a restart loop when a static files root directory was deleted. The old workers continue and the log shows why (#977)
+- The server now does the check of the static files root also in a PHAR, for a path outside of the archive. It writes a warning to the log when the path of a middleware uses an `%env()%` value and thus has no check (#977)
 - The server now destroys a closed connection that still has data to send, after one more timeout window in which it could send no bytes. Before, a client that stopped reading a big download kept the socket, the send buffer and the file handle open until the worker stopped. A very slow client can now lose the end of a large response; a higher `keepalive_timeout` prevents this (#952)
 - A failed SFX extraction now removes only the files and directories that it created. Files that existed before stay, but they can have the new content. Thanks @rootsiemen (#1180)
 - The server now rejects a `local_cert` / `local_pk` pair that does not parse or does not match, with an error that names the files. Thanks @rootsiemen (#1183)
