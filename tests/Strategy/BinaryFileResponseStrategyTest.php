@@ -673,6 +673,10 @@ final class BinaryFileResponseStrategyTest extends TestCase
 
     public function testConvertLogsWarningWhenUnlinkFails(): void
     {
+        if (\function_exists('posix_getuid') && \posix_getuid() === 0) {
+            $this->markTestSkipped('Permission test cannot work as root');
+        }
+
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects($this->once())
             ->method('warning')
@@ -1079,6 +1083,10 @@ final class BinaryFileResponseStrategyTest extends TestCase
 
     public function testHeadRequestDeleteFileAfterSendLogsWarningWhenUnlinkFails(): void
     {
+        if (\function_exists('posix_getuid') && \posix_getuid() === 0) {
+            $this->markTestSkipped('Permission test cannot work as root');
+        }
+
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects($this->once())
             ->method('warning')
