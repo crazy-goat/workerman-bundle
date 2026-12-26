@@ -36,6 +36,7 @@ The attribute has these parameters. All of them are optional.
 | `schedule` | When the task runs. See [Schedule formats](#schedule-formats). |
 | `method` | The method to call. The default is `__invoke`. |
 | `jitter` | A random delay in seconds. See [Jitter](#jitter). |
+| `immediate` | `true` runs an interval task one time right after the start. The default is `false`. See [Run right after the start](#run-right-after-the-start). |
 
 A task without a `schedule` is skipped. See [Bad or missing schedule](#bad-or-missing-schedule).
 
@@ -46,7 +47,7 @@ Ask for what you need in the constructor of the service.
 
 `#[AsTask]` adds the tag `workerman.task` for you.
 You can add the same tag in a service file instead.
-The tag has the attributes `schedule`, `method` and `jitter`.
+The tag has the attributes `schedule`, `method`, `jitter` and `immediate`.
 
 ```yaml
 services:
@@ -107,6 +108,38 @@ The run at second 60 starts.
 The run at second 120 is skipped, because the lock is still taken (see below).
 The next run is at second 180.
 
+## Run right after the start
+
+An interval task runs first one full interval after the scheduler starts.
+Each start, reload and deploy starts this time again.
+With `immediate: true`, the task runs right after the scheduler starts.
+Then it runs on the interval, counted from that start.
+
+```php
+#[AsTask(schedule: '1 hour', immediate: true)]
+final class RefreshCache
+{
+    public function __invoke(): void
+    {
+        // ...
+    }
+}
+```
+
+```yaml
+services:
+  App\Task\RefreshCache:
+    tags:
+      - workerman.task: { name: 'Refresh cache', schedule: '1 hour', immediate: true }
+```
+
+- The value must be a boolean.
+- It works only with an interval schedule. With a cron expression or a date, the container build stops with an error.
+- `jitter` also delays this first run. Use it when many tasks are `immediate`.
+- A run of the old scheduler that still works after a reload blocks the new run, as for every task.
+- `start`, `restart` and `reload` run the task again at once.
+- A scheduler that crashed is started again by the master. It does not run the task again if the task ran less than one interval ago. It waits for the rest of the interval. So a crash loop cannot run the task in a fast loop. The scheduler keeps the time of the last run in a `workerman.task.*.immediate` file next to the PID file.
+
 ## Jitter
 
 `jitter` is the largest random delay in seconds.
@@ -135,7 +168,7 @@ It is in the same directory as the Workerman PID file, and its name starts with 
 Before a run, the scheduler takes the lock.
 If the lock is not free, the last run is still going.
 Then the scheduler skips this run and plans the next one.
-So two runs of the same task never work at the same time.
+So two runs of the same task never work at the same time on one host.
 A scheduler reload keeps a running task's lock file: the new scheduler leaves a task PID file
 in place, so a locked file blocks the new run until the old child ends, while a stale file the
 process can open and owns is reused by the next run. A file it cannot open or does not own is

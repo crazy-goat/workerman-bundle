@@ -68,6 +68,30 @@ final class WorkermanCompilerPassTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function invalidTaskOptions(): iterable
+    {
+        yield 'immediate string' => [['schedule' => 60, 'immediate' => 'true'], 'must be a boolean'];
+        yield 'immediate with cron' => [['schedule' => '*/5 * * * *', 'immediate' => true], 'only an interval schedule'];
+        yield 'immediate with a date' => [['schedule' => '2030-01-01T00:00:00+00:00', 'immediate' => true], 'only an interval schedule'];
+    }
+
+    /**
+     * @param array<string, mixed> $tag
+     */
+    #[DataProvider('invalidTaskOptions')]
+    public function testInvalidTaskOptionStopsTheBuild(array $tag, string $message): void
+    {
+        $this->registerConfigLoaderWithConfig([]);
+        $this->container->register('test.task', \stdClass::class)->addTag('workerman.task', $tag);
+
+        $this->expectExceptionMessage($message);
+
+        $this->compilerPass->process($this->container);
+    }
+
+    /**
      * @param array<string, mixed> $config
      */
     private function registerConfigLoaderWithConfig(array $config): void

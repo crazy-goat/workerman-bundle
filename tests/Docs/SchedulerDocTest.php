@@ -107,9 +107,10 @@ final class SchedulerDocTest extends TestCase
                         self::assertContains('name', array_keys($tag['workerman.task']));
                     }
 
-                    self::assertSame([], array_diff(array_keys($attributes), ['schedule', 'method', 'jitter']));
+                    self::assertSame([], array_diff(array_keys($attributes), ['schedule', 'method', 'jitter', 'immediate']));
                     self::assertTrue(is_int($attributes['schedule']) || is_string($attributes['schedule']));
                     self::assertIsInt($attributes['jitter'] ?? 0);
+                    self::assertIsBool($attributes['immediate'] ?? false);
                     self::assertNotSame('', (string) TriggerFactory::create($attributes['schedule'], $attributes['jitter'] ?? 0));
                 }
             }

@@ -9,6 +9,8 @@ use CrazyGoat\WorkermanBundle\Http\Response\ResponseConverter;
 use CrazyGoat\WorkermanBundle\Middleware\SymfonyController;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\StackRebootStrategy;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
+use CrazyGoat\WorkermanBundle\Scheduler\Trigger\PeriodicalTrigger;
+use CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerFactory;
 use CrazyGoat\WorkermanBundle\Supervisor\ProcessHandler;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -137,6 +139,8 @@ final class WorkermanCompilerPass implements CompilerPassInterface
             $tag['schedule'] = $seconds;
         }
 
+        $this->assertValidImmediate($id, $tag);
+
         $jitter = $tag['jitter'] ?? null;
         if ($jitter === null) {
             return $tag;
@@ -161,6 +165,32 @@ final class WorkermanCompilerPass implements CompilerPassInterface
         }
 
         throw new InvalidArgumentException(sprintf('The "jitter" of the task "%s" must be a whole number of seconds, got %s.', $id, get_debug_type($jitter) . ' ' . var_export($jitter, true)));
+    }
+
+    /**
+     * @param array<string, mixed> $tag
+     */
+    private function assertValidImmediate(string $id, array $tag): void
+    {
+        $immediate = $tag['immediate'] ?? false;
+        if (!is_bool($immediate)) {
+            throw new InvalidArgumentException(sprintf('The "immediate" of the task "%s" must be a boolean, got %s.', $id, get_debug_type($immediate) . ' ' . var_export($immediate, true)));
+        }
+
+        $schedule = $tag['schedule'] ?? null;
+        if (!$immediate || empty($schedule)) {
+            return;
+        }
+
+        try {
+            $trigger = TriggerFactory::create($schedule);
+        } catch (\InvalidArgumentException) {
+            return;
+        }
+
+        if (!$trigger instanceof PeriodicalTrigger) {
+            throw new InvalidArgumentException(sprintf('The task "%s" cannot use "immediate": only an interval schedule supports it, not a cron expression or a date.', $id));
+        }
     }
 
     private function invalidSchedule(string $id, mixed $schedule): InvalidArgumentException

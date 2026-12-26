@@ -26,6 +26,9 @@ final class SchedulerWorker
     /** @var array<string, \DateTimeImmutable> */
     private array $nextRunDates = [];
 
+    /** @var array<string, true> */
+    private array $immediateTasks = [];
+
     /**
      * @param mixed[] $schedulerConfig
      */
@@ -49,6 +52,23 @@ final class SchedulerWorker
 
             $this->scheduleTasks($schedulerConfig, $handler);
         };
+        $this->worker->onWorkerReload = static function (): void {
+            self::forgetImmediateRuns(dirname(Worker::$pidFile));
+        };
+    }
+
+    /**
+     * @internal
+     */
+    public static function forgetImmediateRuns(string $runtimeDir): void
+    {
+        if ($runtimeDir === '') {
+            return;
+        }
+
+        foreach (glob(rtrim($runtimeDir, '/') . '/workerman.task.*.immediate') ?: [] as $file) {
+            @unlink($file);
+        }
     }
 
     /**
@@ -91,6 +111,9 @@ final class SchedulerWorker
         $method = empty($serviceConfig['method']) ? '__invoke' : $serviceConfig['method'];
         $service = new ServiceMethod($serviceId, $method);
         $this->deleteTaskPidSymlink($service);
+        if (($serviceConfig['immediate'] ?? false) === true) {
+            $this->immediateTasks[$service->toString()] = true;
+        }
         $this->scheduleCallback($trigger, $service, $taskName, $handler);
     }
 
@@ -151,9 +174,13 @@ final class SchedulerWorker
         }
 
         if ($scheduleTrigger instanceof PeriodicalTrigger) {
-            $nextRunDate = $scheduleTrigger->getNextRunDate($this->nextRunDates[$key] ?? $currentDate);
-            while ($nextRunDate instanceof \DateTimeImmutable && $nextRunDate <= $currentDate) {
-                $nextRunDate = $scheduleTrigger->getNextRunDate($nextRunDate);
+            if (!isset($this->nextRunDates[$key]) && isset($this->immediateTasks[$key])) {
+                $nextRunDate = $this->firstImmediateRunDate($scheduleTrigger, $service, $currentDate);
+            } else {
+                $nextRunDate = $scheduleTrigger->getNextRunDate($this->nextRunDates[$key] ?? $currentDate);
+                while ($nextRunDate instanceof \DateTimeImmutable && $nextRunDate <= $currentDate) {
+                    $nextRunDate = $scheduleTrigger->getNextRunDate($nextRunDate);
+                }
             }
             if (!($nextRunDate instanceof \DateTimeImmutable)) {
                 return;
@@ -176,7 +203,35 @@ final class SchedulerWorker
                 [$trigger, $service, $taskName, $handler],
             ];
         }
-        $this->worker::$globalEvent?->delay($interval, $tickCallbacks[$key][0], $tickCallbacks[$key][1]);
+        $this->worker::$globalEvent?->delay(max(0.001, $interval), $tickCallbacks[$key][0], $tickCallbacks[$key][1]);
+    }
+
+    private function firstImmediateRunDate(PeriodicalTrigger $trigger, ServiceMethod $service, \DateTimeImmutable $now): \DateTimeImmutable
+    {
+        $path = $this->getImmediateRunPath($service);
+        $recorded = is_file($path) && !is_link($path) ? @file_get_contents($path) : false;
+        $lastRun = $recorded === false ? false : \DateTimeImmutable::createFromFormat('U.u', $recorded);
+        if ($lastRun === false) {
+            return $now;
+        }
+
+        $due = $trigger->getNextRunDate(min($lastRun, $now));
+
+        return $due instanceof \DateTimeImmutable && $due > $now ? $due : $now;
+    }
+
+    private function recordImmediateRun(ServiceMethod $service): void
+    {
+        $path = $this->getImmediateRunPath($service);
+        $temporary = sprintf('%s.%s.tmp', $path, bin2hex(random_bytes(6)));
+        if (@file_put_contents($temporary, (new \DateTimeImmutable())->format('U.u')) === false || !@rename($temporary, $path)) {
+            @unlink($temporary);
+        }
+    }
+
+    private function getImmediateRunPath(ServiceMethod $service): string
+    {
+        return sprintf('%s/workerman.task.%s.immediate', dirname(Worker::$pidFile), hash('xxh64', $service->toString()));
     }
 
     private function onTickTimer(TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler): void
@@ -196,6 +251,10 @@ final class SchedulerWorker
         if (!$this->acquireLock($fp)) {
             $this->scheduleCallback($trigger, $service, $taskName, $handler);
             return;
+        }
+
+        if (isset($this->immediateTasks[$service->toString()])) {
+            $this->recordImmediateRun($service);
         }
 
         $pid = \pcntl_fork();

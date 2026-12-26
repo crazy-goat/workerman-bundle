@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- An interval task can run one time right after the scheduler starts, with `immediate: true` in `#[AsTask]` or in the `workerman.task` tag. A crash of the scheduler does not repeat the run before one interval is over. See [scheduler.md](docs/scheduler.md#run-right-after-the-start) (#1001)
+
 ## [0.34.0] - 2026-12-26
 
 ### Changed

@@ -556,6 +556,7 @@ readonly class Runner implements RunnerInterface
         $runtimeDir = $pidFile !== '' ? dirname($pidFile) : '';
         if ($this->isStartOrRestart()) {
             RestartBackoff::reset($runtimeDir);
+            SchedulerWorker::forgetImmediateRuns($runtimeDir);
         }
         $restartConfig = $config['restart'] ?? [];
         assert(is_array($restartConfig));
