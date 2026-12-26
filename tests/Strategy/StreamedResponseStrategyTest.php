@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\Strategy;
 
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\StreamedResponseStrategy;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Response;
@@ -710,5 +711,57 @@ final class StreamedResponseStrategyTest extends TestCase
         } finally {
             @fclose($peer);
         }
+    }
+
+    /**
+     * @return iterable<string, array{int, string}>
+     */
+    public static function answerKinds(): iterable
+    {
+        yield 'streamed' => [200, 'GET'];
+        yield 'HEAD' => [200, 'HEAD'];
+        yield '204' => [204, 'GET'];
+        yield '304' => [304, 'GET'];
+    }
+
+    #[DataProvider('answerKinds')]
+    public function testSessionCookieGoesOnceToTheClientOfTheRequest(int $status, string $method): void
+    {
+        $first = $this->recordingConnection($firstSent);
+        $second = $this->recordingConnection($secondSent);
+        $strategy = new StreamedResponseStrategy();
+        $headers = ['Set-Cookie' => ['app=1'], 'X-App' => 'yes', 'Content-Length' => '9', 'Connection' => 'close', 'Transfer-Encoding' => 'chunked'];
+        $answer = static fn(): StreamedResponse => new StreamedResponse(static function (): void {
+        }, $status);
+
+        $first->headers = ['Set-Cookie' => ['PHPSID=first; Path=/'], 'X-Other' => 'left'];
+        $strategy->convert($answer(), $headers, $first, '1.1', $method, true);
+        $head = $firstSent[0];
+        $firstSent = [];
+        $strategy->convert($answer(), [], $first, '1.1', $method);
+        $strategy->convert($answer(), [], $second, '1.1', $method);
+
+        self::assertStringContainsString("Set-Cookie: app=1\r\nSet-Cookie: PHPSID=first; Path=/\r\n", $head);
+        self::assertSame(1, substr_count($head, 'PHPSID='));
+        self::assertStringNotContainsString('X-Other', $head);
+        self::assertStringNotContainsString('Content-Length', $head);
+        self::assertSame(1, substr_count($head, "Connection: close\r\n"));
+        self::assertSame($status === 200 ? 1 : 0, substr_count($head, "Transfer-Encoding: chunked\r\n"));
+        self::assertStringNotContainsString('Set-Cookie', implode('', [...$firstSent, ...$secondSent]));
+    }
+
+    /**
+     * @param-out list<string> $sent
+     */
+    private function recordingConnection(mixed &$sent): TcpConnection
+    {
+        $sent = [];
+        $connection = $this->createMock(TcpConnection::class);
+        $connection->context = new \stdClass();
+        $connection->method('send')->willReturnCallback(static function (mixed $data) use (&$sent): void {
+            $sent[] = (string) $data;
+        });
+
+        return $connection;
     }
 }
