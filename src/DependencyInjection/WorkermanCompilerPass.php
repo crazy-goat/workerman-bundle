@@ -12,6 +12,7 @@ use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
 use CrazyGoat\WorkermanBundle\Supervisor\ProcessHandler;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Reference;
@@ -75,6 +76,7 @@ final class WorkermanCompilerPass implements CompilerPassInterface
                 new Reference('workerman.response_converter'),
                 null,
                 '%workerman.trusted_hosts%',
+                new Reference('workerman.x_sendfile', ContainerInterface::NULL_ON_INVALID_REFERENCE),
             ]);
 
         $container->setAlias(SymfonyController::class, 'workerman.symfony_controller');

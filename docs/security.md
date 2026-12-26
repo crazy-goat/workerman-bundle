@@ -233,6 +233,29 @@ When `$followSymlinks` is `false` (default), any path component inside the root 
 - **404 for blocked files**: For `GET` and `HEAD`, denied files always return a 404 response (identical to non-existent files). This prevents attackers from probing whether a blocked file exists.
 - **Pre-compressed variants are checked like plain files**: with `$precompressed` enabled, a `.br`/`.gz` variant passes the same denylist and allowlist checks as the plain file before it is served, and a variant is never served when the plain file does not exist. Each encoding gets its own `ETag`, so a poisoned or stale cache entry for one encoding cannot be served for another.
 
+## X-Sendfile and X-Accel-Redirect
+
+The [`x_sendfile` option](http-server.md#x-sendfile-and-x-accel-redirect) lets a response header name a file that the server sends.
+A wrong configuration can send private files.
+
+The server does these checks:
+
+- The value is an absolute path without `..` and without control characters. Stream wrappers such as `phar://` do not work.
+- The server resolves all symlinks. The result must be a readable regular file under one of the `roots`. A symlink that points out of the `roots` does not work.
+- An empty value or more than one header gets `404`.
+
+You must do these things:
+
+- **Do not build the path from input of the user** without a check of your own. The `roots` limit the damage, but the user can read each file in them.
+- **Check access in the controller.** Each response with this header can send each file in the `roots`.
+- **Use a narrow directory as a root.** Do not use the project directory, `var/`, or a directory with `.env`, keys, sessions or cache files. The server has no denylist for this option, so it also sends dotfiles and `.php` files. `/` is refused.
+- **Do not let other users or programs create symlinks or hard links in a root.** The server checks the path and then opens the file. A change between these two steps is not detected. A hard link to a file outside of the roots looks like a file in the root.
+- **Set `Content-Type` and `Content-Disposition`** for files that users upload. A `.html` or `.svg` file that the browser shows inline can run scripts.
+
+Each root must exist when the server starts or restarts. If not, the command stops with an error.
+A root that uses `%env()%` is also checked.
+In a PHAR or binary, use a directory outside of the archive. A `phar://` root does not work.
+
 ## Compression and BREACH
 
 The BREACH attack reads a secret from a compressed HTTPS response.
