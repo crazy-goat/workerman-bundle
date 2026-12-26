@@ -144,6 +144,7 @@ Common blocking operations:
 
 ### Mitigation
 
+- **Set [`max_execution_time`](configuration.md#max-execution-time)** so that a stuck request cannot block a worker forever. Also set a timeout on each network call.
 - **Do not use `sleep()`, `usleep()`, or `time_nanosleep()` in request handlers.** Use Workerman's `Timer::add()` or the bundle's [scheduler](scheduler.md) for periodic work.
 - **Use non-blocking HTTP clients** such as `React\Http\Browser` or Guzzle with the `curl` handler in parallel mode.
 - **Offload slow operations** to a separate worker process running as a [supervised process](supervisor.md).
