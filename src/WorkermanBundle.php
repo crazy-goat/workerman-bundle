@@ -57,6 +57,7 @@ final class WorkermanBundle extends AbstractBundle
      *     connection_timeout?: int,
      *     keepalive_timeout?: int,
      *     response_chunk_size?: int,
+     *     warm?: list<string>,
      *     trusted_hosts?: list<string>,
      *     x_sendfile: array{enabled: bool, header: string, roots: list<string>},
      *     restart?: array{
