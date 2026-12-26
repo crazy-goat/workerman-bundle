@@ -8,6 +8,7 @@ use CrazyGoat\WorkermanBundle\Command\WorkermanCommand;
 use CrazyGoat\WorkermanBundle\ConfigLoader;
 use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
+use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\ProcessInspector;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\RebootStrategyInterface;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\StackRebootStrategy;
@@ -20,8 +21,10 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Configuration;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Processor;
+use Symfony\Component\Config\Loader\LoaderInterface;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\DependencyInjection\Container;
+use Symfony\Component\HttpKernel\Kernel;
 use Symfony\Component\HttpKernel\KernelInterface;
 
 /**
@@ -188,6 +191,42 @@ final class RunOverridesTest extends TestCase
         $this->expectExceptionMessage('"--max-requests" has no effect');
 
         $serverManager->assertValidOverrides(new RunOverrides(maxRequests: '5'));
+    }
+
+    public function testTheRequestHandlerCheckDoesNotChangeTheKernelOfTheWorkers(): void
+    {
+        $kernel = new class ('test', false) extends Kernel {
+            public function registerBundles(): iterable
+            {
+                return [];
+            }
+
+            public function registerContainerConfiguration(LoaderInterface $loader): void
+            {
+            }
+
+            public function boot(): void
+            {
+                $this->booted = true;
+                $this->container = new Container();
+                $this->container->set(
+                    'workerman.http_request_handler',
+                    (new \ReflectionClass(HttpRequestHandler::class))->newInstanceWithoutConstructor(),
+                );
+            }
+
+            public function isBooted(): bool
+            {
+                return $this->booted;
+            }
+        };
+        $configLoader = new ConfigLoader('/nonexistent', '/nonexistent', false);
+        $configLoader->setWorkermanConfig(self::CONFIG);
+        $serverManager = new ServerManager($kernel, $configLoader, new ProcessInspector(), new StatusFileReader($configLoader));
+
+        $serverManager->assertValidOverrides(new RunOverrides(maxRequests: '5'));
+
+        self::assertFalse($kernel->isBooted());
     }
 
     /**

@@ -177,9 +177,7 @@ final readonly class ServerManager
     {
         $overrides->applyTo($this->configLoader->getWorkermanConfig());
 
-        if ($overrides->maxRequests !== null
-            && !$this->kernel->getContainer()->get('workerman.http_request_handler') instanceof HttpRequestHandler
-        ) {
+        if ($overrides->maxRequests !== null && !$this->usesBundleRequestHandler()) {
             throw new InvalidRunOverrideException('"--max-requests" has no effect in this application, because the service "workerman.http_request_handler" is replaced or decorated. Set "reload_strategy.max_requests" in the YAML config.');
         }
 
@@ -190,6 +188,14 @@ final readonly class ServerManager
                 $this->kernel->getProjectDir(),
             ));
         }
+    }
+
+    private function usesBundleRequestHandler(): bool
+    {
+        $kernel = clone $this->kernel;
+        $kernel->boot();
+
+        return $kernel->getContainer()->get('workerman.http_request_handler') instanceof HttpRequestHandler;
     }
 
     public function isRunning(): bool
