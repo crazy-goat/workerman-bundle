@@ -232,7 +232,7 @@ Rules for the socket file:
 - At start, the server removes an old socket file if no process listens on it.
 - At start, the server stops with an error if the path is not a socket, or if another server listens on it. It writes this error to `log_file`.
 - A reload keeps the socket. A stop removes the file.
-- After a crash, the file stays. The next start removes it.
+- After a crash, the file stays. The next start removes it, if no worker is still alive. If only the master stopped, the workers still answer on the socket. Stop them first.
 - `reuse_port` and TLS (`https+unix://`) do not work with a Unix socket. Do TLS at the proxy.
 - In a PHAR or a binary, the path must be outside of the archive. A path under `%kernel.project_dir%` moves to the [runtime directory](build-packaging.md).
 

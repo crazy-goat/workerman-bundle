@@ -76,6 +76,87 @@ final class UnixSocketWorkerTest extends TestCase
         self::assertSame($group, \filegroup($this->dir . '/s'));
     }
 
+    public function testSymlinkTargetIsNotTouchedWhenPermissionsAreApplied(): void
+    {
+        $victim = $this->dir . '/victim';
+        \touch($victim);
+        \chmod($victim, 0600);
+        $before = [\filegroup($victim), \fileperms($victim)];
+        \symlink($victim, $this->dir . '/s');
+        $groups = \array_diff((array) \posix_getgroups(), [\posix_getegid()]);
+        $worker = new UnixSocketWorker($this->dir . '/s', [
+            'name' => 'web',
+            'socket_group' => (int) ($groups === [] ? \posix_getegid() : \reset($groups)),
+        ]);
+
+        (new \ReflectionMethod($worker, 'applyPermissions'))->invoke($worker);
+
+        \clearstatcache();
+        self::assertSame($before, [\filegroup($victim), \fileperms($victim)]);
+    }
+
+    public function testWorkerAccountsAreHiddenFromWorkermanAndRestored(): void
+    {
+        $worker = new UnixSocketWorker($this->dir . '/s', ['name' => 'web']);
+        $worker->protocol = Http::class;
+        $worker->user = 'no-such-user-991';
+        $worker->group = 'no-such-group-991';
+
+        if (\posix_geteuid() === 0) {
+            $worker->user = 'root';
+            $worker->group = '';
+        }
+        $accounts = [$worker->user, $worker->group];
+
+        $warnings = [];
+        \set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+            $warnings[] = $message;
+
+            return true;
+        });
+        try {
+            $worker->listen(false);
+        } finally {
+            \restore_error_handler();
+        }
+
+        self::assertSame([], $warnings);
+        self::assertSame($accounts, [$worker->user, $worker->group]);
+    }
+
+    public function testWorkerAccountsAreRestoredWhenListenFails(): void
+    {
+        $worker = new UnixSocketWorker($this->dir . '/s', ['name' => 'web']);
+        $worker->protocol = 'no-such-scheme';
+        $worker->transport = 'no-such-transport';
+        $worker->user = 'web-user';
+        $worker->group = 'web-group';
+
+        \set_error_handler(static fn(): bool => true);
+        $failure = null;
+        try {
+            $worker->listen(false);
+        } catch (\Throwable $e) {
+            $failure = $e;
+        } finally {
+            \restore_error_handler();
+        }
+        self::assertNotNull($failure);
+
+        self::assertSame(['web-user', 'web-group'], [$worker->user, $worker->group]);
+    }
+
+    public function testNumericStringIsAnId(): void
+    {
+        $groups = \array_diff((array) \posix_getgroups(), [\posix_getegid()]);
+        $group = (int) ($groups === [] ? \posix_getegid() : \reset($groups));
+
+        $this->listen(['socket_user' => (string) \posix_geteuid(), 'socket_group' => (string) $group]);
+
+        \clearstatcache();
+        self::assertSame($group, \filegroup($this->dir . '/s'));
+    }
+
     public function testForbiddenOwnerFailsAndRemovesTheSocket(): void
     {
         if (\posix_geteuid() === 0) {
@@ -168,7 +249,7 @@ final class UnixSocketWorkerTest extends TestCase
     }
 
     /**
-     * @param array{socket_mode?: string, socket_user?: string, socket_group?: int} $options
+     * @param array{socket_mode?: string, socket_user?: string, socket_group?: int|string} $options
      */
     private function listen(array $options): void
     {

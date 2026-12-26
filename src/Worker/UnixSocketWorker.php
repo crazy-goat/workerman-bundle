@@ -72,14 +72,21 @@ final class UnixSocketWorker extends Worker
             throw new UnixSocketException(sprintf('Cannot remove the old Unix socket "%s".', $this->path));
         }
 
+        $this->bind($autoAccept);
+        $this->applyPermissions();
+    }
+
+    private function bind(bool $autoAccept): void
+    {
+        [$user, $group] = [$this->user, $this->group];
+        $this->user = $this->group = '';
         $umask = umask(0777 & ~$this->mode);
         try {
             parent::listen($autoAccept);
         } finally {
             umask($umask);
+            [$this->user, $this->group] = [$user, $group];
         }
-
-        $this->applyPermissions();
     }
 
     private function assertNobodyListens(): void
@@ -105,12 +112,15 @@ final class UnixSocketWorker extends Worker
 
     private function applyPermissions(): void
     {
-        $this->apply('socket_mode', chmod(...), $this->mode);
-        if ($this->owner !== null) {
-            $this->apply('socket_user', chown(...), $this->owner);
+        $root = posix_geteuid() === 0;
+        $owner = $this->owner ?? ($root && $this->user !== '' ? $this->user : null);
+        $group = $this->ownerGroup ?? ($root && $this->group !== '' ? $this->group : null);
+
+        if ($owner !== null) {
+            $this->apply('socket_user', lchown(...), $owner);
         }
-        if ($this->ownerGroup !== null) {
-            $this->apply('socket_group', chgrp(...), $this->ownerGroup);
+        if ($group !== null) {
+            $this->apply('socket_group', lchgrp(...), $group);
         }
     }
 
@@ -171,6 +181,10 @@ final class UnixSocketWorker extends Worker
      */
     private function parseAccount(string $option, mixed $account, \Closure $lookup): string|int|null
     {
+        if (\is_string($account) && ctype_digit($account)) {
+            return (int) $account;
+        }
+
         if ($account === null || \is_int($account) || (\is_string($account) && $lookup($account) !== false)) {
             return $account;
         }
