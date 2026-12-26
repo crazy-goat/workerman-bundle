@@ -37,6 +37,7 @@ bin/console config:dump-reference workerman
 | `keepalive_timeout` | int, seconds, minimum 0 | `30` | The maximum time an idle keep-alive connection stays open. `0` turns it off. |
 | `response_chunk_size` | int, bytes, minimum 1 | `8192` | The chunk size of streamed responses. Values below 8192 are raised to 8192; 0 and negative values are rejected. See [http-server.md](http-server.md#files-and-streamed-responses). |
 | `trusted_hosts` | list of strings | `[]` | Regular expressions for allowed `Host` headers. Write them without delimiters, for example `^example\.com$`. A request with another `Host` gets a 400 error. An empty list accepts all hosts. |
+| `warm` | list of service IDs | `[]` | Services that each HTTP worker builds when it starts. See [warm](#warm). |
 
 ## Log file size
 
@@ -145,6 +146,31 @@ workerman:
 | `servers[].proxy_protocol.trusted_sources` | list of strings | `[]` | The IP addresses or CIDR ranges of the load balancers. Required when the option is on. |
 | `servers[].early_hints` | bool | `false` | Sends `103 Early Hints` when a controller calls `sendEarlyHints()`. Check your proxy first. See [http-server.md](http-server.md#early-hints-103). |
 | `servers[].middlewares` | list of service IDs | `[]` | The middlewares of this server. The first one is the outermost. See [middlewares.md](middlewares.md). |
+
+## warm
+
+`warm` is a list of service IDs.
+Each HTTP worker builds these services when it starts, before the first request.
+So the first request of a new worker does not pay for them.
+The default is an empty list.
+
+```yaml
+workerman:
+    warm:
+        - 'router'
+        - 'twig'
+        - 'doctrine.orm.default_entity_manager'
+```
+
+- Private services work too.
+- An ID that does not exist stops the container build (for example `cache:warmup`) with an error.
+- A service that throws is written as an `[ERROR]` line to the Workerman log file. The worker builds the other services and answers requests. A request that needs the broken service fails as usual.
+- The worker only creates each service. A lazy service, or work that a service does later (for example, the router loads its routes), is not done.
+- All workers build the services at the same time. If a service opens a database connection in its constructor, check the connection limit of the database.
+- Scheduler, supervisor and Messenger processes do not use this option.
+
+The services are built by a listener of [`WorkerStartedEvent`](events.md#http-worker-events) with priority `1024`.
+So your listeners with a lower priority run after it.
 
 ## messenger
 
