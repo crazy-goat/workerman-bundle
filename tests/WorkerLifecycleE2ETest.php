@@ -116,6 +116,8 @@ final class WorkerLifecycleE2ETest extends TestCase
         self::assertTrue(Wait::until(fn(): bool => \in_array("shutdown $first", $this->events(), true), 10));
 
         self::assertSame($first, $this->send($connection), 'The kernel boots again for a late request');
+        self::assertCount(1, \array_keys($this->events(), "started lifecycle 0 $first", true));
+        self::assertCount(1, \array_keys($this->events(), "built $first", true));
         \fclose($connection);
     }
 

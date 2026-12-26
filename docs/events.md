@@ -63,7 +63,7 @@ No stopping event is sent when the process is killed, ends with a fatal error or
 
 At a graceful stop or reload (`-g`), an open connection can still send a request after the event.
 The kernel then boots again for that request.
-No second `WorkerStartedEvent` is sent.
+No second `WorkerStartedEvent` is sent, and the [`warm`](configuration.md#warm) services are not built in advance again.
 
 ### Example: flush a buffer before the worker stops
 
