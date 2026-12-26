@@ -24,6 +24,7 @@ use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use CrazyGoat\WorkermanBundle\Worker\MessengerWorker;
 use CrazyGoat\WorkermanBundle\Worker\ProxyProtocol;
 use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
+use CrazyGoat\WorkermanBundle\Worker\RootFile;
 use CrazyGoat\WorkermanBundle\Worker\SchedulerWorker;
 use CrazyGoat\WorkermanBundle\Worker\ServerWorker;
 use CrazyGoat\WorkermanBundle\Worker\SocketContext;
@@ -84,8 +85,12 @@ readonly class Runner implements RunnerInterface
         $this->checkStaticRoots($config);
         $this->checkXSendfileRoots($config);
         $this->applyEventLoop($config);
+        RootFile::configure($config['user'] ?? null, $config['group'] ?? null);
         $this->applyLogFileMaxSize($config['log_file_max_size'] ?? null);
         $this->applyWorkermanConfig($config);
+        if ($this->isStartOrRestart()) {
+            RootFile::assertUsable(Worker::$pidFile, Worker::$logFile, Worker::$stdoutFile);
+        }
         $this->warnAboutGrpcExtension();
         $this->warnAboutDisabledApcu($config);
         $this->logUncheckedStaticRoots($config);
@@ -577,11 +582,11 @@ readonly class Runner implements RunnerInterface
     private function logStartupWarning(string $msg): void
     {
         if (Worker::$logFile !== '') {
-            \file_put_contents(
-                Worker::$logFile,
+            RootFile::access(Worker::$logFile, static fn(string $path): int|false => \file_put_contents(
+                $path,
                 \sprintf("[%s] %s\n", \date('Y-m-d H:i:s'), $msg),
                 \FILE_APPEND | \LOCK_EX,
-            );
+            ));
         }
     }
 
@@ -660,7 +665,7 @@ readonly class Runner implements RunnerInterface
 
         if ($config['reload_strategy']['file_monitor']['active'] && $this->kernelFactory->isDebug()) {
             if ($this->isPhar()) {
-                Worker::log('File monitor is disabled in PHAR mode. Use restart to apply code changes.');
+                MasterWorker::log('File monitor is disabled in PHAR mode. Use restart to apply code changes.');
             } else {
                 new FileMonitorWorker(
                     user: $config['user'],

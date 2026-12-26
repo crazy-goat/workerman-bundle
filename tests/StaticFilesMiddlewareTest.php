@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
 use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
 use CrazyGoat\WorkermanBundle\Middleware\StaticFilesRealPathCache;
+use CrazyGoat\WorkermanBundle\Util\PathHash;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Workerman\Protocols\Http\Response;
@@ -1716,6 +1717,42 @@ final class StaticFilesMiddlewareTest extends TestCase
         $this->assertNotSame($before, $response->getHeader('ETag'));
     }
 
+    public function testEtagHidesThePathBehindTheSecretAndKeepsTwoRootsApart(): void
+    {
+        $other = sys_get_temp_dir() . '/wmb-etag-' . bin2hex(random_bytes(4));
+        mkdir($other);
+        file_put_contents($other . '/test.txt', 'test file content');
+        $file = (string) realpath($this->rootDirectory . '/test.txt');
+        touch($file, 1_600_000_000);
+        touch($other . '/test.txt', 1_600_000_000);
+        $next = fn(): Response => new Response(404);
+        $etag = function (string $root) use ($next): string {
+            $value = (new StaticFilesMiddleware($root))($this->createRequest('/test.txt'), $next)->getHeader('ETag');
+            assert(is_string($value));
+
+            return $value;
+        };
+
+        try {
+            PathHash::useSecret('first secret');
+            $first = $etag($this->rootDirectory);
+            $second = $etag($other);
+            PathHash::useSecret('second secret');
+            $rekeyed = $etag($this->rootDirectory);
+            PathHash::useSecret('first secret');
+            $again = $etag($this->rootDirectory);
+        } finally {
+            PathHash::useSecret(null);
+            unlink($other . '/test.txt');
+            rmdir($other);
+        }
+
+        $this->assertStringNotContainsString(sprintf('%x"', crc32($file)), $first);
+        $this->assertNotSame($first, $second);
+        $this->assertNotSame($first, $rekeyed);
+        $this->assertSame($first, $again);
+    }
+
     public function testRewrittenFileIsSeenAfterANotModifiedResponse(): void
     {
         $middleware = new StaticFilesMiddleware($this->rootDirectory);
@@ -2009,7 +2046,7 @@ final class StaticFilesMiddlewareTest extends TestCase
             assert(is_string($brPath));
             $brMtime = filemtime($brPath);
             assert(is_int($brMtime));
-            $this->assertSame(sprintf('"%x-%x-%x-br"', $brMtime, filesize($brPath), crc32($brPath)), $response->getHeader('ETag'));
+            $this->assertSame(sprintf('"%x-%x-%s-br"', $brMtime, filesize($brPath), PathHash::of($brPath)), $response->getHeader('ETag'));
 
             $plainResponse = $middleware($this->createRequest('/app.js'), $next);
             $this->assertNotSame($plainResponse->getHeader('ETag'), $response->getHeader('ETag'));
@@ -2040,7 +2077,7 @@ final class StaticFilesMiddlewareTest extends TestCase
             assert(is_string($plainPath));
             $plainMtime = filemtime($plainPath);
             assert(is_int($plainMtime));
-            $this->assertSame(sprintf('"%x-%x-%x"', $plainMtime, filesize($plainPath), crc32($plainPath)), $response->getHeader('ETag'));
+            $this->assertSame(sprintf('"%x-%x-%s"', $plainMtime, filesize($plainPath), PathHash::of($plainPath)), $response->getHeader('ETag'));
         } finally {
             @unlink($this->rootDirectory . '/app.js');
             @unlink($this->rootDirectory . '/app.js.br');

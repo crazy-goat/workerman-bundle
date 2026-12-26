@@ -6,9 +6,8 @@ namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Util\DirectoryTrust;
-use Workerman\Worker;
 
-final class UnixSocketWorker extends Worker
+final class UnixSocketWorker extends MasterWorker
 {
     private const DEFAULT_MODE = '0660';
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\MasterFingerprint;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -14,13 +15,15 @@ use PHPUnit\Framework\TestCase;
 #[Group('e2e')]
 final class ZeroDowntimeRestartE2ETest extends TestCase
 {
-    private const CONSOLE = __DIR__ . '/Fixtures/zero_downtime_console.php';
-
     private const LOAD = __DIR__ . '/Fixtures/zero_downtime_load.php';
 
     private const RESTART = ['restart', '-d', '--zero-downtime'];
 
     private string $dir = '';
+
+    private string $runDir = '';
+
+    private string $console = __DIR__ . '/Fixtures/zero_downtime_console.php';
 
     private int $port = 0;
 
@@ -37,6 +40,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
 
         $this->dir = \sys_get_temp_dir() . '/wmb997-' . \bin2hex(\random_bytes(4));
         \mkdir($this->dir, 0700);
+        $this->runDir = $this->dir;
         $socket = \stream_socket_server('tcp://127.0.0.1:0');
         self::assertIsResource($socket);
         $name = (string) \stream_socket_get_name($socket, false);
@@ -54,7 +58,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         foreach ($this->loads as $load) {
             Wait::until(static fn(): bool => !\proc_get_status($load)['running'], 20);
         }
-        if (\is_file($this->dir . '/workerman.pid')) {
+        if (\is_file($this->runDir . '/workerman.pid')) {
             $this->console('1', ['stop']);
         }
         if (PHP_OS_FAMILY === 'Linux') {
@@ -180,6 +184,160 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
 
         self::assertSame('1', $this->body());
         self::assertStringNotContainsString('hands over', (string) \file_get_contents($this->dir . '/workerman.log'));
+    }
+
+    public function testAForeignProcessInTheRuntimeFilesGetsNoSignal(): void
+    {
+        $this->requireLinux();
+        $this->startServer();
+        $master = $this->masterPid();
+        $files = [];
+        foreach (['workerman.pid', 'workerman.pid.fingerprint', 'workerman.pid.handover'] as $name) {
+            $files[$name] = (string) \file_get_contents($this->dir . '/' . $name);
+        }
+
+        $foreign = \proc_open([\PHP_BINARY, '-r', 'sleep(120);'], [], $pipes);
+        self::assertIsResource($foreign);
+        $pid = \proc_get_status($foreign)['pid'];
+        $startTime = MasterFingerprint::readStartTimeForPid($pid);
+        $state = \json_decode($files['workerman.pid.handover'], true);
+        self::assertIsArray($state);
+        \file_put_contents($this->dir . '/workerman.pid', (string) $pid);
+        \file_put_contents($this->dir . '/workerman.pid.fingerprint', (new MasterFingerprint($pid, $startTime, \posix_getuid()))->toString());
+        \file_put_contents($this->dir . '/workerman.pid.handover', (string) \json_encode(['pid' => $pid, 'startTime' => $startTime] + $state));
+
+        try {
+            $this->assertRefused('is not a WorkerMan master', '2');
+            self::assertTrue(\proc_get_status($foreign)['running']);
+        } finally {
+            \proc_terminate($foreign, \SIGKILL);
+            \proc_close($foreign);
+            if ($this->masterPid() === $pid) {
+                foreach ($files as $name => $content) {
+                    \file_put_contents($this->dir . '/' . $name, $content);
+                }
+            }
+        }
+
+        self::assertSame($master, $this->masterPid());
+        self::assertSame('1', $this->body());
+    }
+
+    public function testRootSwitchesToTheNewReleaseWithAUserAndARootOnlyPidDirectory(): void
+    {
+        $this->requireRoot();
+        \chmod($this->dir, 0755);
+        $this->runDir = $this->dir . '/run';
+        \mkdir($this->runDir);
+        \chmod($this->runDir, 0755);
+        foreach (['process.log', 'workerman.log'] as $log) {
+            \touch($this->dir . '/' . $log);
+            \chown($this->dir . '/' . $log, 'nobody');
+        }
+        $this->copyProjectWhereTheUserCanReadIt();
+        $env = ['WMB_ZDT_USER' => 'nobody', 'WMB_ZDT_TASKS' => '0'];
+        $mask = \umask(0022);
+        $this->warmUp('1', $env);
+        $this->warmUp('2', $env);
+        $this->startServer($env);
+        $master = $this->masterPid();
+        $this->waitForLog('process.log');
+
+        $output = $this->console('2', self::RESTART, $env);
+        \umask($mask);
+
+        self::assertSame(0, $this->exitCode, $output);
+        self::assertNotSame($master, $this->masterPid());
+        self::assertFalse($this->isAlive($master));
+        self::assertSame('2', $this->body());
+        $this->assertNoOverlap('process.log', 2);
+        self::assertSame(0600, \fileperms($this->runDir . '/workerman.pid.handover.lock') & 0777);
+        $this->console('2', ['stop'], $env);
+        self::assertSame(0, $this->exitCode);
+    }
+
+    public function testRootRefusesZeroDowntimeWhenAnotherUserCanChangeThePidDirectory(): void
+    {
+        $env = $this->startInADirectoryOfAnotherUser();
+        $master = $this->masterPid();
+        self::assertFileDoesNotExist($this->runDir . '/workerman.pid.handover');
+
+        $this->assertRefused('another user can change the directory', '2', $env);
+        self::assertFileDoesNotExist($this->runDir . '/workerman.pid.handover.lock');
+
+        $foreign = \proc_open([\PHP_BINARY, '-r', 'sleep(120);'], [], $pipes);
+        self::assertIsResource($foreign);
+        $pid = \proc_get_status($foreign)['pid'];
+        \file_put_contents($this->runDir . '/workerman.pid', (string) $pid);
+        \file_put_contents($this->runDir . '/workerman.pid.handover', $this->forgedState($pid, $this->port));
+        \posix_kill($master, \SIGURG);
+        \usleep(1_500_000);
+        \file_put_contents($this->runDir . '/workerman.pid', (string) $master);
+        \proc_terminate($foreign, \SIGKILL);
+        \proc_close($foreign);
+
+        self::assertSame('1', $this->body());
+        self::assertStringNotContainsString('hands over', (string) \file_get_contents($this->dir . '/workerman.log'));
+    }
+
+    public function testRootIsNotBlockedByAPipeAtTheLockPathOfAnotherUser(): void
+    {
+        $env = $this->startInADirectoryOfAnotherUser();
+        $lock = $this->runDir . '/workerman.pid.handover.lock';
+        \posix_mkfifo($lock, 0666);
+        \chown($lock, 'nobody');
+
+        foreach (['reload', 'stop'] as $command) {
+            $output = $this->console('1', [$command], $env);
+            self::assertSame(0, $this->exitCode, $output);
+        }
+    }
+
+    public function testRootIsNotRefusedByAHeldLockOfAnotherUser(): void
+    {
+        $env = $this->startInADirectoryOfAnotherUser();
+        $lock = \fopen($this->runDir . '/workerman.pid.handover.lock', 'c');
+        self::assertIsResource($lock);
+        self::assertTrue(\flock($lock, LOCK_EX));
+
+        $output = $this->console('1', ['stop'], $env);
+
+        \fclose($lock);
+        self::assertSame(0, $this->exitCode, $output);
+    }
+
+    public function testRootDoesNotSignalAnotherMasterNamedByForgedFiles(): void
+    {
+        $env = $this->startInADirectoryOfAnotherUser();
+        $master = $this->masterPid();
+        \mkdir($this->dir . '/other', 0755);
+        $socket = \stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($socket);
+        $name = (string) \stream_socket_get_name($socket, false);
+        \fclose($socket);
+        $other = [
+            'WMB_ZDT_DIR' => $this->dir . '/other',
+            'WMB_ZDT_RUN_DIR' => $this->dir . '/other',
+            'WMB_ZDT_PORT' => \substr($name, (int) \strrpos($name, ':') + 1),
+            'WMB_ZDT_TASKS' => '0',
+            'APP_CACHE_DIR' => $this->dir . '/other/release-1/cache',
+        ];
+        $output = $this->console('1', ['start', '-d'], $other);
+        self::assertTrue(Wait::until(fn(): bool => \is_file($this->dir . '/other/workerman.pid.handover'), 15), $output);
+        $victim = (int) \file_get_contents($this->dir . '/other/workerman.pid');
+        \file_put_contents($this->runDir . '/workerman.pid', (string) $victim);
+        \file_put_contents($this->runDir . '/workerman.pid.fingerprint', (new MasterFingerprint($victim, MasterFingerprint::readStartTimeForPid($victim), 0))->toString());
+        \file_put_contents($this->runDir . '/workerman.pid.handover', $this->forgedState($victim, $this->port));
+
+        $output = $this->console('2', self::RESTART, $env);
+        $exitCode = $this->exitCode;
+        $died = Wait::until(fn(): bool => !$this->isAlive($victim), 12);
+        \file_put_contents($this->runDir . '/workerman.pid', (string) $master);
+        \unlink($this->runDir . '/workerman.pid.fingerprint');
+        $this->console('1', ['stop'], $other);
+
+        self::assertFalse($died, 'The other master must stay alive');
+        self::assertSame(1, $exitCode, $output);
     }
 
     public function testAnInterruptedCommandStopsTheNewServer(): void
@@ -312,7 +470,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
      */
     private function assertRefused(string $message, string $release, array $env = []): void
     {
-        $pid = \is_file($this->dir . '/workerman.pid') ? $this->masterPid() : null;
+        $pid = \is_file($this->runDir . '/workerman.pid') ? $this->masterPid() : null;
         $output = $this->console($release, self::RESTART, $env);
 
         self::assertSame(1, $this->exitCode, $output);
@@ -330,7 +488,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
     private function startRestart(string $release, array $env = [], string ...$options)
     {
         $process = \proc_open(
-            [\PHP_BINARY, self::CONSOLE, 'workerman:server', ...self::RESTART, ...\array_values($options)],
+            [\PHP_BINARY, $this->console, 'workerman:server', ...self::RESTART, ...\array_values($options)],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', $this->dir . '/restart.log', 'w'], 2 => ['file', $this->dir . '/restart.log', 'a']],
             $pipes,
             $this->dir,
@@ -339,7 +497,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         self::assertIsResource($process);
         $this->loads[] = $process;
         self::assertTrue(Wait::until(function (): bool {
-            $lock = @\fopen($this->dir . '/workerman.pid.handover.lock', 'r');
+            $lock = @\fopen($this->runDir . '/workerman.pid.handover.lock', 'r');
 
             return $lock !== false && !\flock($lock, LOCK_SH | LOCK_NB);
         }, 20), 'The restart did not start');
@@ -384,6 +542,72 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         return $head;
     }
 
+    private function requireRoot(): void
+    {
+        $this->requireLinux();
+        if (\posix_geteuid() !== 0 || \posix_getpwnam('nobody') === false) {
+            self::markTestSkipped('Needs root and the user "nobody".');
+        }
+    }
+
+    private function copyProjectWhereTheUserCanReadIt(): void
+    {
+        $root = \dirname(__DIR__);
+        $project = $this->dir . '/project';
+        \mkdir($project . '/tests/App', 0755, true);
+        foreach (['composer.json', 'vendor', 'src', 'tests/Fixtures', 'tests/App/SubprocessCoverage.php'] as $part) {
+            \exec('cp -R ' . \escapeshellarg($root . '/' . $part) . ' ' . \escapeshellarg($project . '/' . $part));
+        }
+        \exec('chmod -R a+rX ' . \escapeshellarg($project));
+        $this->console = $project . '/tests/Fixtures/zero_downtime_console.php';
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function startInADirectoryOfAnotherUser(): array
+    {
+        $this->requireRoot();
+        \chmod($this->dir, 0755);
+        $this->runDir = $this->dir . '/run';
+        \mkdir($this->runDir);
+        \chmod($this->runDir, 0755);
+        \chown($this->runDir, 'nobody');
+        $env = ['WMB_ZDT_TASKS' => '0'];
+        $this->startServer($env);
+
+        return $env;
+    }
+
+    private function forgedState(int $pid, int $port): string
+    {
+        return (string) \json_encode([
+            'pid' => $pid,
+            'startTime' => MasterFingerprint::readStartTimeForPid($pid),
+            'processGroup' => \posix_getpgid($pid),
+            'gracefulStopTimeout' => 3,
+            'slots' => 2,
+            'blocker' => null,
+            'listens' => ['http://127.0.0.1:' . $port],
+        ]);
+    }
+
+    /**
+     * @param array<string, string> $env
+     */
+    private function warmUp(string $release, array $env): void
+    {
+        $process = \proc_open(
+            [\PHP_BINARY, $this->console, 'cache:warmup'],
+            [1 => ['file', $this->dir . '/warmup.log', 'w'], 2 => ['file', $this->dir . '/warmup.log', 'a']],
+            $pipes,
+            $this->dir,
+            $this->env($release, $env),
+        );
+        self::assertIsResource($process);
+        self::assertSame(0, \proc_close($process), (string) \file_get_contents($this->dir . '/warmup.log'));
+    }
+
     private function requireLinux(): void
     {
         if (PHP_OS_FAMILY !== 'Linux') {
@@ -407,7 +631,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
 
     private function masterPid(): int
     {
-        return (int) \file_get_contents($this->dir . '/workerman.pid');
+        return (int) \file_get_contents($this->runDir . '/workerman.pid');
     }
 
     private function isAlive(int $pid): bool
@@ -430,7 +654,9 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         $pids = [];
         foreach (\glob('/proc/[0-9]*', \GLOB_ONLYDIR) ?: [] as $directory) {
             $pid = (int) \basename($directory);
-            if (@\readlink($directory . '/cwd') === \realpath($this->dir) && $this->isAlive($pid)) {
+            $cwd = @\readlink($directory . '/cwd');
+            $hidden = $cwd === false && \str_starts_with((string) @\file_get_contents($directory . '/cmdline'), 'WorkerMan: worker process');
+            if (($cwd === \realpath($this->dir) || $hidden) && $this->isAlive($pid)) {
                 $pids[] = $pid;
             }
         }
@@ -512,7 +738,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
     {
         $output = $this->dir . '/command.log';
         $process = \proc_open(
-            [\PHP_BINARY, self::CONSOLE, 'workerman:server', ...$arguments],
+            [\PHP_BINARY, $this->console, 'workerman:server', ...$arguments],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', $output, 'w'], 2 => ['file', $output, 'a']],
             $pipes,
             $this->dir,
@@ -537,6 +763,6 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
      */
     private function env(string $release, array $env): array
     {
-        return [...\getenv(), 'WMB_ZDT_DIR' => $this->dir, 'WMB_ZDT_PORT' => (string) $this->port, 'WMB_ZDT_RELEASE' => $release, 'APP_CACHE_DIR' => $this->dir . '/release-' . $release . '/cache', ...$env];
+        return [...\getenv(), 'WMB_ZDT_DIR' => $this->dir, 'WMB_ZDT_RUN_DIR' => $this->runDir, 'WMB_ZDT_PORT' => (string) $this->port, 'WMB_ZDT_RELEASE' => $release, 'APP_CACHE_DIR' => $this->dir . '/release-' . $release . '/cache', ...$env];
     }
 }

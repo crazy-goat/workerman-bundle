@@ -47,7 +47,7 @@ final class WorkerAccount
             return;
         }
 
-        Worker::log(sprintf(
+        MasterWorker::log(sprintf(
             '[ERROR] %s runs with uid %d and gid %d and not as %s. The server stops.',
             $worker->name,
             posix_geteuid(),

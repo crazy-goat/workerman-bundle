@@ -14,6 +14,7 @@ final class ProxyProtocolPeerMiddleware implements MiddlewareInterface
     {
         $context = $request->connection?->context;
         $request->setHeader('x-proxy-peer', $context instanceof \stdClass ? (string) ($context->proxyPeerAddress ?? '') : '');
+        $request->setHeader('x-connection-ip', (string) $request->connection?->getRemoteIp());
 
         return $next($request);
     }

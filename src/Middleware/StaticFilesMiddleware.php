@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Http\AcceptEncoding;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\NotModifiedResponse;
+use CrazyGoat\WorkermanBundle\Util\PathHash;
 use Workerman\Protocols\Http\Response;
 
 final readonly class StaticFilesMiddleware implements MiddlewareInterface
@@ -288,7 +289,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
 
     private function generateEtag(string $filePath, int $fileMtime, ?string $contentEncoding = null): string
     {
-        $validator = sprintf('%x-%x-%x', $fileMtime, (int) filesize($filePath), crc32($filePath));
+        $validator = sprintf('%x-%x-%s', $fileMtime, (int) filesize($filePath), PathHash::of($filePath));
 
         return $contentEncoding === null ? "\"{$validator}\"" : "\"{$validator}-{$contentEncoding}\"";
     }

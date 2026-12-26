@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Handover;
 
+use CrazyGoat\WorkermanBundle\MasterFingerprint;
 use CrazyGoat\WorkermanBundle\Util\ProcFileReader;
 use CrazyGoat\WorkermanBundle\Util\ProcStatParser;
 
@@ -17,6 +18,12 @@ final readonly class Predecessor
     public function __construct(public HandoverState $state)
     {
         $this->processGroup = (int) posix_getpgid($state->pid);
+    }
+
+    public static function isMasterProcess(int $pid): bool
+    {
+        return MasterFingerprint::readUidForPid($pid) === posix_getuid()
+            && str_starts_with((string) ProcFileReader::read('/proc/' . $pid . '/cmdline'), 'WorkerMan: master process');
     }
 
     public function isMasterAlive(): bool

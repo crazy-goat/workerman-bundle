@@ -13,6 +13,7 @@ use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
+use CrazyGoat\WorkermanBundle\Exception\UnusableRuntimePathException;
 use CrazyGoat\WorkermanBundle\Exception\ZeroDowntimeRestartException;
 use CrazyGoat\WorkermanBundle\Handover\HandoverState;
 use CrazyGoat\WorkermanBundle\Handover\Predecessor;
@@ -23,6 +24,7 @@ use CrazyGoat\WorkermanBundle\Status\StatusReport;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
+use CrazyGoat\WorkermanBundle\Worker\RootFile;
 use CrazyGoat\WorkermanBundle\Worker\SslContext;
 use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
 use CrazyGoat\WorkermanBundle\Worker\WorkerAccount;
@@ -160,6 +162,11 @@ final readonly class ServerManager
         }
 
         try {
+            $pidFile = $this->getConfiguredPidFile();
+            if (HandoverState::otherUsersCanChange($pidFile)) {
+                throw new ZeroDowntimeRestartException(sprintf('"--zero-downtime" is not possible: root runs the command, and another user can change the directory of the pid file "%s". Start the server as that user. For a server without scheduled tasks, you can also put "pid_file" into a directory that only root can change, for example /run/my-app/.', $pidFile));
+            }
+
             $pid = $this->getRunningMasterPid();
             if ($overrides instanceof RunOverrides) {
                 $this->assertValidOverrides($overrides);
@@ -178,10 +185,13 @@ final readonly class ServerManager
             throw new ZeroDowntimeRestartException(sprintf('"--zero-downtime" is not possible with the new config: %s.', $blocker) . $kept);
         }
 
-        $pidFile = $this->getConfiguredPidFile();
         $state = HandoverState::of($pidFile, $pid);
         if (!$state instanceof HandoverState) {
             throw new ZeroDowntimeRestartException('The running server was started by a version without "--zero-downtime". Restart it once without this option.' . $kept);
+        }
+
+        if (!Predecessor::isMasterProcess($pid)) {
+            throw new ZeroDowntimeRestartException(sprintf('The process %d is not a WorkerMan master of this user.', $pid) . $kept);
         }
 
         $blocker = $state->blocker ?? HandoverState::systemdBlocker($pid);
@@ -219,11 +229,28 @@ final readonly class ServerManager
         EventLoop::fromConfig($config['event_loop'] ?? null)->workermanClass();
         LogFileMaxSize::fromConfig($config['log_file_max_size'] ?? null);
         WorkerAccount::assertUsable($config['user'] ?? null, $config['group'] ?? null);
+        $this->assertRuntimeFilesUsable($config);
 
         foreach (\is_array($config['servers'] ?? null) ? $config['servers'] : [] as $server) {
             $listen = \is_array($server) && \is_string($server['listen'] ?? null) ? $server['listen'] : null;
             if ($listen !== null && ListenScheme::fromListen($listen)->requiresSslContext()) {
                 SslContext::fromServerConfig($server, $config['user'] ?? null, $config['group'] ?? null);
+            }
+        }
+    }
+
+    /**
+     * @param mixed[] $config
+     * @throws UnusableRuntimePathException
+     */
+    private function assertRuntimeFilesUsable(array $config): void
+    {
+        RootFile::configure($config['user'] ?? null, $config['group'] ?? null);
+        $projectDir = $this->createKernelFactory()->getProjectDir();
+        foreach (['pid_file', 'log_file', 'stdout_file'] as $key) {
+            $path = PharHelper::resolveRuntimePath(\is_string($config[$key] ?? null) ? $config[$key] : '', $projectDir);
+            if ($path !== '' && is_dir(\dirname($path))) {
+                RootFile::assertUsable($path);
             }
         }
     }
@@ -255,7 +282,8 @@ final readonly class ServerManager
         $masterPid = $this->getRunningMasterPid();
         $statusFile = $this->statusFileReader->getStatusFilePath();
 
-        @unlink($statusFile);
+        $this->configureRootFiles();
+        RootFile::access($statusFile, static fn(string $path): bool => @unlink($path));
         posix_kill($masterPid, \SIGIOT);
 
         if (!$this->statusFileReader->waitForFile($statusFile, $this->statusFileReader->getStatusTimeout())) {
@@ -266,7 +294,7 @@ final readonly class ServerManager
             return null;
         }
 
-        $content = $this->consumeFile($statusFile);
+        $content = RootFile::access($statusFile, $this->consumeFile(...));
         if (!\is_string($content) || $content === '') {
             return null;
         }
@@ -292,7 +320,8 @@ final readonly class ServerManager
         $masterPid = $this->getRunningMasterPid();
         $connectionsFile = $this->statusFileReader->getStatusFilePath() . '.connection';
 
-        @unlink($connectionsFile);
+        $this->configureRootFiles();
+        RootFile::access($connectionsFile, static fn(string $path): bool => @unlink($path));
         posix_kill($masterPid, \SIGIO);
 
         if (!$this->statusFileReader->waitForFile($connectionsFile, $this->statusFileReader->getStatusTimeout())) {
@@ -303,7 +332,7 @@ final readonly class ServerManager
             return null;
         }
 
-        $content = $this->consumeFile($connectionsFile);
+        $content = RootFile::access($connectionsFile, $this->consumeFile(...));
 
         return \is_string($content) && $content !== '' ? $content : null;
     }
@@ -494,7 +523,8 @@ final readonly class ServerManager
 
         try {
             $fingerprint = MasterFingerprint::capture();
-            $fingerprint->writeTo($pidFile . '.fingerprint');
+            $this->configureRootFiles();
+            RootFile::access($pidFile . '.fingerprint', $fingerprint->writeTo(...));
         } catch (\Throwable $e) {
             $this->logger->warning('Failed to write master fingerprint; falling back to cmdline check', [
                 'pid_file' => $pidFile,
@@ -511,12 +541,21 @@ final readonly class ServerManager
         }
 
         $fingerprintPath = $pidFile . '.fingerprint';
-        if (\is_file($fingerprintPath) && !@\unlink($fingerprintPath)) {
-            $this->logger->warning('Failed to remove master fingerprint file', [
-                'path' => $fingerprintPath,
-                'error' => error_get_last()['message'] ?? 'Unknown error',
-            ]);
-        }
+        $this->configureRootFiles();
+        RootFile::access($fingerprintPath, function (string $path) use ($fingerprintPath): void {
+            if (\is_file($path) && !@\unlink($path)) {
+                $this->logger->warning('Failed to remove master fingerprint file', [
+                    'path' => $fingerprintPath,
+                    'error' => error_get_last()['message'] ?? 'Unknown error',
+                ]);
+            }
+        });
+    }
+
+    private function configureRootFiles(): void
+    {
+        $config = $this->configLoader->getWorkermanConfig();
+        RootFile::configure($config['user'] ?? null, $config['group'] ?? null);
     }
 
     private function loadMasterFingerprint(): ?MasterFingerprint

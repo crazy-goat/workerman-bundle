@@ -19,7 +19,9 @@ use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\PharHelper;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\MaxJobsRebootStrategy;
 use CrazyGoat\WorkermanBundle\Reboot\TimedReload;
+use CrazyGoat\WorkermanBundle\Util\PathHash;
 use CrazyGoat\WorkermanBundle\Utils;
+use Symfony\Component\DependencyInjection\Exception\EnvNotFoundException;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Workerman\Connection\TcpConnection;
 use Workerman\Protocols\Http;
@@ -120,12 +122,12 @@ final readonly class ServerWorker
         array $serverConfig,
         ?string $user,
         ?string $group,
-    ): Worker {
+    ): \CrazyGoat\WorkermanBundle\Worker\MasterWorker {
         $listen = str_replace($scheme->value . '://', $scheme->workermanPrefix(), $listen);
 
         $context = SocketContext::fromServerConfig($scheme, $serverConfig, $user, $group);
 
-        return Handover::isSuccessor() ? new HandoverWorker($listen, $context) : new Worker($listen, $context);
+        return Handover::isSuccessor() ? new HandoverWorker($listen, $context) : new MasterWorker($listen, $context);
     }
 
     /**
@@ -156,9 +158,23 @@ final readonly class ServerWorker
             $connection->context->requestCompleted = false;
 
             $connection->errorHandler = $this->connectionErrorHandler($connection);
+            $this->usePlainPeerAddress($connection);
             $limit?->connectionOpened();
             $proxyProtocol?->accept($connection);
         };
+    }
+
+    private function usePlainPeerAddress(TcpConnection $connection): void
+    {
+        $peer = $connection->getRemoteAddress();
+        if (preg_match('/^\[(?:::ffff:(?=[0-9.]+\]))?([^\]%]+)(?:%[^\]]*)?\](:\d+)$/iD', $peer, $matches) !== 1) {
+            return;
+        }
+
+        $address = $matches[1] . $matches[2];
+        (function () use ($address): void {
+            $this->remoteAddress = $address;
+        })->call($connection);
     }
 
     private function connectionErrorHandler(TcpConnection $connection): \Closure
@@ -252,6 +268,49 @@ final readonly class ServerWorker
                 $connection->context->lastActivity = time();
                 $connection->context->requestCompleted = true;
             }
+
+            if (!$this->isPaused($connection)) {
+                self::holdRequestsUntilSent($connection);
+            }
+        };
+    }
+
+    private function isPaused(TcpConnection $connection): bool
+    {
+        return (fn(): bool => $this->isPaused)->call($connection);
+    }
+
+    private static function holdRequestsUntilSent(TcpConnection $connection): void
+    {
+        if ($connection->getStatus() !== TcpConnection::STATUS_ESTABLISHED || $connection->getSendBufferQueueSize() === 0) {
+            return;
+        }
+
+        if ($connection->getRecvBufferQueueSize() > $connection->maxPackageSize) {
+            $connection->end();
+
+            return;
+        }
+
+        $connection->pauseRecv();
+        $previous = $connection->onBufferDrain;
+        $connection->onBufferDrain = static function (TcpConnection $connection) use ($previous): void {
+            $connection->onBufferDrain = $previous;
+            if (is_callable($previous)) {
+                $previous($connection);
+            }
+
+            if ($connection->getSendBufferQueueSize() > 0) {
+                self::holdRequestsUntilSent($connection);
+
+                return;
+            }
+
+            $connection->eventLoop?->delay(0, static function () use ($connection): void {
+                if ($connection->getStatus() === TcpConnection::STATUS_ESTABLISHED) {
+                    $connection->resumeRecv();
+                }
+            });
         };
     }
 
@@ -327,6 +386,17 @@ final readonly class ServerWorker
         }
     }
 
+    private function keyPathHash(KernelInterface $kernel): void
+    {
+        $container = $kernel->getContainer();
+
+        try {
+            PathHash::useSecret($container->hasParameter('kernel.secret') ? $container->getParameter('kernel.secret') : null);
+        } catch (EnvNotFoundException) {
+            PathHash::useSecret(null);
+        }
+    }
+
     /**
      * @param ServerConfig $serverConfig
      */
@@ -335,6 +405,8 @@ final readonly class ServerWorker
         array           $serverConfig,
         ?string         $rootDir,
     ): callable {
+        $this->keyPathHash($kernel);
+
         $callable = $kernel->getContainer()->get('workerman.http_request_handler');
         assert(is_callable($callable));
 

@@ -258,6 +258,21 @@ If a root does not exist when a worker starts later, the worker sends no file fr
 A root that uses `%env()%` is also checked.
 In a PHAR or binary, use a directory outside of the archive. A `phar://` root does not work.
 
+### `BinaryFileResponse` and the `X-Sendfile-Type` request header
+
+Symfony has its own hand-off, apart from the `x_sendfile` option.
+It is on after a call of `BinaryFileResponse::trustXSendfileTypeHeader()`, with `framework.trust_x_sendfile_type_header: true`, or with the `SYMFONY_TRUST_X_SENDFILE_TYPE_HEADER` environment variable.
+Then the `X-Sendfile-Type` request header tells Symfony to send the absolute path of the file in a response header, without the file.
+The `x_sendfile` option is off by default, and the server then passes the request header to Symfony.
+
+Each client can send this header. So turn this setting on only if both of these are true:
+
+- A proxy in front of the server handles the `X-Sendfile` or `X-Accel-Redirect` response header, and clients cannot reach the server without it.
+- The proxy sets `X-Sendfile-Type` and `X-Accel-Mapping` itself, or removes them. It must not pass on the values of the client. See [the proxy configuration](reverse-proxy.md#x-sendfile-type).
+
+In all other cases, turn the setting off. The server then sends the file itself.
+With `x_sendfile.enabled: true`, the server removes both request headers.
+
 ## Compression and BREACH
 
 The BREACH attack reads a secret from a compressed HTTPS response.
@@ -586,6 +601,44 @@ Runtime directories (PID file, log files, stdout files) are created with mode `0
   ```bash
   stat -c '%a %n' var/run/ var/log/
   ```
+
+## Root Start and Runtime Files
+
+Root writes the PID, fingerprint, stdout, log and status files.
+When a user other than root can change the directory of such a file, root does not write it with its own rights.
+The server then uses the rights of the `user` from the config, or of the owner of the directory.
+So a symlink or a hard link in that directory cannot lead to a file that this account cannot write.
+
+What this means:
+
+- The files get the owner of that account, not `root`.
+- The server replaces a file of an earlier start that the account cannot write with a copy that it can write.
+- The server removes a symlink that the account cannot write through, and a named pipe. A symlink that `root` owns stays.
+- A directory that `root` owns in a tree of the `user` gets that user as its owner.
+- A symlink that another user owns cannot lead to a directory that only `root` can change. Run `chown -h root:root` on such a symlink.
+- If the server cannot use the PID, log or stdout file, `start` and `restart` stop with an error. No daemon starts, and a `restart` does not stop the running server.
+
+The server does not make these files world-writable, also not in daemon mode.
+It removes the write permission of other users from a file of an earlier start.
+When `root` starts the server with a `user`, the group of that user can write the status and stdout files, because the workers add to them.
+
+Keep these limits in mind:
+
+- The account must be able to reach the directory. Each parent directory needs the `x` permission for it.
+- In a sticky directory (mode `1777`), an account cannot replace a file of another user. Do not put the files of the server there.
+- The server treats the group `root` like the user `root`. Do not put the `user` from the config into the group `root`.
+- When the workers run as `root` (no `user`), do not give another user the `var/` directory or one of its parents. Set `user` and `group`.
+- This protection covers only the files of the server. It does not cover the code that `root` loads. In a root start, the PHP files in `var/cache` run as `root`. If the `user` can write to `var/cache`, that user can run code as `root`.
+
+`restart -d --zero-downtime` sends signals to processes that it learns from the files next to `pid_file`.
+So when `root` runs the server and another user can change that directory, the command refuses, and the server does not use `<pid_file>.handover` or its lock file.
+Start the server as that user instead.
+For a server without scheduled tasks, you can also put `pid_file` into a directory that only `root` can change.
+
+For a root start, keep `var/cache` owned by `root`, and warm up the cache as `root`.
+Give the `user` only the directories that the application writes, for example `var/log` and `var/run`.
+If the application writes its own cache files, give them a directory outside the compiled container.
+Where you can, do not start as `root`: use a port of 1024 or higher behind a reverse proxy.
 
 ## Config Cache File Protection
 

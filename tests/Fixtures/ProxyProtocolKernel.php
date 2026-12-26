@@ -42,6 +42,18 @@ final class ProxyProtocolKernel extends Kernel
         return $this->runtimeDir . '/log';
     }
 
+    public function ip(Request $request): JsonResponse
+    {
+        Request::setTrustedProxies(['::1', '127.0.0.1'], Request::HEADER_X_FORWARDED_FOR);
+
+        return new JsonResponse([
+            'address' => $request->server->get('REMOTE_ADDR'),
+            'port' => $request->server->get('REMOTE_PORT'),
+            'connection' => $request->headers->get('x-connection-ip'),
+            'client' => $request->getClientIp(),
+        ]);
+    }
+
     public function whoami(Request $request): JsonResponse
     {
         return new JsonResponse([
@@ -81,5 +93,6 @@ final class ProxyProtocolKernel extends Kernel
     private function configureRoutes(RoutingConfigurator $routes): void
     {
         $routes->add('whoami', '/whoami')->controller('kernel::whoami');
+        $routes->add('ip', '/ip')->controller('kernel::ip');
     }
 }

@@ -7,6 +7,7 @@ namespace CrazyGoat\WorkermanBundle\Http;
 use CrazyGoat\WorkermanBundle\Exception\ClientInputExceptionInterface;
 use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\FileCleanupState;
+use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
 use CrazyGoat\WorkermanBundle\Integration\SentryRequestScope;
 use CrazyGoat\WorkermanBundle\Middleware\DoctrineConnectionMiddleware;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
@@ -117,7 +118,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
             return;
         }
 
-        $response = clone $response;
+        $response = $this->withoutBodyForHead(clone $response, $request);
         $response->withProtocolVersion($request->protocolVersion());
         if ($this->shouldCloseConnection($request)) {
             $response->header('Connection', 'close');
@@ -131,6 +132,23 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         ) {
             $connection->context->pendingCleanup->release($connection, $this->logger ?? new NullLogger());
         }
+    }
+
+    private function withoutBodyForHead(WorkermanResponse $response, Request $request): WorkermanResponse
+    {
+        if ($request->method() !== 'HEAD' || ($response->file === null && $response->rawBody() === '')) {
+            return $response;
+        }
+
+        $file = $response->file;
+        $length = match (true) {
+            $file === null => \strlen($response->rawBody()),
+            $file['length'] > 0 => $file['length'],
+            default => max(0, (int) @filesize($file['file']) - $file['offset']),
+        };
+
+        return (new HeadResponse($response->getStatusCode(), $response->getHeaders(), $length))
+            ->withStatus($response->getStatusCode(), $response->getReasonPhrase());
     }
 
     private function doTerminate(string $errorPrefix = 'Kernel termination failed'): void
