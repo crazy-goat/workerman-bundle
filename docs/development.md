@@ -24,7 +24,7 @@ when@dev:
 
 - The server listens only on your computer.
 - One worker serves all requests. This makes logs and a debugger easy to follow. A second request waits until the first request is complete.
-- `file_monitor` reloads the workers when you change a file in `src/` or `config/`. See [reload strategies](reload-strategies.md#file_monitor).
+- `file_monitor` reloads the workers when you change a file in `src/` or `config/`, or a `.env` file. See [reload strategies](reload-strategies.md#file_monitor).
 
 > **Caution:** Keep only one list of servers for `dev`.
 > Symfony adds the list in `when@dev` to a top-level `servers` list. It does not replace that list.
@@ -47,6 +47,7 @@ A reload makes new copies, so a class that the main process has loaded does not 
 
 This occurs when you change a file and then start the server.
 `bin/console cache:clear` before the start prevents it.
+The same applies to an env value that the main process already used.
 Your `Kernel` class and your bundle classes are always in the main process.
 After you change one of them, stop the server and start it again.
 
