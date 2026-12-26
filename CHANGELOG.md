@@ -9,9 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `StaticFilesMiddleware` now serves a pre-compressed file when the plain file passed `$allowedExtensions`. `br` and `gz` are not necessary in the list (#1231)
 - **Breaking**: with a `pid_file` without the `.pid` suffix, `status` and `connections` no longer delete the PID file. The status file is now `<pid_file>.server-status`, see [UPGRADE.md](UPGRADE.md#status-file-of-a-pid_file-without-the-pid-suffix) (#1311)
 - Scheduled tasks now run when `root` starts the server with a `user` and only `root` can write to the directory of `pid_file`. The task files are then in its subdirectory `workerman.scheduler` (#1325)
 - `root` closes an existing `workerman.scheduler` or `restart` directory to other users (mode `0700`). `start` writes a `[WARN]` line when scheduled tasks cannot run because of the rights of the directory (#1325)
+
+### Security
+
+- `StaticFilesMiddleware` now checks a cached path again before each answer, so the symlink rules also apply to a cached file (#1109)
+- With `$followSymlinks: true`, the target of a pre-compressed file that is a symlink must now pass the list of blocked files and `$allowedExtensions` (#1109)
+- **Breaking**: `workerman:build:phar` now stops when an `exclude_patterns` entry fails with a PCRE error, for example at the backtrack limit. Before, the file went into the PHAR. The check for nested quantifiers now also reads the groups after `(?<=` and `(?<!`. See [UPGRADE.md](UPGRADE.md#exclude_patterns-that-fail-now-stop-the-build) (#1110)
 
 ## [0.36.0] - 2026-12-26
 

@@ -255,6 +255,17 @@ workerman:
 With `$followSymlinks: false` (default), one symlink in the path inside the root is enough.
 The middleware then treats the file as missing and calls the next middleware.
 
+With `$followSymlinks: true`, the middleware follows a symlink only when its target is inside the root.
+It treats a symlink to a target outside the root as a missing file.
+
+The middleware keeps the resolved path of a file in a cache for 60 seconds.
+Before each answer from the cache, it looks for a symlink in this path under the root.
+If there is one now, the middleware resolves the request again and applies the rules above.
+
+Workerman reads the file by name later, when it sends the response.
+The server does not detect a change between the check and this read.
+Do not let users or programs that you do not trust create symlinks in the root.
+
 ### Security Considerations
 
 - **Keep `$rootDirectory` separate**: use a public directory only for public files, for example `%kernel.project_dir%/public`. Never use the project root, or a directory with `.env`, source code or VCS data.
@@ -263,8 +274,10 @@ The middleware then treats the file as missing and calls the next middleware.
   Put only the types that your application serves into `$allowedExtensions`.
 - **Keep symlinks off**: keep `$followSymlinks: false` (default), unless your public directory needs symlinks. This stops a symlink from showing a private file.
 - **404 for blocked files**: for `GET` and `HEAD`, a blocked file gets 404, the same as a missing file. So an attacker cannot find out if it exists.
-- **Compressed files get the same checks**: with `$precompressed`, the middleware checks a `.br` or `.gz` file against the same denylist and allowlist.
-  It never sends one when the plain file does not exist.
+- **Compressed files**: with `$precompressed`, the middleware sends a `.br` or `.gz` file only when the plain file exists and passes all checks.
+  The denylist applies to both files. The allowlist applies to the name of the plain file.
+  For a compressed file that is a symlink, both lists apply to the target.
+  See [Pre-compressed static files](middlewares.md#pre-compressed-static-files).
   Each encoding has its own `ETag`, so a bad or old cache entry of one encoding cannot serve another.
 
 ## X-Sendfile and X-Accel-Redirect
@@ -576,7 +589,7 @@ Two layers prevent that:
 - **Check before the build**: a pattern with nested quantifiers, or one that PCRE cannot compile,
   fails with `InvalidArgumentException` before the build reads the source files.
 - **Limits during the match**: the build sets fixed PCRE backtrack and recursion limits, and restores the old values later.
-  A pattern that hits a limit counts as "no match", so the build does not hang.
+  A pattern that hits a limit stops the build with an error that names the pattern and the path.
 
 The risk is a mistake of the person who writes the build config, not an attack from outside.
 For details and safe patterns, see

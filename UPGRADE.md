@@ -26,6 +26,14 @@ forward-looking view; past migrations live in the sections below.
 
 ## Upgrading to 0.37
 
+### `exclude_patterns` that fail now stop the build
+
+`workerman:build:phar` now stops with an error that names the pattern and the path when PCRE cannot finish a match. Before, the build continued and put the file into the PHAR.
+
+The check for nested quantifiers now also refuses a pattern such as `(?<=x)(a+)+`.
+
+**Migration:** rewrite the pattern. See [build-packaging.md](docs/build-packaging.md#exclude_patterns-regex-defence-issue-334) ([#1110](https://github.com/crazy-goat/workerman-bundle/issues/1110)).
+
 ### Status file of a `pid_file` without the `.pid` suffix
 
 Before, the status file of such a `pid_file` was the PID file itself, so `status` removed the PID file.
@@ -51,6 +59,8 @@ The task files are now in `workerman.scheduler` in that directory.
 
 Do a full `stop` and then `start` when you move `pid_file` to such a directory, or when you change the rights of its directory.
 Do not use `restart -d --zero-downtime` for this change. Otherwise, a task can run on the old and the new server.
+
+---
 
 ## Upgrading to 0.35
 
