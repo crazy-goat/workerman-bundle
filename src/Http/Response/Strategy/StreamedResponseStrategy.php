@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Http\Response\Strategy;
 
+use CrazyGoat\WorkermanBundle\Exception\StreamAbortedException;
 use CrazyGoat\WorkermanBundle\Http\Response\RequestMethodAwareResponseConverterStrategyInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -15,6 +16,10 @@ use Workerman\Protocols\Http\Response as WorkermanResponse;
 final readonly class StreamedResponseStrategy implements RequestMethodAwareResponseConverterStrategyInterface
 {
     private const MIN_CHUNK_SIZE = 8192;
+
+    private const ABORT_GUARD_SIZE = 4194304;
+
+    private const SINGLE_WRITE_FUNCTIONS = ['ob_flush', 'ob_end_flush', 'ob_get_flush', 'printf', 'vprintf', 'fwrite', 'fputs', 'fputcsv'];
 
     public function __construct(
         private int $chunkSize = self::MIN_CHUNK_SIZE,
@@ -59,29 +64,30 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
             : dechex(strlen($chunk)) . "\r\n{$chunk}\r\n";
 
         $initialLevel = ob_get_level();
-        $obStarted = ob_start(static function (string $chunk) use ($send, $frame): string {
+
+        $this->startOutputBuffers(static function (string $chunk) use ($send, $frame, &$dropped): bool {
             if ($chunk !== '') {
                 $send($frame($chunk));
             }
 
-            return '';
+            return $dropped;
         }, $sendChunkSize);
-
-        if (!$obStarted) {
-            throw new \RuntimeException('Failed to start output buffering');
-        }
 
         try {
             $response->sendContent();
-        } catch (\Throwable $e) {
-            while (ob_get_level() > $initialLevel) {
-                ob_end_clean();
-            }
-            throw $e;
-        }
 
-        while (ob_get_level() > $initialLevel) {
-            ob_end_flush();
+            while (ob_get_level() > $initialLevel) {
+                ob_end_flush();
+            }
+        } catch (\Throwable $e) {
+            try {
+                $this->rethrowUnlessAbort($e);
+                unset($e);
+            } finally {
+                while (ob_get_level() > $initialLevel) {
+                    ob_end_clean();
+                }
+            }
         }
 
         if (!$isHttp10) {
@@ -95,6 +101,54 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
         $this->failDroppedConnection($dropped, $connection);
 
         return new WorkermanResponse($response->getStatusCode(), $headers, '');
+    }
+
+    /**
+     * @param \Closure(string): bool $sendChunk
+     */
+    private function startOutputBuffers(\Closure $sendChunk, int $sendChunkSize): void
+    {
+        $guardSize = max(self::ABORT_GUARD_SIZE, 2 * $sendChunkSize);
+
+        $handler = static function (string $chunk, int $phase) use ($sendChunk, $guardSize): string {
+            $isCut = $sendChunk($chunk);
+            $isLastCall = ($phase & (PHP_OUTPUT_HANDLER_CLEAN | PHP_OUTPUT_HANDLER_FINAL)) !== 0;
+
+            if ($isCut && !$isLastCall && strlen($chunk) < $guardSize && self::canThrowFromHandler()) {
+                throw new StreamAbortedException();
+            }
+
+            return '';
+        };
+
+        if (!ob_start(static fn(): string => '', 1) || !ob_start(null, $guardSize) || !ob_start($handler, $sendChunkSize)) {
+            throw new \RuntimeException('Failed to start output buffering');
+        }
+    }
+
+    private static function canThrowFromHandler(): bool
+    {
+        $trace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3);
+        if (isset($trace[1]['file'])) {
+            return true;
+        }
+
+        return !isset($trace[2]['class']) && in_array($trace[2]['function'] ?? '', self::SINGLE_WRITE_FUNCTIONS, true);
+    }
+
+    private function rethrowUnlessAbort(\Throwable $e): void
+    {
+        for ($cause = $e; $cause instanceof \Throwable; $cause = $cause->getPrevious()) {
+            if ($cause instanceof StreamAbortedException) {
+                if ($cause !== $e) {
+                    $this->logger->warning('The stream callback threw after the response was cut.', ['exception' => $e]);
+                }
+
+                return;
+            }
+        }
+
+        throw $e;
     }
 
     /**

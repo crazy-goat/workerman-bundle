@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A cut `StreamedResponse` no longer runs its callback to the end. A refused chunk now stops the callback with an internal error, at the latest at its next `echo`, so a long generator no longer blocks the worker. A PHP function such as `fpassthru()` first runs to its end. See [http-server.md](docs/http-server.md#files-and-streamed-responses) (#955)
 - A reload (also from the file monitor) no longer starts a restart loop when a static files root directory was deleted. The old workers continue and the log shows why (#977)
 - The server now does the check of the static files root also in a PHAR, for a path outside of the archive. It writes a warning to the log when the path of a middleware uses an `%env()%` value and thus has no check (#977)
 - The server now destroys a closed connection that still has data to send, after one more timeout window in which it could send no bytes. Before, a client that stopped reading a big download kept the socket, the send buffer and the file handle open until the worker stopped. A very slow client can now lose the end of a large response; a higher `keepalive_timeout` prevents this (#952)
