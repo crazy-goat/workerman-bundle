@@ -12,6 +12,7 @@ use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use CrazyGoat\WorkermanBundle\Worker\FileMonitorWorker;
+use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
 use CrazyGoat\WorkermanBundle\Worker\SchedulerWorker;
@@ -49,14 +50,7 @@ readonly class Runner implements RunnerInterface
 
     public function run(): int
     {
-        $configLoader = $this->createConfigLoader();
-
-        $this->warmUpCache($configLoader);
-
-        if ($configLoader->hasTrackedEnvChanged()) {
-            $this->rewarmCacheAfterEnvDrift($configLoader);
-            $configLoader = $this->createConfigLoader();
-        }
+        $configLoader = $this->loadConfig();
 
         $config = $configLoader->getWorkermanConfig();
         if ($this->firstMissingStaticRoot($config) !== null && $this->kernelFactory->isDebug()) {
@@ -76,12 +70,64 @@ readonly class Runner implements RunnerInterface
         $this->applyWorkermanConfig($config);
         $this->warnAboutGrpcExtension();
         $this->logUncheckedStaticRoots($config);
+        $this->logIgnoredSslOptions($config);
         $this->createWorkers($config, $schedulerConfig, $processConfig);
         $this->configureMasterWorker($config);
 
         $this->runWorkers();
 
         return 0;
+    }
+
+    /**
+     * @internal
+     * @throws CacheWarmupException
+     */
+    public function loadConfig(): ConfigLoader
+    {
+        $configLoader = $this->createConfigLoader();
+
+        $this->warmUpCache($configLoader);
+
+        if ($configLoader->hasTrackedEnvChanged()) {
+            $this->rewarmCacheAfterEnvDrift($configLoader);
+            $configLoader = $this->createConfigLoader();
+        }
+
+        return $configLoader;
+    }
+
+    /**
+     * @param mixed[] $config
+     * @return list<mixed[]>
+     */
+    private function servers(#[\SensitiveParameter] array $config): array
+    {
+        return \array_values(\array_filter(\is_array($config['servers'] ?? null) ? $config['servers'] : [], \is_array(...)));
+    }
+
+    /**
+     * @param mixed[] $server
+     */
+    private function listenScheme(#[\SensitiveParameter] array $server): ListenScheme
+    {
+        return ListenScheme::fromListen(\is_string($server['listen'] ?? null) ? $server['listen'] : '');
+    }
+
+    /**
+     * @param mixed[] $config
+     */
+    private function logIgnoredSslOptions(#[\SensitiveParameter] array $config): void
+    {
+        if (!$this->isStartOrRestart()) {
+            return;
+        }
+
+        foreach ($this->servers($config) as $server) {
+            if (($server['ssl_options'] ?? []) !== [] && !$this->listenScheme($server)->requiresSslContext()) {
+                $this->logStartupWarning(\sprintf('[WARN] The server "%s" ignores "ssl_options": it does not listen with https://, so it uses no TLS.', $server['name'] ?? ''));
+            }
+        }
     }
 
     protected function runWorkers(): void
@@ -241,7 +287,7 @@ readonly class Runner implements RunnerInterface
      * @param mixed[] $config
      * @throws InvalidStaticRootException
      */
-    private function checkStaticRoots(array $config): void
+    private function checkStaticRoots(#[\SensitiveParameter] array $config): void
     {
         $missing = $this->firstMissingStaticRoot($config);
         if ($missing !== null) {
@@ -312,7 +358,7 @@ readonly class Runner implements RunnerInterface
      * @param mixed[] $config
      * @throws InvalidCacheDirectoryException
      */
-    private function applyWorkermanConfig(array $config): void
+    private function applyWorkermanConfig(#[\SensitiveParameter] array $config): void
     {
         $pidFile = $this->resolveRuntimePath($config['pid_file']);
         $logFile = $this->resolveRuntimePath($config['log_file']);
@@ -397,7 +443,7 @@ readonly class Runner implements RunnerInterface
      * @param mixed[] $schedulerConfig
      * @param mixed[] $processConfig
      */
-    private function createWorkers(array $config, array $schedulerConfig, array $processConfig): void
+    private function createWorkers(#[\SensitiveParameter] array $config, array $schedulerConfig, array $processConfig): void
     {
         assert(is_array($config['servers']));
         $pidFile = $this->resolveRuntimePath((string) ($config['pid_file'] ?? ''));

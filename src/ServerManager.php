@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle;
 
 use CrazyGoat\WorkermanBundle\Command\ServerAction;
+use CrazyGoat\WorkermanBundle\Exception\CacheWarmupException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
@@ -13,6 +14,7 @@ use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
+use CrazyGoat\WorkermanBundle\Worker\SslContext;
 use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -90,6 +92,12 @@ final readonly class ServerManager
 
         if ($this->isRunning()) {
             try {
+                $this->assertSslContexts($overrides);
+            } catch (\InvalidArgumentException $e) {
+                throw new \InvalidArgumentException($e->getMessage() . ' The running server was not stopped.', 0, $e);
+            }
+
+            try {
                 if (!$this->stop($graceful)) {
                     throw new ServerStopFailedException();
                 }
@@ -101,6 +109,28 @@ final readonly class ServerManager
         $this->prepareWorkerStart(ServerAction::RESTART, $daemon, $graceful);
 
         return (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger, $overrides))->run();
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     * @throws CacheWarmupException
+     */
+    private function assertSslContexts(?RunOverrides $overrides): void
+    {
+        $configLoader = $this->configLoader->hasTrackedEnvChanged()
+            ? (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger))->loadConfig()
+            : $this->configLoader;
+        $config = $configLoader->getWorkermanConfig();
+        if ($overrides instanceof RunOverrides) {
+            $config = $overrides->applyTo($config);
+        }
+
+        foreach (\is_array($config['servers'] ?? null) ? $config['servers'] : [] as $server) {
+            $listen = \is_array($server) && \is_string($server['listen'] ?? null) ? $server['listen'] : null;
+            if ($listen !== null && ListenScheme::fromListen($listen)->requiresSslContext()) {
+                SslContext::fromServerConfig($server, $config['user'] ?? null, $config['group'] ?? null);
+            }
+        }
     }
 
     /**

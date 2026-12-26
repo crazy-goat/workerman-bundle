@@ -27,6 +27,7 @@ use Workerman\Worker;
  *     listen?: string|null,
  *     local_cert?: string|null,
  *     local_pk?: string|null,
+ *     ssl_options?: mixed,
  *     processes?: int|null,
  *     reuse_port?: bool,
  *     socket_mode?: mixed,
@@ -59,6 +60,7 @@ final readonly class ServerWorker
         KernelFactory $kernelFactory,
         ?string       $user,
         ?string       $group,
+        #[\SensitiveParameter]
         array         $serverConfig,
         int           $connectionTimeout = 120,
         int           $keepaliveTimeout = 30,
@@ -74,7 +76,8 @@ final readonly class ServerWorker
         $scheme = ListenScheme::fromListen($listen);
         $worker = $scheme === ListenScheme::HttpUnix
             ? $this->createUnixSocketWorker($kernelFactory, $listen, $serverConfig)
-            : $this->createNetworkWorker($scheme, $listen, $serverConfig);
+            : $this->createNetworkWorker($scheme, $listen, $serverConfig, $user, $group);
+        unset($serverConfig['ssl_options']);
         $worker->name = sprintf('%s %s', self::PROCESS_TITLE, $serverConfig['name']);
         $worker->user = $user ?? '';
         $worker->group = $group ?? '';
@@ -96,10 +99,16 @@ final readonly class ServerWorker
     /**
      * @param ServerConfig $serverConfig
      */
-    private function createNetworkWorker(ListenScheme $scheme, string $listen, array $serverConfig): Worker
-    {
+    private function createNetworkWorker(
+        ListenScheme $scheme,
+        string $listen,
+        #[\SensitiveParameter]
+        array $serverConfig,
+        ?string $user,
+        ?string $group,
+    ): Worker {
         $listen = str_replace($scheme->value . '://', $scheme->workermanPrefix(), $listen);
-        $context = $scheme->requiresSslContext() ? SslContext::fromServerConfig($serverConfig) : [];
+        $context = $scheme->requiresSslContext() ? SslContext::fromServerConfig($serverConfig, $user, $group) : [];
 
         return new Worker($listen, $context);
     }

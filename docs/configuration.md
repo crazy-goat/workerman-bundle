@@ -62,6 +62,12 @@ workerman:
 | `servers[].socket_group` | string, int or null | `null` | Only for `http+unix://`. The group of the socket file. `null` means the `group` option when root starts the server, or else the group that the system gives. Without root, use a group of the current user. |
 | `servers[].local_cert` | string or null | `null` | The path to the certificate file (PEM). `https://` needs it. The bundle rejects symbolic links. See [security.md](security.md#ssl-certificate-and-key-validation). |
 | `servers[].local_pk` | string or null | `null` | The path to the private key file (PEM). `https://` needs it. The bundle rejects symbolic links. |
+| `servers[].ssl_options.passphrase` | string | not set | Only for `https://`. Opens an encrypted `local_pk`. Use `%env()%`. See [security.md](security.md#more-tls-options). |
+| `servers[].ssl_options.cafile` | string | not set | A PEM file with the CA certificates of your clients. The bundle rejects symbolic links. |
+| `servers[].ssl_options.verify_peer` | bool | not set | `true` requires a client certificate. It needs `cafile`. |
+| `servers[].ssl_options.crypto_method` | `TLSv1.2` or `TLSv1.3` | not set | The minimum TLS version. |
+| `servers[].ssl_options.ciphers` | string | not set | The OpenSSL cipher list for TLS 1.2 and older. |
+| `servers[].ssl_options.disable_compression` | bool | not set | Has no effect: OpenSSL does not compress. |
 | `servers[].processes` | int or null | `null` | The number of workers of this server. `null` means the number of CPUs times 2. In a container the CPU limit is used (cgroup v2 or v1), not the CPUs of the host. |
 | `servers[].reuse_port` | bool | `false` | Turns on `SO_REUSEPORT`. Many processes can then use the same port. A server on a Unix socket stops with an error if this is `true`. |
 | `servers[].max_connections` | int or null, minimum 1 | `null` | The maximum number of open connections of one worker. A full worker accepts no new connection until one closes. `null` means no limit. See [http-server.md](http-server.md#connection-limit). |

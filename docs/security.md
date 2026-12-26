@@ -350,6 +350,93 @@ Symlinked certificate and key paths are **rejected by default**. This prevents:
 
 These checks are applied in addition to the existing `is_readable()` validation, which catches non-existent files and permission issues.
 
+## More TLS Options
+
+`ssl_options` adds options to the TLS context of an `https://` server.
+Only the keys in the table are allowed. Another key is a configuration error.
+`local_cert` and `local_pk` stay outside of the map.
+
+```yaml
+# config/packages/workerman.yaml
+workerman:
+    servers:
+        - name: 'Internal API'
+          listen: 'https://0.0.0.0:8443'
+          local_cert: '%kernel.project_dir%/config/tls/server.crt' # the certificate, then the intermediates
+          local_pk: '%kernel.project_dir%/config/tls/server.key'
+          ssl_options:
+              passphrase: '%env(TLS_KEY_PASSPHRASE)%'
+              cafile: '%kernel.project_dir%/config/tls/client-ca.pem'
+              verify_peer: true
+              crypto_method: 'TLSv1.2'
+              ciphers: 'ECDHE+AESGCM:ECDHE+CHACHA20'
+```
+
+| Key | Type | What it does |
+|-----|------|--------------|
+| `passphrase` | string | Opens an encrypted `local_pk`. A missing or wrong value stops the start. |
+| `cafile` | string | A PEM file with CA certificates. See [client certificates](#client-certificates). |
+| `verify_peer` | bool | `true` requires a client certificate. It needs `cafile`. |
+| `crypto_method` | `TLSv1.2` or `TLSv1.3` | The minimum TLS version. The server refuses older clients. Without it, the OpenSSL configuration of the system decides. |
+| `ciphers` | string | An [OpenSSL cipher list](https://docs.openssl.org/master/man1/openssl-ciphers/) for TLS 1.2 and older. It does not change the TLS 1.3 cipher suites. A list that OpenSSL rejects stops the start. `@SECLEVEL=0` in the list can turn TLS 1.0 and 1.1 on again, so set `crypto_method` then. |
+| `disable_compression` | bool | Has no effect in practice: OpenSSL 1.1 and newer never compress. |
+
+The server checks `ssl_options` before it starts, and before `restart` stops the old server.
+The check of `ciphers` opens one local socket on `127.0.0.1`. If the system refuses this socket, the server starts without the check and writes a `[WARN]` line to the PHP error log. A wrong list then refuses every TLS 1.2 client.
+It does not check that your certificate fits the cipher list. For example, a list with only `ECDSA` suites and an RSA certificate refuses every TLS 1.2 client.
+
+A server that does not use `https://` ignores `ssl_options`. `start` and `restart` then write a warning to the log file.
+
+An empty string turns a string option off. `verify_peer` and `disable_compression` need a boolean, so write `'%env(bool:NAME)%'`.
+
+### Client certificates
+
+With `verify_peer: true`, the server closes the connection before it reads a request when the client:
+
+- sends no certificate,
+- sends a certificate that no CA of `cafile` signed,
+- sends an expired certificate, or a certificate that does not allow client authentication.
+
+With TLS 1.3, the client can finish its side of the handshake before it sees that the server closed the connection.
+
+> **Warning:** `cafile` without `verify_peer: true` does **not** protect the server. A client without a certificate still gets an answer.
+
+Know these limits before you use client certificates:
+
+- **Every** certificate that a CA of `cafile` signed is accepted. A certificate without the "extended key usage" extension is also accepted. Use a CA that signs only your clients.
+- Your application cannot see which client connected. The server does not pass the client certificate to the request.
+- There is no revocation check (CRL or OCSP). To block a client, replace the CA and issue new certificates.
+- If an intermediate CA signs the clients, the server needs that certificate. The client can send it, or `cafile` can hold it. `cafile` always needs the root.
+
+### File permissions and replacement
+
+The workers read `cafile`, `local_cert` and `local_pk` again at each handshake, as the [`user`](configuration.md) of the server.
+So these files must be readable by that user.
+When root starts the server, the start fails if that user cannot read one of them.
+
+**Nothing checks these files after the start**, and `reload` does not check them.
+A new file takes effect at the next handshake. So a `cafile` with more CAs trusts more clients at once.
+A broken or unreadable file makes every handshake fail, and the server continues to run.
+
+Replace a file in this way:
+
+1. Write the new file in the same directory, with the owner and the mode of the old file.
+2. Check the new file, for example `openssl x509 -in new.pem -noout -subject -enddate`.
+3. Rename it over the old file (`mv new.pem client-ca.pem`). A rename is atomic. Do not use a symbolic link.
+4. Connect to the server and check the answer, for example with `openssl s_client -connect host:8443`.
+
+A certificate and its key are two files. Handshakes between the two renames fail.
+If a new key is encrypted, `passphrase` must open it. Restart the server to change the passphrase.
+
+### Where the passphrase is stored
+
+Use `%env()%`. The value then stays out of the YAML file and out of the compiled container.
+The bundle writes the resolved value to `var/cache/<env>/workerman/config.cache.php`.
+The file has the mode `0600`. Protect it like the private key.
+
+A literal value in the YAML file also goes into the compiled container files in `var/cache/<env>/`, which other users can usually read.
+`bin/console debug:config workerman --resolve-env` prints the value.
+
 ## PHAR Exclude Patterns (ReDoS Protection)
 
 `build.exclude_patterns` are user-supplied PCRE regexes applied to every file path during

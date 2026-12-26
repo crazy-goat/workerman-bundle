@@ -33,7 +33,7 @@ final readonly class RunOverrides
      * @throws UnixSocketException
      * @throws \InvalidArgumentException
      */
-    public function applyTo(array $config): array
+    public function applyTo(#[\SensitiveParameter] array $config): array
     {
         if ($this->listen !== null || $this->processes !== null) {
             $config = $this->applyToServer($config);
@@ -48,7 +48,7 @@ final readonly class RunOverrides
      * @param mixed[] $config
      * @return mixed[]
      */
-    private function applyToServer(array $config): array
+    private function applyToServer(#[\SensitiveParameter] array $config): array
     {
         $servers = \is_array($config['servers'] ?? null) ? $config['servers'] : [];
         $index = $this->serverIndex($servers);
@@ -68,7 +68,7 @@ final readonly class RunOverrides
             $server['processes'] = $processed['servers'][$index]['processes'];
         }
 
-        $this->assertServerCanListen($server);
+        $this->assertServerCanListen($server, $config);
         $servers[$index] = $server;
         $config['servers'] = $servers;
 
@@ -89,14 +89,19 @@ final readonly class RunOverrides
 
     /**
      * @param mixed[] $server
+     * @param mixed[] $config
      */
-    private function assertServerCanListen(array $server): void
+    private function assertServerCanListen(#[\SensitiveParameter] array $server, #[\SensitiveParameter] array $config): void
     {
         $listen = \is_string($server['listen'] ?? null) ? $server['listen'] : '';
         $scheme = ListenScheme::fromListen($listen);
 
         if ($scheme->requiresSslContext()) {
-            SslContext::fromServerConfig($server);
+            SslContext::fromServerConfig(
+                $server,
+                \is_string($config['user'] ?? null) ? $config['user'] : null,
+                \is_string($config['group'] ?? null) ? $config['group'] : null,
+            );
         } elseif ($scheme === ListenScheme::HttpUnix) {
             UnixSocketWorker::parseOptions(substr($listen, \strlen($scheme->value . '://')), $server);
         }
