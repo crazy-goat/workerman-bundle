@@ -65,6 +65,7 @@ final readonly class ServicesConfigurator
         $container->setParameter('workerman.cache_warmup_timeout', $config['cache_warmup_timeout']);
         $container->setParameter('workerman.trusted_hosts', $config['trusted_hosts']);
         $container->setParameter('workerman.integrations', $config['integrations']);
+        $container->setParameter('workerman.stop_timeout', $config['stop_timeout']);
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\Event\WorkerStoppingEvent;
+use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
 use CrazyGoat\WorkermanBundle\Integration\SentryRequestScope;
 use CrazyGoat\WorkermanBundle\Middleware\DoctrineConnectionMiddleware;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
@@ -15,15 +16,19 @@ use Symfony\Component\DependencyInjection\Reference;
 /**
  * @internal
  */
-final class IntegrationsPass implements CompilerPassInterface
+final readonly class IntegrationsPass implements CompilerPassInterface
 {
+    public function __construct(private string $openTelemetryClass = \OpenTelemetry\SDK\Trace\TracerProvider::class)
+    {
+    }
+
     public function process(ContainerBuilder $container): void
     {
         if (!$container->hasParameter('workerman.integrations')) {
             return;
         }
 
-        /** @var array{doctrine: array{enabled: bool, check_interval: int}, sentry: bool} $config */
+        /** @var array{doctrine: array{enabled: bool, check_interval: int}, sentry: bool, opentelemetry: bool} $config */
         $config = $container->getParameter('workerman.integrations');
 
         if ($config['doctrine']['enabled'] && $container->has('doctrine')) {
@@ -32,6 +37,13 @@ final class IntegrationsPass implements CompilerPassInterface
 
         if ($config['sentry'] && $container->has('sentry.client')) {
             $this->addSentry($container);
+        }
+
+        if ($config['opentelemetry'] && class_exists($this->openTelemetryClass)) {
+            $container
+                ->register('workerman.opentelemetry', OpenTelemetryFlusher::class)
+                ->setArguments(['%workerman.stop_timeout%'])
+                ->setPublic(true);
         }
     }
 

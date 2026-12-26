@@ -112,6 +112,8 @@ final class DebugStateCommandTest extends TestCase
                 'response_chunk_size' => 1,
                 'cache_warmup_timeout' => 1,
                 'trusted_hosts' => [],
+                'integrations' => [],
+                'stop_timeout' => 2,
                 'build' => [],
                 'reload_strategy' => [
                     'always' => ['active' => false],

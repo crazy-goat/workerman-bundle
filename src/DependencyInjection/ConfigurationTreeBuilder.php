@@ -212,6 +212,10 @@ final readonly class ConfigurationTreeBuilder
                         ->info('Needs sentry/sentry-symfony. Gives each HTTP request its own Sentry scope and flushes the client when a worker stops.')
                         ->defaultTrue()
                         ->end()
+                    ->booleanNode('opentelemetry')
+                        ->info('Needs open-telemetry/sdk. Sends the spans of the global tracer provider before a worker or a task process ends.')
+                        ->defaultTrue()
+                        ->end()
                 ->end()
             ->end();
     }
