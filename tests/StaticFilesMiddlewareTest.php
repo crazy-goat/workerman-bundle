@@ -2153,28 +2153,6 @@ final class StaticFilesMiddlewareTest extends TestCase
         }
     }
 
-    public function testPrecompressedVariantBlockedByAllowlistFallsBackToPlain(): void
-    {
-        file_put_contents($this->rootDirectory . '/app.js', 'console.log("plain");');
-        file_put_contents($this->rootDirectory . '/app.js.gz', 'fake-gz-bytes');
-
-        try {
-            $middleware = new StaticFilesMiddleware($this->rootDirectory, ['js'], false, ['gzip']);
-
-            $request = $this->createRequest('/app.js');
-            $request->setHeader('Accept-Encoding', 'gzip');
-            $next = fn(): Response => new Response(404);
-
-            $response = $middleware($request, $next);
-
-            $this->assertSame(200, $response->getStatusCode());
-            $this->assertNull($response->getHeader('Content-Encoding'));
-        } finally {
-            @unlink($this->rootDirectory . '/app.js');
-            @unlink($this->rootDirectory . '/app.js.gz');
-        }
-    }
-
     public function testPrecompressedFollowsConfiguredOrderNotClientOrder(): void
     {
         file_put_contents($this->rootDirectory . '/app.js', 'console.log("plain");');
@@ -2293,5 +2271,244 @@ final class StaticFilesMiddlewareTest extends TestCase
             @unlink($this->rootDirectory . '/app.js.br');
             @unlink($this->rootDirectory . '/app.js');
         }
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function replacedByLinkProvider(): iterable
+    {
+        yield 'file' => ['/cached/nested/a.txt', '/cached/nested/a.txt'];
+        yield 'parent directory' => ['/cached/nested/a.txt', '/cached/nested'];
+        yield 'top directory' => ['/cached/nested/a.txt', '/cached'];
+    }
+
+    /**
+     * @return iterable<string, array{string, string, bool}>
+     */
+    public static function replacedByLinkAndModeProvider(): iterable
+    {
+        foreach (self::replacedByLinkProvider() as $name => [$path, $replaced]) {
+            yield $name => [$path, $replaced, false];
+            yield $name . ', follow links' => [$path, $replaced, true];
+        }
+    }
+
+    #[DataProvider('replacedByLinkAndModeProvider')]
+    public function testCachedPathReplacedByLinkIsNotServed(string $path, string $replaced, bool $followSymlinks): void
+    {
+        $outside = $this->rootDirectory . '-outside';
+        $this->removeTree($outside);
+        mkdir($this->rootDirectory . '/cached/nested', 0777, true);
+        mkdir($outside . '/nested', 0777, true);
+        file_put_contents($this->rootDirectory . '/cached/nested/a.txt', 'public');
+        file_put_contents($outside . '/nested/a.txt', 'secret');
+        file_put_contents($outside . '/a.txt', 'secret');
+        $targets = ['/cached/nested/a.txt' => '/a.txt', '/cached/nested' => '/nested', '/cached' => ''];
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], $followSymlinks);
+            $next = fn(Request $req): Response => new Response(418);
+            $this->assertSame(200, $middleware($this->createRequest($path), $next)->getStatusCode());
+
+            $this->replaceWithLinkFromOutside($this->rootDirectory . $replaced, $outside . $targets[$replaced], $outside . '/moved');
+
+            for ($attempt = 0; $attempt < 2; $attempt++) {
+                $this->assertSame(418, $middleware($this->createRequest($path), $next)->getStatusCode());
+            }
+        } finally {
+            $this->removeTree($this->rootDirectory . '/cached');
+            $this->removeTree($outside);
+        }
+    }
+
+    public function testPrecompressedVariantNeedsOnlyThePlainExtensionInTheAllowlist(): void
+    {
+        file_put_contents($this->rootDirectory . '/app.js', 'plain');
+        file_put_contents($this->rootDirectory . '/app.js.br', 'compressed');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, ['js'], false, ['br']);
+            $next = fn(Request $req): Response => new Response(418);
+
+            $response = $middleware(new Request("GET /app.js HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\n\r\n"), $next);
+
+            $this->assertSame(200, $response->getStatusCode());
+            $this->assertSame('br', $response->getHeader('Content-Encoding'));
+            $this->assertSame(404, $middleware($this->createRequest('/app.js.br'), $next)->getStatusCode());
+        } finally {
+            unlink($this->rootDirectory . '/app.js');
+            unlink($this->rootDirectory . '/app.js.br');
+        }
+    }
+
+    public function testLinkInsideRootIsServedOnColdAndWarmCache(): void
+    {
+        $tree = $this->rootDirectory . '/linked-tree';
+        mkdir($tree . '/real', 0777, true);
+        file_put_contents($tree . '/real/a.txt', 'first');
+        file_put_contents($tree . '/real/b.txt', 'second');
+        symlink($tree . '/real', $tree . '/dir');
+        symlink($tree . '/real/a.txt', $tree . '/file.txt');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], true);
+
+            foreach (['/linked-tree/dir/a.txt', '/linked-tree/file.txt'] as $path) {
+                for ($attempt = 0; $attempt < 2; $attempt++) {
+                    $this->assertServes($middleware, $path, $tree . '/real/a.txt');
+                }
+            }
+
+            $this->replaceWithLinkFromOutside($tree . '/real/a.txt', $tree . '/real/b.txt', $tree . '/real/moved.txt');
+
+            $this->assertServes($middleware, '/linked-tree/dir/a.txt', $tree . '/real/b.txt');
+            $this->assertServes($middleware, '/linked-tree/file.txt', $tree . '/real/b.txt');
+        } finally {
+            $this->removeTree($tree);
+        }
+    }
+
+    public function testRealDirectoryBehindALinkReplacedByALinkOutsideIsNotServed(): void
+    {
+        $tree = $this->rootDirectory . '/linked-tree';
+        $outside = $this->rootDirectory . '-outside';
+        $this->removeTree($outside);
+        mkdir($tree . '/real', 0777, true);
+        mkdir($outside, 0777, true);
+        file_put_contents($tree . '/real/a.txt', 'public');
+        file_put_contents($outside . '/a.txt', 'secret');
+        symlink($tree . '/real', $tree . '/dir');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], true);
+            $this->assertServes($middleware, '/linked-tree/dir/a.txt', $tree . '/real/a.txt');
+
+            $this->replaceWithLinkFromOutside($tree . '/real', $outside, $tree . '/moved');
+
+            $response = $middleware($this->createRequest('/linked-tree/dir/a.txt'), fn(Request $req): Response => new Response(418));
+            $this->assertSame(418, $response->getStatusCode());
+        } finally {
+            $this->removeTree($tree);
+            $this->removeTree($outside);
+        }
+    }
+
+    public function testTargetOfALinkReplacedByALinkToABlockedFileIsNotServed(): void
+    {
+        $tree = $this->rootDirectory . '/linked-tree';
+        mkdir($tree, 0777, true);
+        file_put_contents($tree . '/a.txt', 'public');
+        file_put_contents($tree . '/.env', 'secret');
+        symlink($tree . '/a.txt', $tree . '/alias.txt');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], true);
+            $this->assertServes($middleware, '/linked-tree/alias.txt', $tree . '/a.txt');
+
+            $this->replaceWithLinkFromOutside($tree . '/a.txt', $tree . '/.env', $tree . '/moved.txt');
+
+            for ($attempt = 0; $attempt < 2; $attempt++) {
+                $response = $middleware($this->createRequest('/linked-tree/alias.txt'), fn(Request $req): Response => new Response(418));
+                $this->assertSame(404, $response->getStatusCode());
+            }
+        } finally {
+            $this->removeTree($tree);
+        }
+    }
+
+    public function testExpiredCacheEntryDoesNotTrustTheRealpathCacheOfPhp(): void
+    {
+        $file = $this->rootDirectory . '/stale.txt';
+        $outside = $this->rootDirectory . '-outside.txt';
+        file_put_contents($file, 'public');
+        file_put_contents($outside, 'secret');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], true);
+            $this->assertServes($middleware, '/stale.txt', $file);
+
+            $this->replaceWithLinkFromOutside($file, $outside, $file . '.moved');
+            StaticFilesRealPathCache::resetCache();
+
+            $response = $middleware($this->createRequest('/stale.txt'), fn(Request $req): Response => new Response(418));
+            $this->assertSame(418, $response->getStatusCode());
+        } finally {
+            $this->removeTree($file);
+            $this->removeTree($file . '.moved');
+            $this->removeTree($outside);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string|null}>
+     */
+    public static function linkedVariantProvider(): iterable
+    {
+        yield 'dotfile' => ['.env', 'app.js', null];
+        yield 'blocked extension' => ['secret.php', 'app.js', null];
+        yield 'file outside of the allowlist' => ['packed.bin', 'app.js', null];
+        yield 'compressed file outside of the allowlist' => ['packed.bin.br', 'app.js', null];
+        yield 'compressed file without a type' => ['packed.br', 'app.js', null];
+        yield 'versioned compressed file' => ['app.3f2a.js.br', 'app.js', 'br'];
+        yield 'file in the allowlist' => ['other.js', 'app.js', 'br'];
+    }
+
+    #[DataProvider('linkedVariantProvider')]
+    public function testLinkedVariantIsCheckedAgainstTheBlockedAndAllowedFiles(string $target, string $plain, ?string $encoding): void
+    {
+        $tree = $this->rootDirectory . '/linked-tree';
+        mkdir($tree, 0777, true);
+        file_put_contents($tree . '/' . $plain, 'plain');
+        file_put_contents($tree . '/' . $target, 'target');
+        symlink($tree . '/' . $target, $tree . '/' . $plain . '.br');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, ['js'], true, ['br']);
+            $request = new Request("GET /linked-tree/{$plain} HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\n\r\n");
+
+            for ($attempt = 0; $attempt < 2; $attempt++) {
+                $response = $middleware($request, fn(Request $req): Response => new Response(418));
+
+                $this->assertSame(200, $response->getStatusCode());
+                $this->assertSame($encoding, $response->getHeader('Content-Encoding'));
+                $this->assertSame(realpath($tree . '/' . ($encoding === null ? $plain : $target)), $response->file['file'] ?? null);
+            }
+        } finally {
+            $this->removeTree($tree);
+        }
+    }
+
+    private function assertServes(StaticFilesMiddleware $middleware, string $path, string $file): void
+    {
+        $response = $middleware($this->createRequest($path), fn(Request $req): Response => new Response(418));
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(realpath($file), $response->file['file'] ?? null);
+    }
+
+    private function replaceWithLinkFromOutside(string $path, string $target, string $moveTo): void
+    {
+        foreach ([['mv', $path, $moveTo], ['ln', '-s', $target, $path]] as $command) {
+            $process = proc_open($command, [], $pipes);
+            $this->assertNotFalse($process);
+            $this->assertSame(0, proc_close($process));
+        }
+    }
+
+    private function removeTree(string $path): void
+    {
+        if (is_link($path) || is_file($path)) {
+            unlink($path);
+
+            return;
+        }
+        if (!is_dir($path)) {
+            return;
+        }
+        foreach (array_diff(scandir($path) ?: [], ['.', '..']) as $entry) {
+            $this->removeTree($path . '/' . $entry);
+        }
+        rmdir($path);
     }
 }

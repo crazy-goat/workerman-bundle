@@ -24,6 +24,81 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.37
+
+The changes about `.env` files and the cache apply to a PHAR or BIN file only. Build the file again to get them.
+
+### `.env` files next to a PHAR or BIN file are read
+
+Before, the file ignored a `.env` file in its runtime directory.
+Now it reads `.env`, `.env.local`, `.env.<APP_ENV>` and `.env.<APP_ENV>.local` there. Real environment variables win.
+
+Before you replace the file, look for these files in the runtime directory.
+Remove the values that you do not want. See [build-packaging.md](docs/build-packaging.md#environment-variables).
+
+The command stops when other users can change one of these files.
+For a command that `root` runs, `root` must own the files and each directory above them.
+See [who can own the files](docs/build-packaging.md#who-can-own-the-files).
+
+### A PHAR or BIN file does not read `.env` files again on a reload
+
+Before, a worker of a PHAR or BIN file in debug mode read the `.env` files again on a reload.
+Now it keeps the values from the start, also in debug mode.
+Restart the server after you change a `.env` file.
+
+### Each build of a PHAR or BIN file has its own cache
+
+The default cache moved from `var/cache/<environment>` to `var/cache/build-<id>/<environment>`.
+You can delete the old directory when the old server does not run.
+
+A new build starts with an empty cache. This includes a cache pool of your application that stores files in the cache directory.
+A tool that uses the path `var/cache/<environment>` needs the new path.
+
+### `WORKERMAN_RUNTIME_DIR` applies to each command
+
+This change applies only when you set `WORKERMAN_RUNTIME_DIR` without a PHAR or BIN file.
+Before, `start` wrote the PID file into that directory, but `status` and `stop` looked in the project directory.
+Now all commands use the runtime directory.
+
+Set the same value for the server and for each command, also during the upgrade.
+A command with a value that the server does not have does not find the server.
+
+### `exclude_patterns` that fail now stop the build
+
+`workerman:build:phar` now stops with an error that names the pattern and the path when PCRE cannot finish a match. Before, the build continued and put the file into the PHAR.
+
+The check for nested quantifiers now also refuses a pattern such as `(?<=x)(a+)+`.
+
+**Migration:** rewrite the pattern. See [build-packaging.md](docs/build-packaging.md#exclude_patterns-regex-defence-issue-334) ([#1110](https://github.com/crazy-goat/workerman-bundle/issues/1110)).
+
+### Status file of a `pid_file` without the `.pid` suffix
+
+Before, the status file of such a `pid_file` was the PID file itself, so `status` removed the PID file.
+Now the status file is `<pid_file>.server-status`, and the connections file is `<pid_file>.server-status.connection`.
+A `pid_file` that ends with `.pid` keeps its paths.
+Stop the server before the upgrade and start it after the upgrade.
+
+If you ran `status` on the old release, `stop` can say that the server is not running.
+The server still runs, because the PID file is gone or does not hold the PID.
+To stop it, find the master and send it `SIGINT`:
+
+```bash
+ps -ef | grep 'WorkerMan: master process'
+kill -INT <pid>
+```
+
+Then start the server again.
+
+### Scheduled tasks under a directory that only `root` can change
+
+This applies when `root` starts the server with a `user`, and the `user` cannot write to the directory of `pid_file`.
+The task files are now in `workerman.scheduler` in that directory.
+
+Do a full `stop` and then `start` when you move `pid_file` to such a directory, or when you change the rights of its directory.
+Do not use `restart -d --zero-downtime` for this change. Otherwise, a task can run on the old and the new server.
+
+---
+
 ## Upgrading to 0.35
 
 ### File permissions of the files of the server

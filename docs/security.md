@@ -255,6 +255,17 @@ workerman:
 With `$followSymlinks: false` (default), one symlink in the path inside the root is enough.
 The middleware then treats the file as missing and calls the next middleware.
 
+With `$followSymlinks: true`, the middleware follows a symlink only when its target is inside the root.
+It treats a symlink to a target outside the root as a missing file.
+
+The middleware keeps the resolved path of a file in a cache for 60 seconds.
+Before each answer from the cache, it looks for a symlink in this path under the root.
+If there is one now, the middleware resolves the request again and applies the rules above.
+
+Workerman reads the file by name later, when it sends the response.
+The server does not detect a change between the check and this read.
+Do not let users or programs that you do not trust create symlinks in the root.
+
 ### Security Considerations
 
 - **Keep `$rootDirectory` separate**: use a public directory only for public files, for example `%kernel.project_dir%/public`. Never use the project root, or a directory with `.env`, source code or VCS data.
@@ -263,8 +274,10 @@ The middleware then treats the file as missing and calls the next middleware.
   Put only the types that your application serves into `$allowedExtensions`.
 - **Keep symlinks off**: keep `$followSymlinks: false` (default), unless your public directory needs symlinks. This stops a symlink from showing a private file.
 - **404 for blocked files**: for `GET` and `HEAD`, a blocked file gets 404, the same as a missing file. So an attacker cannot find out if it exists.
-- **Compressed files get the same checks**: with `$precompressed`, the middleware checks a `.br` or `.gz` file against the same denylist and allowlist.
-  It never sends one when the plain file does not exist.
+- **Compressed files**: with `$precompressed`, the middleware sends a `.br` or `.gz` file only when the plain file exists and passes all checks.
+  The denylist applies to both files. The allowlist applies to the name of the plain file.
+  For a compressed file that is a symlink, both lists apply to the target.
+  See [Pre-compressed static files](middlewares.md#pre-compressed-static-files).
   Each encoding has its own `ETag`, so a bad or old cache entry of one encoding cannot serve another.
 
 ## X-Sendfile and X-Accel-Redirect
@@ -576,7 +589,7 @@ Two layers prevent that:
 - **Check before the build**: a pattern with nested quantifiers, or one that PCRE cannot compile,
   fails with `InvalidArgumentException` before the build reads the source files.
 - **Limits during the match**: the build sets fixed PCRE backtrack and recursion limits, and restores the old values later.
-  A pattern that hits a limit counts as "no match", so the build does not hang.
+  A pattern that hits a limit stops the build with an error that names the pattern and the path.
 
 The risk is a mistake of the person who writes the build config, not an attack from outside.
 For details and safe patterns, see
@@ -699,7 +712,29 @@ Keep these limits in mind:
 So the command refuses when `root` runs the server and another user can change that directory.
 The server then does not use `<pid_file>.handover` or its lock file.
 Start the server as that user instead.
-For a server without scheduled tasks, you can also put `pid_file` into a directory that only `root` can change.
+You can also put `pid_file` into a directory that only `root` can change.
+
+### Scheduled tasks and a directory that only root can change
+
+The scheduler runs as the `user` and writes files for its tasks next to `pid_file`.
+When only `root` can write there, `start` and `restart` prepare the subdirectory `workerman.scheduler` for the `user`.
+The scheduler then keeps its task files in that subdirectory.
+
+- `root` makes the directory, gives it to the `user` and adds the search permission to its parent.
+- `root` sets the mode of an existing directory to `0700`. When other users could write to it, its content is removed.
+- `root` does not follow a link at that name. It writes a `[WARN]` line, and the tasks do not run.
+- `root` does not read the files in the subdirectory. It only removes the `.immediate` entries at a start, and does not follow links.
+
+Requirement: only `root` can change the directory of `pid_file` and each of its parents.
+For example, use `/run/my-app/`.
+When another user can change the directory and the `user` cannot write to it, `start` writes a `[WARN]` line, and the tasks do not run.
+
+When `workerman.scheduler` belongs to another user, `start` writes a `[WARN]` line, and the tasks do not run.
+This happens after a change of `user`. Stop the server, remove the directory and start the server.
+Servers with different users need different directories for `pid_file`.
+
+In all other layouts, the task files stay next to `pid_file`.
+The same rule for mode `0700` applies to the `restart/` directory of the restart delay.
 
 For a root start, keep `var/cache` owned by `root`, and warm up the cache as `root`.
 Give the `user` only the directories that the application writes, for example `var/log` and `var/run`.

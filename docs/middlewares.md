@@ -172,10 +172,16 @@ While the option is on, every response has `Vary: Accept-Encoding`.
 The middleware sends the plain file when the client accepts none of your encodings.
 It also sends the plain file when the compressed file does not exist.
 
-The compressed files get the same block checks as the plain file.
-The middleware never sends a `.gz` or `.br` file when the plain file does not exist.
-The extension allowlist also applies to them.
-For example, if `gz` is not in the list, the middleware does not send `app.js.gz` for `app.js`.
+The middleware sends a compressed file only when the plain file exists and passes all checks.
+`$allowedExtensions` applies to the name of the plain file, so `br` and `gz` are not necessary in the list.
+The denylist applies to the plain file and to the compressed file.
+A request for `/build/app.js.br` still needs `br` in the list, when the list is not empty.
+
+With `$followSymlinks: true`, a compressed file can be a symlink.
+Then the denylist and the allowlist apply to the target.
+The target passes the allowlist when its name passes with or without the final `.br` or `.gz`.
+For example, with `['js']` the link `app.js.br` can point to `app.3f2a.js.br`, but not to `data.bin`.
+If the target does not pass, the middleware sends the plain file.
 
 The `static_files` key of a server does not work for a middleware that you register as a service.
 It only works for the deprecated `serve_files` and `root_dir` options.

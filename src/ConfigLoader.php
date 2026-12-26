@@ -27,12 +27,12 @@ final class ConfigLoader implements CacheWarmerInterface
     private ?array $trackedEnv = null;
 
     public function __construct(
-        string $projectDir,
+        private readonly string $projectDir,
         string $cacheDir,
         bool $isDebug,
         private readonly ?LoggerInterface $logger = null,
     ) {
-        $this->yamlConfigFilePath = sprintf('%s/config/packages/workerman.yaml', $projectDir);
+        $this->yamlConfigFilePath = sprintf('%s/config/packages/workerman.yaml', $this->projectDir);
         $cacheConfigFilePath = sprintf('%s/workerman/config.cache.php', $cacheDir);
         $this->cache = new ConfigCache($cacheConfigFilePath, $isDebug);
     }
@@ -445,7 +445,14 @@ final class ConfigLoader implements CacheWarmerInterface
     /** @return mixed[] */
     public function getWorkermanConfig(): array
     {
-        return $this->getConfig()[ConfigSection::WORKERMAN->value];
+        $config = $this->getConfig()[ConfigSection::WORKERMAN->value];
+        foreach (['pid_file', 'log_file', 'stdout_file'] as $key) {
+            if (\is_string($config[$key] ?? null)) {
+                $config[$key] = PharHelper::resolveRuntimePath($config[$key], $this->projectDir);
+            }
+        }
+
+        return $config;
     }
 
     /** @return mixed[] */

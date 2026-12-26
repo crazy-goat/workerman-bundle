@@ -52,7 +52,7 @@ final class RuntimeFilesKernel extends Kernel
         $container->extension('framework', ['test' => true]);
         $container->extension('workerman', [
             'user' => getenv('WMB_FILES_USER') ?: null,
-            'pid_file' => $this->filesDir . '/workerman.pid',
+            'pid_file' => $this->filesDir . '/' . (getenv('WMB_FILES_PID') ?: 'workerman.pid'),
             'log_file' => $this->filesDir . '/workerman.log',
             'stdout_file' => $this->filesDir . '/stdout.log',
             'servers' => [['name' => 'files', 'listen' => 'http://127.0.0.1:' . getenv('WMB_FILES_PORT'), 'processes' => 1]],

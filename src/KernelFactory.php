@@ -81,6 +81,14 @@ final class KernelFactory
     public function getCacheDir(): string
     {
         $runtimeDir = PharHelper::getRuntimeDir($this->getProjectDir());
+        $publishedBase = $_SERVER['APP_CACHE_DIR'] ?? null;
+
+        if ($this->isPhar() && \is_string($publishedBase) && $publishedBase !== '') {
+            $kernelCacheDir = $this->createKernel()->getCacheDir();
+            if (str_starts_with($kernelCacheDir, rtrim($publishedBase, '/') . '/')) {
+                return $kernelCacheDir;
+            }
+        }
 
         return $runtimeDir . '/var/cache/' . $this->getEnvironment();
     }
