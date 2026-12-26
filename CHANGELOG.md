@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Security
-
-- Each HTTP response now gets only the headers of its own request. The bundle sends a copy of the response object, so a middleware can return the same object for many requests. Headers that stay on a connection after a request, for example from the native Workerman session, are removed before the next request (#9999)
-
 ### Changed
 
 - `file_monitor` now watches `.env`, `.env.local`, `.env.local.php`, `.env.<environment>` and `.env.<environment>.local` by default, and in debug mode each worker reads the `.env` files again when it starts. So a reload makes a new value visible. See [UPGRADE.md](UPGRADE.md#file_monitor-watches-the-env-files) (#1011)
@@ -44,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Each HTTP response now gets only the headers of its own request. The bundle sends a copy of the response object, so a middleware can return the same object for many requests. Headers that stay on a connection after a request, for example from the native Workerman session, are removed before the next request (#9999)
+- When root starts the server, it now changes the `restart/` state directory of the restart delay only if no other user can redirect that work. In other cases the server runs without the delay and writes a warning to the log. See [supervisor.md](docs/supervisor.md#restart-delay) (#9999)
 - `RequestConverter` now rejects a header name that contains a control character with `MalformedRequestException` (HTTP 400), and the method check now rejects a trailing newline. Thanks @rootsiemen (#1117)
 
 ### Added

@@ -488,7 +488,10 @@ readonly class Runner implements RunnerInterface
             $restartGroup = $config['group'] ?? null;
             assert($restartUser === null || is_string($restartUser));
             assert($restartGroup === null || is_string($restartGroup));
-            RestartBackoff::prepare($runtimeDir, $restartUser, $restartGroup);
+            $unsafe = RestartBackoff::prepare($runtimeDir, $restartUser, $restartGroup);
+            if ($unsafe !== null && $this->isStartOrRestart()) {
+                $this->logStartupWarning(\sprintf('[WARN] The restart delay can be off: %s.', $unsafe));
+            }
         }
         $maxRequestsOverride = $this->overrides?->maxRequests !== null ? $config['reload_strategy']['max_requests'] : null;
         foreach ($config['servers'] as $serverConfig) {

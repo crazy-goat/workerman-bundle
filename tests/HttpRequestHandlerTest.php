@@ -1644,8 +1644,7 @@ final class HttpRequestHandlerTest extends TestCase
                 private readonly WorkermanResponse $response,
                 private readonly ?MockTcpConnection $connection,
                 private readonly string $cookie,
-            )
-            {
+            ) {
             }
 
             public function __invoke(Request $request, callable $next): WorkermanResponse

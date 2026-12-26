@@ -111,6 +111,14 @@ The file holds the failure count, the last start time and whether the unhealthy 
 The master creates `restart/` before it forks the workers and gives it to the
 configured `user`/`group`, so the workers can write it after dropping privileges.
 
+When root starts the server, root uses the `restart/` directory only if no other user can redirect it:
+
+- In a PID directory that only root can change, root creates `restart/` and gives it to `user`/`group`.
+  No symlink of another user can be part of the path.
+- In a PID directory of the configured `user`, the directory is created as that user. `restart/` must
+  belong to that user.
+- In all other cases the server runs without the restart delay. The log shows a warning that says why.
+
 - The first start does not wait.
 - After one fast failure the next start waits `delay` seconds.
 - The wait doubles after each fast failure, up to `max_delay`.
