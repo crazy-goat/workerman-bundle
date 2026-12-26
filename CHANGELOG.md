@@ -59,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `StaticFilesMiddleware` can serve pre-compressed `.br` and `.gz` files with the `$precompressed` argument. Thanks @rootsiemen (#1007)
 - New server option `early_hints` (default `false`). When it is on, `AbstractController::sendEarlyHints()` sends a `103 Early Hints` response with the `Link` headers to HTTP/1.1 clients before the final response. Check your proxy first. See [http-server.md](docs/http-server.md#early-hints-103). Thanks @rootsiemen (#1018)
 - A [Development](docs/development.md) page: a `when@dev` config, the Symfony profiler and toolbar in workers (set `APP_RUNTIME_MODE=web=1`), and Xdebug. An end-to-end test with `symfony/web-profiler-bundle` checks that each request has its own saved profile (#1004)
+- New server options `servers[].socket.backlog` and `servers[].socket.ipv6_v6only`. The kernel cuts `backlog` to its limit (Linux: `net.core.somaxconn`). See [http-server.md](docs/http-server.md#socket-options) (#1016)
+- New option `max_send_buffer_size`: it raises the send buffer of each connection, which is 1 MB in Workerman. See [http-server.md](docs/http-server.md#send-buffer) (#1016)
 
 ## [0.33.0] - 2026-12-03
 

@@ -28,6 +28,7 @@ use Workerman\Worker;
  *     local_cert?: string|null,
  *     local_pk?: string|null,
  *     ssl_options?: mixed,
+ *     socket?: mixed,
  *     processes?: int|null,
  *     reuse_port?: bool,
  *     socket_mode?: mixed,
@@ -110,9 +111,8 @@ final readonly class ServerWorker
         ?string $group,
     ): Worker {
         $listen = str_replace($scheme->value . '://', $scheme->workermanPrefix(), $listen);
-        $context = $scheme->requiresSslContext() ? SslContext::fromServerConfig($serverConfig, $user, $group) : [];
 
-        return new Worker($listen, $context);
+        return new Worker($listen, SocketContext::fromServerConfig($scheme, $serverConfig, $user, $group));
     }
 
     /**
@@ -124,6 +124,7 @@ final readonly class ServerWorker
         $worker = new UnixSocketWorker(
             PharHelper::resolveRuntimePath($path, $kernelFactory->getProjectDir()),
             $serverConfig,
+            SocketContext::fromServerConfig(ListenScheme::HttpUnix, $serverConfig),
         );
         $worker->protocol = Http::class;
 

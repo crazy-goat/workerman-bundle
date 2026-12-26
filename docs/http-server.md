@@ -138,7 +138,7 @@ The close frees the slot at once.
 If your code replaces the `onClose` callback of a connection, a check that runs each second frees the slot.
 
 The server rejects nothing and sends no response to a client that waits.
-The operating system completes the TCP connect and puts the client into the backlog of the socket.
+The operating system completes the TCP connect and puts the client into the [backlog](#backlog) of the socket.
 The client gets an answer only after a worker accepts it.
 `connection_timeout` starts at that accept, so set a timeout on your clients and health checks.
 
@@ -194,6 +194,83 @@ It can then use 100% of one CPU core.
 Use the `event` loop, or keep all descriptor numbers below 1024.
 
 A reload or a stop does not change: a full worker stops like any other worker.
+
+## Socket options
+
+`servers[].socket` sets options of the listening socket.
+It works with `http://` and `https://`, and `backlog` also works with `http+unix://`.
+
+```yaml
+workerman:
+  servers:
+    - name: web
+      listen: http://[::]:8080
+      socket:
+        backlog: 1024
+        ipv6_v6only: false
+```
+
+Other options of the PHP socket context are not available.
+Restart the server after you change an option.
+The options stay when [`--listen`](commands.md#values-for-one-run) replaces the address.
+
+### `backlog`
+
+A new connection waits in a queue until a worker accepts it.
+`backlog` is the length of this queue.
+When it is not set, Workerman uses 102400.
+When the queue is full, a new client must wait or gets an error.
+A small queue shows a load balancer earlier that the server is full.
+
+The kernel cuts the value to its own limit, without a message.
+On Linux, the limit is `net.core.somaxconn`, often 4096 (128 before Linux 5.4).
+On macOS, it is `kern.ipc.somaxconn`.
+For a longer queue, raise the limit of the system too.
+In a container, the limit of the container counts.
+
+`ss -ltn` shows the length in the `Send-Q` column (`ss -lx` for a Unix socket).
+With `reuse_port: false`, all workers of a server share one queue.
+With `reuse_port: true`, each worker has its own socket, and each queue has this length.
+
+### `ipv6_v6only`
+
+This option is for an IPv6 address, mostly `[::]`.
+`true` accepts only IPv6 clients.
+`false` accepts IPv6 and IPv4 clients.
+When it is not set, the server does not change the system setting.
+You can use `%env()%` for both options; a bad value stops the start.
+On Linux, this is `net.ipv6.bindv6only`, and its default accepts both.
+
+A server on an IPv4 address or on a Unix socket ignores the option.
+`start` and `restart` then write a warning to the log file.
+A host name gets no warning, also when it resolves to IPv4.
+
+With `true`, one server can listen on `0.0.0.0` and another on `[::]` with the same port.
+
+## Send buffer
+
+A connection keeps the data that the client does not take yet.
+`max_send_buffer_size` is the limit of this buffer in bytes.
+
+```yaml
+workerman:
+  max_send_buffer_size: 4194304
+```
+
+The default of Workerman is 1048576 (1 MB).
+You can only raise it.
+The server refuses a lower value, because a stream or a pipelined response then fails earlier.
+
+- The limit does not cut a normal response, also when the response is larger.
+- A big file waits until the buffer is empty, and then continues.
+- A [`StreamedResponse`](#files-and-streamed-responses) cannot wait. When the buffer is full, the server closes the connection and logs a warning. A higher value gives a slow client more time.
+
+A higher value uses more memory for each slow client.
+A worker can run out of `memory_limit` with a very high value and many slow clients.
+
+The server sets the value before it starts the workers.
+It applies to all connections of the server processes, also to connections that your code opens with Workerman.
+If your application sets `TcpConnection::$defaultMaxSendBufferSize` in a worker, its value wins.
 
 ## PROXY protocol
 
@@ -349,7 +426,7 @@ Values below 8192 are raised to 8192.
 
 The server writes the chunks of a streamed response in one step.
 A slow client cannot take data in between.
-If the send buffer of the connection is full (about 1 MB), the server stops the response and closes the connection.
+If the send buffer of the connection is full (1 MB, or [`max_send_buffer_size`](#send-buffer)), the server stops the response and closes the connection.
 The client then sees a broken chunked body.
 The server writes a warning to the log.
 
