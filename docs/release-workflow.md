@@ -60,11 +60,15 @@ Open a PR titled `chore: release vX.Y.Z`, wait for `ci-ok`, squash merge.
 
 ## 4. Tag
 
-Tag the merge commit on the default branch with an **annotated** tag:
+Tag the commit of the release pull request on the default branch with an **annotated** tag.
+Run the commands as one chain, so that the first error stops it.
+The `grep` stops the chain when `HEAD` does not have the CHANGELOG section of the release:
 
 ```bash
-git switch master && git pull --ff-only
-git tag -a vX.Y.Z -m "Release vX.Y.Z"
+git switch master &&
+git pull --ff-only &&
+git show HEAD:CHANGELOG.md | grep -q '^## \[X.Y.Z\]' &&
+git tag -a vX.Y.Z -m "Release vX.Y.Z" &&
 git push origin vX.Y.Z
 ```
 

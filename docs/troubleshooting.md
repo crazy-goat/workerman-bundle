@@ -154,7 +154,7 @@ Common blocking operations:
 
 - **Set [`max_execution_time`](configuration.md#max-execution-time)** so that a stuck request cannot block a worker forever. Also set a timeout on each network call.
 - **Do not use `sleep()`, `usleep()`, or `time_nanosleep()` in request handlers.** Use Workerman's `Timer::add()` or the bundle's [scheduler](scheduler.md) for periodic work.
-- **Use non-blocking HTTP clients** such as `React\Http\Browser` or Guzzle with the `curl` handler in parallel mode.
+- **Send independent HTTP requests in parallel**, for example with the async requests of Guzzle. This makes the wait shorter. The worker still blocks until you have the last response.
 - **Offload slow operations** to a separate worker process running as a [supervised process](supervisor.md).
 - **Increase the number of worker processes** (`processes: N`) so that other workers can handle requests while one is blocked. This treats the symptom, not the cause — still aim to fix blocking calls.
 - Consider using the `php-event` extension for better event-loop performance.
@@ -178,17 +178,11 @@ This also affects the Doctrine `EntityManager`, because it keeps the connection.
 
 ### Mitigation
 
-- **Enable the `max_requests` reload strategy** so workers are recycled before connections go stale:
-  ```yaml
-  workerman:
-    reload_strategy:
-      max_requests:
-        active: true
-        requests: 500
-  ```
 - **Keep the Doctrine integration on** (the default). With `doctrine/doctrine-bundle`, the bundle checks the open connections before a request, closes the dead ones and rolls back transactions that a request left open. See [configuration.md](configuration.md#doctrine) and the `check_interval` option.
 - **Use `idle_connection_ttl`.** DoctrineBundle has this option for long-running processes. It closes connections that were opened too long ago. Check the DoctrineBundle docs for your version.
-- **Set `wait_timeout` appropriately** on your MySQL server (at least higher than your `max_requests` × average request duration).
+- **Set `wait_timeout` for the idle time.** MySQL counts the time since the last query of a connection. A value that you raise must be longer than the longest pause of a worker.
+
+> **Note:** The `max_requests` reload strategy does not solve this problem. It counts requests, not time, so a worker without traffic keeps its old connection.
 
 ## Opcache Caveats
 
@@ -318,38 +312,3 @@ Keep sessions in the session storage of Symfony.
 The test application uses the mock-file factory.
 Do not keep request data in a global such as `$_SESSION`.
 Such data stays for the next request of the same worker.
-
-## Ports used by the test suite
-
-`composer test` starts a real Workerman daemon.
-By default it uses **127.0.0.1:8888**, **127.0.0.1:9999** and **127.0.0.1:9991**.
-The last one is the server for the middleware contract tests.
-`tests/App/TestPorts.php` is the only place that defines the ports.
-The kernel, the readiness check, the wait script and every test client read it. Override a port with `WMB_PORT_HTTP`, `WMB_PORT_SECOND` or
-`WMB_PORT_THIRD` (1..65535); the listen *address* is `WMB_LISTEN_ADDR`
-(default `127.0.0.1`).
-
-To run two worktrees on the same host, give the second worktree its own ports.
-Set all three, so that no default stays:
-
-```bash
-WMB_PORT_HTTP=18888 WMB_PORT_SECOND=19999 WMB_PORT_THIRD=19991 composer test
-```
-
-Other ports use their own cache directory, `var/cache/ports-<ports>-<address-hash>`.
-So a change of the ports or of `WMB_LISTEN_ADDR` gives a fresh container.
-The default ports use `var/cache/<env>`.
-If you change only `WMB_LISTEN_ADDR` with the default ports, stop the daemon and remove `var/cache/<env>`.
-If not, the server still uses the old address from the cache.
-
-"Address already in use" during `composer test` means that a port is not free.
-An old daemon or another service uses it.
-Find the process and stop it. Use your `WMB_PORT_*` values if you set them:
-
-```bash
-lsof -i :8888 -i :9999 -i :9991   # or: ss -tlnp | grep -E '8888|9999|9991'
-php tests/App/index.php stop       # stop a daemon left by an interrupted run
-```
-
-[CONTRIBUTING.md](../CONTRIBUTING.md#parallel-test-runs-across-git-worktrees) describes parallel test runs
-in git worktrees and in Docker.
