@@ -37,6 +37,14 @@ Before, `start` continued, and the workers of that server restarted again and ag
 
 Before you upgrade, create each directory, or remove the server or the middleware that uses it ([#977](https://github.com/crazy-goat/workerman-bundle/issues/977)).
 
+### `file_monitor` watches the `.env` files
+
+The default `source_dir` of `file_monitor` now also has `.env`, `.env.local`, `.env.<environment>` and `.env.<environment>.local` ([#1011](https://github.com/crazy-goat/workerman-bundle/issues/1011)). A change in one of these files reloads all workers. In debug mode, each worker now reads the `.env` files again when it starts.
+
+An entry of `source_dir` that is a single file was ignored before. Now the server watches it. An absent entry now writes a warning to the log, except for a `.env` file.
+
+**Migration:** none is necessary. If you set `source_dir` yourself, your list stays. Add the `.env` files to it if you want to watch them. See [reload strategies](docs/reload-strategies.md#changes-in-env-files).
+
 ### `max_requests` values are validated
 
 `reload_strategy.max_requests.requests` must be at least 1. `dispersion` must be from 0 to 100 ([#1123](https://github.com/crazy-goat/workerman-bundle/issues/1123)). Other values now fail with a configuration error at boot. `MaxJobsRebootStrategy` throws `\InvalidArgumentException` for the same values.

@@ -107,6 +107,56 @@ Install `php-inotify` for a big project.
 Set `source_dir` and `file_pattern` to watch only the files that matter.
 Without `inotify`, `max_files_per_tick` is the most directory entries that one check looks at.
 
+### What `source_dir` takes
+
+An entry of `source_dir` is a directory or a single file.
+These are the defaults:
+
+```yaml
+workerman:
+  reload_strategy:
+    file_monitor:
+      source_dir:
+        - '%kernel.project_dir%/src'
+        - '%kernel.project_dir%/config'
+        - '%kernel.project_dir%/.env'
+        - '%kernel.project_dir%/.env.local'
+        - '%kernel.project_dir%/.env.%kernel.environment%'
+        - '%kernel.project_dir%/.env.%kernel.environment%.local'
+      file_pattern: ['*.php', '*.yaml']
+```
+
+- A directory is watched with all its subdirectories. `file_pattern` selects the files in it.
+- A single file is always watched. `file_pattern` does not apply to it. The process does not look at the other files next to it.
+- A file can be absent at the start. The process sees it when you create it.
+- An absent entry writes a warning to the log. An absent file with a name that starts with `.env` does not.
+- A directory that is absent at the start is not watched. Create it, then restart the server.
+- With `inotify`, the parent directory of a single file must exist at the start. For a symbolic link, `inotify` sees a change of the link, not of its target.
+
+Your own `source_dir` list replaces the defaults.
+Add the `.env` files to your list if you want to watch them.
+
+### Changes in `.env` files
+
+In debug mode, each worker reads the `.env` files again before it starts the kernel.
+So a reload makes a new value visible.
+This needs `symfony/dotenv`, and the server must have loaded the `.env` files at its start.
+As in Symfony, a real environment variable wins over the `.env` files.
+
+Some changes need a full restart (`stop`, then `start`, or `restart`):
+
+- a value that the server uses for itself, such as `listen` or `processes` through `%env()%`,
+- a new value of `APP_ENV` or `APP_DEBUG`,
+- a variable that you removed from all `.env` files. The workers keep the old value.
+
+More limits:
+
+- If `.env.local.php` exists (`composer dump-env`), Symfony reads it and not the `.env` files. Make it again or remove it.
+- A start without the bundle runtime does not know your runtime options. Then the workers do not use `dotenv_extra_paths`, `test_envs` or a custom `env_var_name`. With Symfony 6.4, they also do not know a custom `dotenv_path`. Set `APP_RUNTIME` as in [Getting started](getting-started.md), or restart the server.
+- A custom `dotenv_path` or an extra file is not in the default `source_dir`. Add it to your list.
+- After a start with `bin/console`, a value that the main process already used can stay old. See [Development](development.md#changes-that-a-reload-does-not-load).
+- If a `.env` file has a syntax error, the worker writes it to the log and keeps the old values.
+
 ## always
 
 The worker reloads after each request.

@@ -177,8 +177,7 @@ final readonly class ServerWorker
             );
 
             $worker->log(sprintf('%s "%s" started', $worker->name, $serverConfig['name']));
-            $kernel = $kernelFactory->createKernel();
-            $kernel->boot();
+            $kernel = $kernelFactory->bootKernel();
 
             $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
 
