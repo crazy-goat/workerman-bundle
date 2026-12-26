@@ -174,7 +174,7 @@ So your listeners with a lower priority run after it.
 
 ## integrations
 
-Both integrations are on by default. The bundle adds one only when its library bundle is in your application.
+All integrations are on by default. The bundle adds one only when its library is in your application.
 Without it, the option does nothing.
 
 ```yaml
@@ -184,6 +184,7 @@ workerman:
             enabled: true
             check_interval: 30
         sentry: true
+        opentelemetry: true
 ```
 
 | Key | Type | Default | What it does |
@@ -191,6 +192,7 @@ workerman:
 | `integrations.doctrine.enabled` | bool | `true` | Turns the [Doctrine](#doctrine) integration on. `doctrine: false` is the short form to turn it off. |
 | `integrations.doctrine.check_interval` | int, seconds, minimum 0 | `30` | How old the last check of the connections must be before the next one. `0` checks before each request. |
 | `integrations.sentry` | bool | `true` | Turns the [Sentry](#sentry) integration on. |
+| `integrations.opentelemetry` | bool | `true` | Needs `open-telemetry/sdk`. Sends the last spans before a process ends. See [opentelemetry.md](opentelemetry.md). |
 
 ### Doctrine
 

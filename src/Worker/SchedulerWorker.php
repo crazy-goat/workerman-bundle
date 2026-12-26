@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
+use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Scheduler\SharedTaskLocks;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
@@ -41,6 +42,8 @@ final class SchedulerWorker
 
     private ?SharedTaskLocks $sharedLocks = null;
 
+    private ?OpenTelemetryFlusher $spans = null;
+
     /**
      * @param mixed[] $schedulerConfig
      */
@@ -61,6 +64,7 @@ final class SchedulerWorker
             $kernel = $kernelFactory->bootKernel();
             $handler = $kernel->getContainer()->get('workerman.task_handler');
             assert($handler instanceof TaskHandler);
+            $this->spans = OpenTelemetryFlusher::fromContainer($kernel->getContainer());
 
             $this->sharedLocks = new SharedTaskLocks(
                 static function () use ($kernel): LockFactory {
@@ -76,6 +80,9 @@ final class SchedulerWorker
             );
 
             $this->scheduleTasks($schedulerConfig, $handler);
+        };
+        $this->worker->onWorkerStop = function (): void {
+            $this->spans?->flush();
         };
         $this->worker->onWorkerReload = static function (): void {
             self::forgetImmediateRuns(dirname(Worker::$pidFile));
@@ -302,6 +309,8 @@ final class SchedulerWorker
             $this->recordImmediateRun($service);
         }
 
+        $this->spans?->flushBeforeFork();
+
         $pid = \pcntl_fork();
         if ($pid === -1) {
             if ($lock instanceof LockInterface) {
@@ -508,6 +517,10 @@ final class SchedulerWorker
 
     private function terminateTaskChild(int $childExitCode): never
     {
+        $spans = $this->spans;
+        $this->spans = null;
+        $spans?->flush();
+
         $level = ob_get_level();
         while ($level-- > 0) {
             if (!@ob_end_flush()) {

@@ -18,6 +18,7 @@ This directory contains documentation for the WorkermanBundle.
 - [messenger.md](messenger.md) — Symfony Messenger consumers and Symfony Scheduler from config
 - [supervisor.md](supervisor.md) — `#[AsProcess]`, the `workerman.process` tag, restarts and errors
 - [events.md](events.md) — HTTP worker, task and process events, built-in listeners, an error listener example
+- [opentelemetry.md](opentelemetry.md) — Send the last OpenTelemetry spans before a process ends
 - [extending.md](extending.md) — Tags, response strategies and where to find the other extension points
 - [deployment.md](deployment.md) — systemd unit, deploy script, user and group, OPcache, config cache owner, Docker, Kubernetes, logs and stop time
 - [reverse-proxy.md](reverse-proxy.md) — nginx and Caddy, trusted proxies, trusted hosts, HTTPS and HTTP/2, limits and keep-alive

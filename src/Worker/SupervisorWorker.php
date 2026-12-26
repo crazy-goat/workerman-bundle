@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
+use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Supervisor\ProcessHandler;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
@@ -69,9 +70,11 @@ final readonly class SupervisorWorker
                 );
                 $worker->log(sprintf('%s "%s" started', $worker->name, $taskName));
                 $kernel = $kernelFactory->bootKernel();
+                $spans = OpenTelemetryFlusher::fromContainer($kernel->getContainer());
                 /** @var ProcessHandler $handler */
                 $handler = $kernel->getContainer()->get('workerman.process_handler');
                 $handler(new ServiceMethod($serviceId, $method), $taskName);
+                $spans?->flush();
                 $worker->log("Process \"$taskName\" (service: $serviceId::$method) finished unexpectedly");
                 ProcessTerminator::terminate(1);
             };
