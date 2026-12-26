@@ -8,6 +8,7 @@ use CrazyGoat\WorkermanBundle\Exception\CompressionMiddlewareException;
 use CrazyGoat\WorkermanBundle\Http\AcceptEncoding;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
+use CrazyGoat\WorkermanBundle\Http\Response\Strategy\NotModifiedResponse;
 use Workerman\Protocols\Http\Response;
 
 final readonly class CompressionMiddleware implements MiddlewareInterface
@@ -55,7 +56,7 @@ final readonly class CompressionMiddleware implements MiddlewareInterface
     {
         $response = $next($request);
 
-        if ($response->getStatusCode() === 304) {
+        if ($response->getStatusCode() === 304 && !$response instanceof NotModifiedResponse) {
             $response = $this->copy($response);
             $this->handleNotModified($request, $response);
 
@@ -106,7 +107,7 @@ final readonly class CompressionMiddleware implements MiddlewareInterface
         $status = $response->getStatusCode();
 
         return !$this->isFile($response)
-            && $status >= 200 && $status !== 204 && $status !== 206
+            && $status >= 200 && !\in_array($status, [204, 206, 304], true)
             && $this->headerValues($response, 'Content-Encoding') === []
             && $this->headerValues($response, 'Content-Range') === []
             && !\in_array('no-transform', $this->tokens($response, 'Cache-Control'), true)

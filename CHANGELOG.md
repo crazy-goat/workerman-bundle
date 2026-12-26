@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `StaticFilesMiddleware` now handles conditional requests as RFC 9110 says. It ignores `If-Modified-Since` when the request has `If-None-Match`, and when the value is not an HTTP date. A `W/` entity tag now matches, and an entity tag without quotes does not. A 304 answer has the `ETag`, `Last-Modified`, `Cache-Control` and `Vary` of the 200 answer, and `CompressionMiddleware` does not change it. The `ETag` now includes the file size, so each client cache gets each static file again one time after the upgrade. A worker also sees a changed file after it sent a 304 (#904)
 - `StaticFilesMiddleware` now reads an upper-case `Q=` in `Accept-Encoding`. Before, `gzip;Q=0` still got the pre-compressed file (#999)
 - A cut `StreamedResponse` no longer runs its callback to the end. A refused chunk now stops the callback with an internal error, at the latest at its next `echo`, so a long generator no longer blocks the worker. A PHP function such as `fpassthru()` first runs to its end. See [http-server.md](docs/http-server.md#files-and-streamed-responses) (#955)
 - A reload (also from the file monitor) no longer starts a restart loop when a static files root directory was deleted. The old workers continue and the log shows why (#977)
