@@ -31,6 +31,8 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
     private ?\Closure $pipeline = null;
 
+    private ?AccessLog $accessLog = null;
+
     public function __construct(
         private readonly SymfonyController         $controller,
         private RebootStrategyInterface            $rebootStrategy,
@@ -58,6 +60,14 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         $this->pipeline = null;
 
         return $this;
+    }
+
+    /**
+     * @internal
+     */
+    public function withAccessLog(AccessLog $accessLog): void
+    {
+        $this->accessLog = $accessLog;
     }
 
     /**
@@ -114,6 +124,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         }
 
         $connection->send(Http::encode($response, $connection), true);
+        $this->accessLog?->record($response);
 
         if ($connection->context instanceof \stdClass
             && ($connection->context->pendingCleanup ?? null) instanceof FileCleanupState
@@ -211,6 +222,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
     private function handle(TcpConnection $connection, Request $request): void
     {
+        $this->accessLog?->begin($connection);
         $connection->headers = [];
         $controllerCall = fn(Request $input): Http\Response => ($this->controller)($input, $connection);
         $pipeline = $this->getPipeline();
@@ -234,6 +246,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
             }
         }
 
+        $this->accessLog?->write($connection, $request);
         $this->doTerminate();
     }
 }
