@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\Exception\KernelCreationException;
 use CrazyGoat\WorkermanBundle\KernelFactory;
+use CrazyGoat\WorkermanBundle\Test\App\Kernel;
 use CrazyGoat\WorkermanBundle\Util\DotenvReloader;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -264,15 +265,23 @@ final class KernelFactoryTest extends TestCase
         self::assertArrayNotHasKey('APP_RUNTIME_MODE', $_ENV);
     }
 
-    public function testBootKernelReplacesAKernelThatBootedWithAnotherMode(): void
+    public function testBootKernelBootsAKernelThatAnsweredInTheConsoleModeAgain(): void
     {
-        $kernel = $this->createMock(KernelInterface::class);
-        $factory = new KernelFactory(static fn(): KernelInterface => $kernel, []);
+        $kernel = new Kernel('test', true);
+        $kernel->boot();
+        $factory = new KernelFactory(static fn(): Kernel => $kernel, []);
 
-        $booted = $factory->bootKernel('web=1&worker=1');
+        try {
+            self::assertFalse($kernel->getContainer()->getParameter('kernel.runtime_mode.web'));
 
-        self::assertNotSame($kernel, $booted);
-        self::assertSame($booted, $factory->createKernel());
+            $booted = $factory->bootKernel('web=1&worker=1');
+
+            self::assertTrue($booted->getContainer()->getParameter('kernel.runtime_mode.web'));
+            self::assertSame($booted, $factory->createKernel());
+            $booted->shutdown();
+        } finally {
+            $kernel->shutdown();
+        }
     }
 
     #[TestWith(['server'])]
