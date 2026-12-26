@@ -128,6 +128,31 @@ A slow client cannot take data in between.
 If the send buffer of the connection is full (about 1 MB), the server stops the response and closes the connection.
 The client then sees a broken chunked body.
 The server writes a warning to the log.
+
+The server also stops your callback.
+To do this, it throws an error from the output buffer.
+The error starts at your `echo`, `print`, `printf()`, `ob_flush()`, `fwrite()` or `fputcsv()` call.
+Your `finally` blocks run.
+Do not catch this error.
+A `catch (\Throwable)` block that continues lets the callback run to the end, and the server drops the output.
+
+The error also stops output from a function that a PHP function calls, for example an `array_map()` callback.
+
+The server cannot safely stop all output.
+A function such as `fpassthru()`, `readfile()`, `passthru()` or `stream_copy_to_stream()` first runs to its end.
+The same applies to `curl_exec()` when it writes the body itself.
+`SplFileObject::fwrite()` on `php://output` also does not stop your callback.
+The server drops the output.
+Your callback then stops at its next `echo`.
+If all the output of your callback is of these kinds, the callback runs to its end.
+
+In two rare cases, a part of a cut body can still reach the standard output of the worker.
+The first case is one write that gives more than 4 MB of output through a compression or decompression filter on `php://output`.
+The second case is a `curl_exec()` call that writes the body itself and also prints from a progress callback.
+
+A single chunk of 4 MB or more (or of two times `response_chunk_size`, if that is more) does not stop the callback.
+A later, smaller chunk stops it.
+
 So do not stream a very big body to a client that can be slow, or send it with a file response.
 
 If your code throws an error in the middle of a streamed response, the headers are already sent.
