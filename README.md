@@ -215,7 +215,7 @@ See [docs/reload-strategies.md](docs/reload-strategies.md).
 
 Middlewares run before the Symfony controller and after it.
 A middleware implements `CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface` and is listed under `workerman.servers[].middlewares`.
-The bundle has a `StaticFilesMiddleware` for static files.
+The bundle has a `StaticFilesMiddleware` for static files and an opt-in `CompressionMiddleware` for gzip.
 See [docs/middlewares.md](docs/middlewares.md) for the interface, the order of the layers and the static file headers.
 For the listen address, workers, timeouts and streamed responses, see [docs/http-server.md](docs/http-server.md).
 

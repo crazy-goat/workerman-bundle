@@ -233,6 +233,21 @@ When `$followSymlinks` is `false` (default), any path component inside the root 
 - **404 for blocked files**: For `GET` and `HEAD`, denied files always return a 404 response (identical to non-existent files). This prevents attackers from probing whether a blocked file exists.
 - **Pre-compressed variants are checked like plain files**: with `$precompressed` enabled, a `.br`/`.gz` variant passes the same denylist and allowlist checks as the plain file before it is served, and a variant is never served when the plain file does not exist. Each encoding gets its own `ETag`, so a poisoned or stale cache entry for one encoding cannot be served for another.
 
+## Compression and BREACH
+
+The BREACH attack reads a secret from a compressed HTTPS response.
+It works when one response has a secret (for example a CSRF token) and also text that the attacker controls (for example a search term from the URL).
+The attacker sends many requests and measures the size of the compressed responses.
+TLS does not prevent this attack.
+
+[`CompressionMiddleware`](middlewares.md#compression-middleware) is off by default. Before you enable it:
+
+- Do not compress responses that have both a secret and input from the user. Remove their media type from `$types`, or send `Cache-Control: no-transform` with such a response.
+- Or mask the secret differently in each response. The Symfony CSRF token manager already masks its tokens in this way.
+- Keep CSRF protection and rate limits on.
+
+The same risk exists when a reverse proxy compresses the response.
+
 ## Connection Timeouts (Slowloris Protection)
 
 The HTTP server exposes configurable timeouts to protect against slowloris-style denial-of-service attacks, where a small number of clients exhaust worker concurrency by sending data very slowly or keeping connections idle indefinitely.
