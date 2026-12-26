@@ -116,7 +116,8 @@ Warns about sentences over 25 words in the user pages: `README.md` and `docs/*.m
 without `docs/workflow.md` and `docs/release-workflow.md`. It skips code blocks,
 tables, headings, comments and link targets. `CHANGELOG.md` and `UPGRADE.md` are not
 checked. It prints the number of long sentences and the 10 longest ones. It is a
-warning only and never fails `composer lint`.
+warning only: a long sentence never fails `composer lint`. It fails only on an error of the
+script itself, for example a wrong argument or a PHP error.
 
 **Usage:**
 ```bash

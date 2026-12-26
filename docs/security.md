@@ -9,8 +9,8 @@ The `RequestConverter` applies security hardening when propagating HTTP headers 
 HTTP allows underscores in header names. But the CGI-style server bag of PHP cannot keep a dash and an underscore apart. Both `X-Forwarded-For` and `X-Forwarded_For` would otherwise become `HTTP_X_FORWARDED_FOR`. A trusted proxy can send the header with dashes. An attacker can then add the same header with underscores and choose the value that Symfony gets. The same collision can pass a proxy rule that removes a header such as `X-Internal-Admin`.
 
 So the bundle drops every incoming header with `_` in its name, before it builds the Symfony server bag.
-Each worker writes one warning with the name of the dropped header.
-You can thus find clients that need such names, and an attacker cannot fill the log.
+Each worker logs each dropped header name once, for up to 64 names. Then it writes one notice and logs no more names.
+You can thus find clients that need such names, and an attacker cannot make the log grow without limit.
 You cannot turn this off. Workerman is the front server, so it must do what you expect from nginx (`underscores_in_headers off`) and Apache.
 
 This filter does not change headers with dashes. It also keeps the CGI names of `Content-Type`, `Content-Length` and `Content-MD5`.
@@ -63,7 +63,7 @@ Known intentional deviations from `$_COOKIE`, kept for backwards compatibility:
 
 - With two cookies of the same name, the bundle keeps the last value. PHP keeps the first.
 - The bundle keeps names as they are. PHP changes ` ` and `.` to `_` and reads `name[key]` as an array.
-- PHP removes white space at the start of a value (`a= b` → `b`) but keeps it at the end. The bundle removes it at both ends.
+- PHP keeps white space at the start and at the end of a value. The bundle keeps it at the start, but removes it at the end (`c=d ;` → `d`).
 - PHP stops at `max_input_vars` cookies (default 1000), drops the rest and logs an E_WARNING. The bundle reads every pair. So a request with more than 1000 cookies shows all of them here.
 
 ### Duplicate Sensitive Headers
@@ -81,7 +81,7 @@ It accepts TAB (`\x09`), because a header value can legally contain it.
 The request handler answers `400 Bad Request`.
 This protects against forged log lines and other attacks with bad header values.
 
-This check does not protect against response splitting.
+This check does not cover response splitting.
 Other checks protect the response headers.
 The response writer of Workerman looks for CR and LF with `strpbrk()`, for the default `WorkermanResponse`.
 The header builder of `StreamedResponseStrategy` does the same.
@@ -223,7 +223,7 @@ The denylist (dotfiles, `.php` and so on) always applies, also when a type is in
 > It has **no effect** on a `StaticFilesMiddleware` that you register as a service, as above.
 > Such a service reads its allowlist only from the constructor argument `$allowedExtensions`.
 > If you set the key anyway, you only get the deprecation notice of the `static_files` node.
-> `config:dump-reference` shows it, and the server logs it when it reads the config.
+> `config:dump-reference` shows it, and Symfony emits the deprecation when it processes the config.
 
 ### Symlink Protection
 

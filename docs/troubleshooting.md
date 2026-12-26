@@ -256,22 +256,22 @@ Fork support fixes the deadlock *inside* forked children.
 A second grpc problem stays.
 `grpc_shutdown()` runs when a PHP process exits.
 It can hang with no end in a forked child.
-We saw this on macOS with Homebrew PHP. So a finished supervised process or task child never ends.
-The supervisor cannot start it again.
+We saw this on macOS with Homebrew PHP. A child that hangs never ends, also when its work is finished.
+The supervisor cannot start such a supervised process again.
 Failed runs leave live processes behind.
 
 So when the `grpc` extension is loaded, the bundle ends worker children with **SIGKILL**, not with `exit()`.
 See [`ProcessTerminator`](../src/Util/ProcessTerminator.php).
 The cache warmup child also ends with SIGKILL, through `posix_kill()`.
 SIGKILL skips the shutdown of all PHP modules.
-A scheduler task child replaces itself with a `php -n -r 'exit(<code>);'` process.
+A scheduler task child, on every host, replaces itself with a `php -n -r 'exit(<code>);'` process.
 That process does not load `grpc`.
 The child uses SIGKILL only when `pcntl_exec` is missing or fails.
 
 - **Trade-off:** on grpc hosts, supervised processes do not run destructors or `register_shutdown_function()` callbacks.
   No scheduler task child runs them, on any host.
   A log line that you write just before the end still arrives.
-- **Stop and reload on grpc hosts:** use `stop` and `reload` without `-g` (SIGINT and SIGUSR1).
+- **Stop and reload on grpc hosts:** prefer `stop` and `reload` without `-g` (SIGINT and SIGUSR1).
   A graceful stop is `SIGQUIT`, or `SIGTERM` with `graceful_sigterm`.
   It ends after `graceful_stop_timeout` (default 30 seconds) at the latest, with SIGKILL.
   On grpc hosts it can wait that long for children that hang in `grpc_shutdown`.
@@ -310,5 +310,5 @@ The test also checks that `SessionInterface::migrate()` sends a new session ID.
 
 Keep sessions in the session storage of Symfony.
 The test application uses the mock-file factory.
-Do not keep request data in a global such as `$_SESSION`.
+Do not keep request data in a global such as `$_SESSION` after the request ends.
 Such data stays for the next request of the same worker.

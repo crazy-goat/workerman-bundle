@@ -453,7 +453,7 @@ services:
 ```
 
 - `stop_grace_period` must be at least `stop_timeout` plus 3 seconds.
-  With `SIGQUIT` or `graceful_sigterm`, use at least `graceful_stop_timeout` plus 3 seconds.
+  With `SIGQUIT` or `graceful_sigterm`, use `graceful_stop_timeout` plus 3 seconds instead.
 - With `read_only: true`, the server needs a writable `var/run` (PID file and status file) and `var/log` (log file).
   The `tmpfs` lines give them to uid 33, which is `www-data`.
   The warm config cache stays in the image.
@@ -509,6 +509,7 @@ Then Docker sends the graceful signal directly.
 Kubernetes always sends `SIGTERM`, so use `graceful_sigterm: true` there.
 A graceful stop with `-g` (`SIGQUIT`) has the same limit.
 So it ends also when a worker does not react to `SIGQUIT`.
+We ran the tests again on the fixed code (8f0fb14).
 We tested a route that works for 5 seconds.
 We ran it on a Linux host and in Docker, with the `select` and `event` loops.
 We sent the stop 0.5 seconds after the request started.
@@ -534,7 +535,7 @@ Set the active timeout higher than your longest request.
 But the master sends the reload signal to a worker at once, also in the foreground.
 We did not test how a PHP `sleep()` or `usleep()` in a request acts on a stop or reload.
 Set the stop time of the platform to at least `stop_timeout` plus 3 seconds.
-With `SIGQUIT` or `graceful_sigterm`, use at least `graceful_stop_timeout` plus 3 seconds:
+With `SIGQUIT` or `graceful_sigterm`, use `graceful_stop_timeout` plus 3 seconds instead:
 
 - Docker: `docker stop -t` or `stop_grace_period` in Compose.
 - Kubernetes: `terminationGracePeriodSeconds`.
@@ -590,7 +591,7 @@ spec:
 
 - Kubernetes sends `SIGTERM` and waits `terminationGracePeriodSeconds`.
   Keep it at least 3 seconds larger than `stop_timeout`.
-  With `graceful_sigterm`, keep it larger than `graceful_stop_timeout`.
+  When the stop signal is `SIGQUIT` or `graceful_sigterm` is on, keep it larger than `graceful_stop_timeout`.
   The example has a larger value (here 35 and the default `graceful_stop_timeout` of 30).
 - The `/health` route is yours. The bundle also has a built-in [health check](health-check.md) that does not run your app.
   Make it cheap, and do not call a database in the liveness probe.

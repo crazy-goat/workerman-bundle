@@ -77,8 +77,9 @@ workerman:
             - '#^vendor/#'
 ```
 
-If you need nested quantifiers, use **atomic groups** (`(?>...)`).
-PCRE does not backtrack into them:
+The build rejects a group that has a quantifier inside it and also after it, also when the group is atomic.
+So `(?>a+)+` fails. Remove the outer quantifier and write `(?>a+)`.
+PCRE does not backtrack into an **atomic group** (`(?>...)`):
 
 ```yaml
 workerman:

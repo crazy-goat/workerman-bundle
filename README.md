@@ -64,10 +64,13 @@ bin/console workerman:server start
 bin/console workerman:server start -d   # daemon mode
 ```
 
+Stop the server with `bin/console workerman:server stop`. All commands are in [Commands](docs/commands.md).
+
 Open `http://127.0.0.1:8080` in your browser.
 
 `listen` and `name` are required.
-The default number of workers is the number of CPUs times 2.
+The default number of workers is 2 times the number of CPUs.
+On Linux, a lower CPU limit of a container counts instead of the CPUs of the host.
 
 The next steps are in [Getting started](docs/getting-started.md): dev and prod config, static files and ports below 1024.
 The scripts in this bundle's `bin/` directory are for development of the bundle, see [`bin/README.md`](bin/README.md).
@@ -77,6 +80,9 @@ The scripts in this bundle's `bin/` directory are for development of the bundle,
 The bundle loads a configuration cache file only when the user of the process owns it.
 If you warm the cache as `root` and run the server as another user, the server does not start.
 Read [Deployment](docs/deployment.md#config-cache-and-the-runtime-user) for the fix.
+
+If a server from a version before 0.25 is running, stop it before you upgrade.
+See [Upgrading to 0.25](UPGRADE.md#upgrading-to-025).
 
 ## Documentation
 

@@ -101,7 +101,7 @@ The same switch for tasks is [`scheduler.enabled`](scheduler.md#turn-the-schedul
 
 Every process runs your method one time, in the worker.
 This section and the next tell about a process without `async`.
-The method must run forever.
+The method is expected to run forever.
 If it returns, the bundle writes the log line `Process "<name>" (service: <id>::<method>) finished unexpectedly`.
 Then the process exits with code 1, and Workerman starts a new process.
 With the default configuration there is no pause between restarts.
