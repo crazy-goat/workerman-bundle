@@ -138,7 +138,7 @@ services:
 - It works only with an interval schedule. With a cron expression or a date, the container build stops with an error.
 - `jitter` also delays this first run. Use it when many tasks are `immediate`.
 - A run of the old scheduler that still works after a reload blocks the new run, as for every task.
-- `start`, `restart` and `reload` run the task again at once.
+- `start`, `restart` and `reload` run the task again at once. In debug mode, the file monitor reloads after each code change, so the task runs after each change.
 - A scheduler that crashed is started again by the master. It does not run the task again if the task ran less than one interval ago. It waits for the rest of the interval. So a crash loop cannot run the task in a fast loop. The scheduler keeps the time of the last run in a `workerman.task.*.immediate` file next to the PID file.
 
 ## More than one replica

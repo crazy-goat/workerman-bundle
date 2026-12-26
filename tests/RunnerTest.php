@@ -1341,6 +1341,43 @@ final class RunnerTest extends TestCase
         }
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['start'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['restart'])]
+    public function testStartAndRestartForgetTheImmediateRuns(string $command): void
+    {
+        $saved = $this->saveWorkerState();
+        $argv = $GLOBALS['argv'];
+        $dir = \sys_get_temp_dir() . '/workerman_runner_immediate_' . \bin2hex(\random_bytes(6));
+        \mkdir($dir, 0700);
+        $marker = $dir . '/workerman.task.0123.immediate';
+        \file_put_contents($marker, '1');
+
+        try {
+            $GLOBALS['argv'] = ['index.php', $command];
+            $kernel = $this->createMock(KernelInterface::class);
+            $kernel->method('getProjectDir')->willReturn($dir);
+            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+            $config = [
+                'servers' => [],
+                'user' => null,
+                'group' => null,
+                'pid_file' => $dir . '/workerman.pid',
+                'reload_strategy' => [
+                    'file_monitor' => ['active' => false, 'source_dir' => [], 'file_pattern' => []],
+                ],
+            ];
+
+            $this->invokeRunnerMethod($runner, 'createWorkers', $config, [], []);
+
+            $this->assertFileDoesNotExist($marker);
+        } finally {
+            $GLOBALS['argv'] = $argv;
+            @\unlink($marker);
+            @\rmdir($dir);
+            $this->restoreWorkerState($saved);
+        }
+    }
+
     public function testCreateWorkersWithoutSchedulerDoesNotCreateSchedulerWorker(): void
     {
         $saved = $this->saveWorkerState();
