@@ -36,6 +36,7 @@ use Workerman\Worker;
  *     socket_group?: mixed,
  *     body_size_cap?: int|null,
  *     max_connections?: mixed,
+ *     max_execution_time?: mixed,
  *     proxy_protocol?: mixed,
  *     early_hints?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
@@ -52,6 +53,8 @@ final readonly class ServerWorker
     private const PROCESS_TITLE = '[Server]';
 
     private RestartBackoff $restartBackoff;
+
+    private ?ExecutionTimeLimit $executionTimeLimit;
 
     /**
      * @param ServerConfig $serverConfig
@@ -76,6 +79,7 @@ final readonly class ServerWorker
         assert(is_string($listen));
 
         $scheme = ListenScheme::fromListen($listen);
+        $this->executionTimeLimit = ExecutionTimeLimit::fromConfig($serverConfig['max_execution_time'] ?? null, $serverConfig['name']);
         $proxyProtocol = ProxyProtocol::fromConfig($serverConfig['proxy_protocol'] ?? null, $scheme, $serverConfig['name']);
         $worker = $scheme === ListenScheme::HttpUnix
             ? $this->createUnixSocketWorker($kernelFactory, $listen, $serverConfig)
@@ -199,6 +203,12 @@ final readonly class ServerWorker
 
             $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
             $this->applyMaxRequestsOverride($handler, $worker);
+
+            $handler = $this->executionTimeLimit?->wrap(
+                $handler,
+                $worker,
+                fn() => $this->restartBackoff->forget($this->restartBackoffKey($serverConfig, $worker)),
+            ) ?? $handler;
 
             $worker->onMessage = $this->messageHandler($handler);
             WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);

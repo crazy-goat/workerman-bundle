@@ -145,7 +145,53 @@ workerman:
 | `servers[].proxy_protocol.enabled` | bool | `false` | Reads the PROXY protocol header (v1 and v2) that a TCP load balancer sends. The keys under `proxy_protocol` turn it on, unless `enabled` is `false`. Only for `http://`. See [http-server.md](http-server.md#proxy-protocol). |
 | `servers[].proxy_protocol.trusted_sources` | list of strings | `[]` | The IP addresses or CIDR ranges of the load balancers. Required when the option is on. |
 | `servers[].early_hints` | bool | `false` | Sends `103 Early Hints` when a controller calls `sendEarlyHints()`. Check your proxy first. See [http-server.md](http-server.md#early-hints-103). |
+| `servers[].max_execution_time` | int, seconds, minimum 0 | `0` | The longest time for one request. `0` means no limit. See [Max execution time](#max-execution-time). |
 | `servers[].middlewares` | list of service IDs | `[]` | The middlewares of this server. The first one is the outermost. See [middlewares.md](middlewares.md). |
+
+## Max execution time
+
+`servers[].max_execution_time` stops a request that takes too long, so that it does not block its worker forever.
+It is off by default. It needs the `pcntl` functions. Without them, the worker writes a `[WARN]` line and has no limit.
+
+```yaml
+workerman:
+  servers:
+    - name: web
+      listen: http://0.0.0.0:8080
+      max_execution_time: 30
+```
+
+The time is wall-clock time in whole seconds. It covers the middlewares, the controller, a streamed response and `kernel.terminate`.
+
+When the time is over, the worker does these steps:
+
+1. It writes one `[ERROR]` line to the Workerman log file. The line has the server name, the method, the path without the query string and a short stack trace.
+2. It answers `503 Service Unavailable` with `Connection: close`. If a part of the response was sent (also a `103 Early Hints`), it only closes the connection.
+3. It tries for up to one second to write the responses that wait in a send buffer.
+4. It exits. The master starts a new worker at once. The [restart delay](#restart) does not apply.
+
+The limit throws no exception, so `catch (\Throwable $e)` cannot stop it. `finally` blocks do not run.
+`WorkerStoppingEvent` is not sent and the kernel is not shut down. Shutdown functions and destructors run.
+If they take more than 5 seconds, the system kills the worker.
+Workerman also writes a `process terminated` line.
+
+What happens to other requests:
+
+- The other connections of this worker are closed. A client that sent a request there gets no answer.
+- Requests after the slow one on the same connection (pipelining) get no answer.
+- With `reuse_port: true`, connections that wait in the queue of this worker are lost too.
+
+### What the limit cannot stop
+
+PHP can act only when it has control.
+
+- PHP code, `sleep()`, `usleep()`, `stream_select()` and `flock()` end at the limit.
+- A read from a socket or an HTTP stream, `curl_exec()`, a SQLite lock wait and `shell_exec()` end only when the call itself returns.
+  The limit acts after that. Many database and Redis clients read from a socket in this way.
+- So set a timeout on each network and database call. A call without a timeout can still block the worker forever.
+
+Do not use `pcntl_alarm()`, `SIGALRM` or `pcntl_async_signals()` in a request when this option is on. They replace or turn off the limit.
+While a request runs, the signals of Workerman (stop and reload) wait for its end.
 
 ## warm
 
