@@ -15,7 +15,7 @@ For the scripts of the bundle itself, see [`bin/README.md`](../bin/README.md).
 ## `workerman:server`
 
 ```bash
-bin/console workerman:server <action> [-d] [-g]
+bin/console workerman:server <action> [-d] [-g] [--listen=ADDRESS] [--processes=N] [--max-requests=N] [--server=NAME]
 ```
 
 The `action` argument is required.
@@ -38,6 +38,10 @@ These are the options:
 |--------|---------|--------------|
 | `-d`, `--daemon` | `start`, `restart` | Runs the server in the background (daemon mode). |
 | `-g`, `--grace` | `stop`, `restart`, `reload` | Makes the action graceful. Workers finish their current work first. |
+| `--listen=ADDRESS` | `start`, `restart` | Replaces `listen` of one server for this run. |
+| `--processes=N` | `start`, `restart` | Replaces `processes` of one server for this run. |
+| `--max-requests=N` | `start`, `restart` | Turns on the `max_requests` reload strategy with `requests: N` for this run. |
+| `--server=NAME` | `start`, `restart` | Selects the server that `--listen` and `--processes` change. |
 
 The `-d` option has no effect on `stop` and `reload`.
 On its own, the `-g` option has no effect on `start`.
@@ -62,11 +66,64 @@ bin/console workerman:server status        # show the status
 bin/console workerman:server connections   # show the open connections
 ```
 
+### Values for one run
+
+Use these options to try another value without a change of `workerman.yaml`, for example in local development:
+
+```bash
+bin/console workerman:server start --listen=http://0.0.0.0:9000 --processes=4 --max-requests=500
+bin/console workerman:server start --server=api --processes=2
+```
+
+In a container, an environment variable in the YAML file is the better choice, for example `processes: '%env(int:WORKERMAN_PROCESSES)%'`.
+
+The values apply only to the run that you start:
+
+* The YAML file and the config cache do not change.
+* A `reload` keeps the values. The master process holds them.
+* A `restart` starts a new run. Give the options again, or the YAML values apply.
+* A restart by systemd, Docker or another supervisor uses the command of that supervisor. If the command has no options, the YAML values apply.
+* `stop`, `reload`, `status` and `connections` do not accept these options. The command fails.
+
+`--listen` and `--processes` change one server:
+
+* If more than one server is configured, add `--server=NAME`. NAME is the `name` of the server in `workerman.servers`.
+* The command fails if no server has this name, if two servers have this name, or if no server is configured.
+* `--server` needs `--listen` or `--processes`.
+
+Write an option value with the `=` sign, for example `--server=stop`.
+Workerman takes the first command word of the command line as its command.
+Thus `--server stop start` would run `stop`. `start` and `restart` refuse such a command line with an error.
+
+`--max-requests` applies to all HTTP servers, not to one server.
+Thus `--server` with `--max-requests` alone is an error.
+The other keys of `reload_strategy.max_requests` stay, for example `dispersion`.
+With the default `dispersion` of 20 and `--max-requests=500`, each worker reloads after 400 to 500 requests.
+If your application replaces or decorates the service `workerman.http_request_handler`, the option cannot work.
+The command then fails with an error.
+
+The numbers follow the same rules as the YAML values. For example, `processes` must be 1 or more, and `+2` is not a number.
+`--listen` has one more rule than the YAML value: an `http://` or `https://` address needs a host and a port from 1 to 65535.
+Write an IPv6 address in brackets, for example `--listen=http://[::1]:9000`.
+`--listen` changes only the address. All other options of the server stay:
+
+* An `https://` address needs `local_cert` and `local_pk` of this server.
+* An `http://` address turns TLS off, also if the server has a certificate.
+* An `http+unix://` address needs an absolute path, and does not work with `reuse_port: true`.
+
+The command checks these values before `restart` stops the old server.
+If a check fails, the command prints one error and the old server continues.
+
+The command does not check if the port is free or if the host name resolves.
+If one of these fails, `restart` has already stopped the old server.
+
 You can also start the server through the runtime, without the console:
 
 ```bash
 APP_RUNTIME='CrazyGoat\WorkermanBundle\Runtime' php public/index.php start
 ```
+
+The runtime has no `--listen`, `--processes`, `--max-requests` or `--server` option. It ignores them.
 
 ### stop, restart and reload
 

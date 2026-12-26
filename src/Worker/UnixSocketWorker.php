@@ -23,19 +23,49 @@ final class UnixSocketWorker extends Worker
      */
     public function __construct(private readonly string $path, array $serverConfig)
     {
-        $this->assertValidPath($path);
+        [$this->mode, $this->owner, $this->ownerGroup] = self::parseOptions($path, $serverConfig);
+
+        parent::__construct('unix://' . $path);
+    }
+
+    /**
+     * @internal
+     * @param mixed[] $serverConfig
+     * @return array{int, string|int|null, string|int|null}
+     * @throws UnixSocketException
+     */
+    public static function parseOptions(string $path, array $serverConfig): array
+    {
+        self::assertValidPath($path);
         if ($serverConfig['reuse_port'] ?? false) {
+            $name = $serverConfig['name'] ?? '';
             throw new UnixSocketException(sprintf(
                 'The "reuse_port" option of the server "%s" does not work with a Unix socket. Remove it.',
-                $serverConfig['name'],
+                \is_string($name) ? $name : '',
             ));
         }
 
-        $this->mode = $this->parseMode($serverConfig['socket_mode'] ?? self::DEFAULT_MODE);
-        $this->owner = $this->parseAccount('socket_user', $serverConfig['socket_user'] ?? null, posix_getpwnam(...));
-        $this->ownerGroup = $this->parseAccount('socket_group', $serverConfig['socket_group'] ?? null, posix_getgrnam(...));
+        return [
+            self::parseMode($serverConfig['socket_mode'] ?? self::DEFAULT_MODE),
+            self::parseAccount('socket_user', $serverConfig['socket_user'] ?? null, posix_getpwnam(...)),
+            self::parseAccount('socket_group', $serverConfig['socket_group'] ?? null, posix_getgrnam(...)),
+        ];
+    }
 
-        parent::__construct('unix://' . $path);
+    /**
+     * @internal
+     * @throws UnixSocketException
+     */
+    public static function assertSocketLocation(string $path): void
+    {
+        clearstatcache(true);
+        if (!is_dir(\dirname($path))) {
+            throw new UnixSocketException(sprintf('The directory of the Unix socket "%s" does not exist.', $path));
+        }
+
+        if ((file_exists($path) || is_link($path)) && filetype($path) !== 'socket') {
+            throw new UnixSocketException(sprintf('Cannot listen on "%s": the path exists and is not a socket.', $path));
+        }
     }
 
     /**
@@ -43,20 +73,11 @@ final class UnixSocketWorker extends Worker
      */
     public function assertSocketAvailable(): void
     {
-        clearstatcache(true);
-        if (!is_dir(\dirname($this->path))) {
-            throw new UnixSocketException(sprintf('The directory of the Unix socket "%s" does not exist.', $this->path));
-        }
+        self::assertSocketLocation($this->path);
 
-        if (!file_exists($this->path) && !is_link($this->path)) {
-            return;
+        if (file_exists($this->path) || is_link($this->path)) {
+            $this->assertNobodyListens();
         }
-
-        if (filetype($this->path) !== 'socket') {
-            throw new UnixSocketException(sprintf('Cannot listen on "%s": the path exists and is not a socket.', $this->path));
-        }
-
-        $this->assertNobodyListens();
     }
 
     public function listen(bool $autoAccept = true): void
@@ -137,7 +158,7 @@ final class UnixSocketWorker extends Worker
         throw new UnixSocketException(sprintf('Cannot apply "%s" to the Unix socket "%s": %s', $option, $this->path, $error));
     }
 
-    private function assertValidPath(string $path): void
+    private static function assertValidPath(string $path): void
     {
         if (str_starts_with($path, 'phar://')) {
             throw new UnixSocketException(sprintf(
@@ -164,7 +185,7 @@ final class UnixSocketWorker extends Worker
         }
     }
 
-    private function parseMode(mixed $mode): int
+    private static function parseMode(mixed $mode): int
     {
         if (!\is_string($mode) || preg_match('/^0?[0-7]{3}\z/', $mode) !== 1) {
             throw new UnixSocketException(sprintf(
@@ -179,7 +200,7 @@ final class UnixSocketWorker extends Worker
     /**
      * @param \Closure(string): (array<mixed>|false) $lookup
      */
-    private function parseAccount(string $option, mixed $account, \Closure $lookup): string|int|null
+    private static function parseAccount(string $option, mixed $account, \Closure $lookup): string|int|null
     {
         if (\is_string($account) && ctype_digit($account)) {
             return (int) $account;
