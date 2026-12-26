@@ -38,11 +38,13 @@ A numeric ID in `user` or `group` does not work, and it did not work before. Use
 does not exist, create it. If the workers must run as root, remove `user` and `group` or set
 `user: root`.
 
-A worker that cannot switch after the start stops the whole server and writes an `[ERROR]` line to the log.
+A worker that cannot switch after the start, for example at a `reload` after the account was removed, stops
+the whole server and writes an `[ERROR]` line to the log.
 
 A start as a user other than root does not change.
 
-A `group` without a `user` works as before: root workers get that group.
+A `group` without a `user` works as before if the process has `CAP_SETGID`: root workers get that group.
+Without this capability, the start now stops.
 
 ### The restart delay needs a state directory that is safe to use
 

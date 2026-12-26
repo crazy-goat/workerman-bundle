@@ -34,8 +34,9 @@ final class WorkerAccount
 
         if (!self::canSwitch($ids)) {
             throw new \InvalidArgumentException(sprintf(
-                'The workers cannot switch to %s. Give the process the capabilities CAP_SETUID and CAP_SETGID, or remove "user" and "group".',
+                'The workers cannot switch to %s. Give the process the capabilities CAP_SETUID and CAP_SETGID, or remove %s from the configuration.',
                 self::describe($user, $group),
+                implode(' and ', array_filter([$user === '' ? '' : '"user"', $group === '' ? '' : '"group"'])),
             ));
         }
     }
