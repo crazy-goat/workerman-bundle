@@ -147,7 +147,7 @@ As in Symfony, a real environment variable wins over the `.env` files.
 
 Some changes need a full restart (`stop`, then `start`, or `restart`):
 
-- a value that the server uses for itself, such as `listen` or `processes` through `%env()%`,
+- a value that the server uses for itself, such as `listen`, `processes`, `local_cert`, `local_pk` or `ssl_options` through `%env()%`,
 - a new value of `APP_ENV` or `APP_DEBUG`,
 - a variable that you removed from all `.env` files. The workers keep the old value.
 

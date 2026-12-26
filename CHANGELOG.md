@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `StaticFilesMiddleware` now handles conditional requests as RFC 9110 says. It ignores `If-Modified-Since` when the request has `If-None-Match`, and when the value is not an HTTP date. A `W/` entity tag now matches, and an entity tag without quotes does not. A 304 answer has the `ETag`, `Last-Modified`, `Cache-Control` and `Vary` of the 200 answer, and `CompressionMiddleware` does not change it. The `ETag` now includes the file size, so each client cache gets each static file again one time after the upgrade. A worker also sees a changed file after it sent a 304 (#904)
 - `StaticFilesMiddleware` now reads an upper-case `Q=` in `Accept-Encoding`. Before, `gzip;Q=0` still got the pre-compressed file (#999)
 - A cut `StreamedResponse` no longer runs its callback to the end. A refused chunk now stops the callback with an internal error, at the latest at its next `echo`, so a long generator no longer blocks the worker. A PHP function such as `fpassthru()` first runs to its end. See [http-server.md](docs/http-server.md#files-and-streamed-responses) (#955)
 - A reload (also from the file monitor) no longer starts a restart loop when a static files root directory was deleted. The old workers continue and the log shows why (#977)
@@ -44,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A new option `event_loop` (`auto`, `select` or `event`) chooses the event loop of all processes. The default `auto` keeps the behaviour of Workerman. `start` and `restart` stop with an error when `event` has no `ext-event`. See [configuration.md](docs/configuration.md#event-loop) (#1015)
+- A server can set more TLS options in `ssl_options`: `passphrase`, `cafile`, `verify_peer`, `crypto_method` (the minimum TLS version), `ciphers` and `disable_compression`. See [security.md](docs/security.md#more-tls-options) (#923)
+- `restart` now checks the certificate, the key and `ssl_options` of each `https://` server before it stops the old server. Before, a bad certificate stopped the old server and the new one did not start (#923)
+- When root starts the server with another `user`, the start now fails if that user cannot read `local_cert`, `local_pk` or `ssl_options.cafile`. Before, such a server started and refused every client (#923)
+- An encrypted private key without a passphrase no longer makes OpenSSL ask for it on the terminal, also not after the key file was replaced while the server runs (#923)
 - An entry of `file_monitor.source_dir` can be a single file, also a file that is created later. An absent entry now writes a warning to the log, except for a `.env` file. See [reload-strategies.md](docs/reload-strategies.md#what-source_dir-takes) (#1011)
 - `workerman:server start` and `restart` have the options `--listen`, `--processes`, `--max-requests` and `--server`. They replace the YAML values for one run and do not change the config cache. See [commands.md](docs/commands.md#values-for-one-run) (#1010)
 - New option `servers[].max_connections`: a worker with that many open connections accepts no new one until a connection closes. The default is `null` (no limit). With `reuse_port: true`, a client can wait for a full worker while other workers are free. See [http-server.md](docs/http-server.md#connection-limit) (#1002)

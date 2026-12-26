@@ -113,6 +113,7 @@ Write an IPv6 address in brackets, for example `--listen=http://[::1]:9000`.
 
 The command checks these values before `restart` stops the old server.
 If a check fails, the command prints one error and the old server continues.
+A `restart` without these options also checks the [TLS files and `ssl_options`](security.md#more-tls-options) of every `https://` server before it stops the old server.
 
 The command does not check if the port is free or if the host name resolves.
 If one of these fails, `restart` has already stopped the old server.

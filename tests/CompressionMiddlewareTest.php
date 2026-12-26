@@ -329,6 +329,38 @@ final class CompressionMiddlewareTest extends TestCase
         self::assertNull($response->getHeader('Vary'));
     }
 
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     */
+    public static function staticNotModifiedProvider(): iterable
+    {
+        yield 'strong tag' => [[], ''];
+        yield 'weak tag' => [[], 'W/'];
+        yield 'precompressed on' => [['gzip'], ''];
+        yield 'precompressed on, weak tag' => [['gzip'], 'W/'];
+    }
+
+    /**
+     * @param list<string> $precompressed
+     */
+    #[DataProvider('staticNotModifiedProvider')]
+    public function testStaticNotModifiedAgreesWithTheOkResponse(array $precompressed, string $prefix): void
+    {
+        $static = new StaticFilesMiddleware(__DIR__ . '/Fixtures', precompressed: $precompressed);
+        $next = static fn(Request $request): Response => $static($request, static fn(): Response => new Response(404));
+        $head = "GET /test_download.txt HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\n";
+
+        $ok = (new CompressionMiddleware())(new Request("{$head}\r\n"), $next);
+        $etag = $ok->getHeader('ETag');
+        self::assertIsString($etag);
+        $notModified = (new CompressionMiddleware())(new Request("{$head}If-None-Match: {$prefix}{$etag}\r\n\r\n"), $next);
+
+        self::assertSame(304, $notModified->getStatusCode());
+        self::assertSame($etag, $notModified->getHeader('ETag'));
+        self::assertSame($ok->getHeader('Vary'), $notModified->getHeader('Vary'));
+        self::assertStringNotContainsString('Content-', (string) $notModified);
+    }
+
     #[DataProvider('fileMethodProvider')]
     public function testBinaryFileResponseGetsNoVary(string $method): void
     {
