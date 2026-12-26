@@ -26,6 +26,55 @@ forward-looking view; past migrations live in the sections below.
 
 ## Unreleased
 
+### An unusable user or group stops the start
+
+This applies when root starts the server.
+`start` and `restart` now stop with an error if the system does not know the name in `user` or `group`,
+or if the process cannot switch to the account (for example a container without `CAP_SETUID` or
+`CAP_SETGID`). Before, Workerman wrote a warning and the workers ran as root. `restart` keeps the old
+server running.
+
+A numeric ID in `user` or `group` does not work, and it did not work before. Use the name. If the account
+does not exist, create it. If the workers must run as root, remove `user` and `group` or set
+`user: root`.
+
+A worker that cannot switch after the start, for example at a `reload` after the account was removed, stops
+the whole server and writes an `[ERROR]` line to the log.
+
+A start as a user other than root does not change.
+
+A `group` without a `user` works as before if the process has `CAP_SETGID`: root workers get that group.
+Without this capability, the start now stops.
+
+### The restart delay needs a state directory that is safe to use
+
+This applies when the restart delay is on. When the workers cannot use `restart/` next to the PID file,
+the server runs without the delay, and `start` and `restart` write a `[WARN]` line to the log.
+For example, this happens when root runs the workers and `restart/` belongs to another user. Remove the
+directory, and the next start creates it again. See [supervisor.md](docs/supervisor.md#restart-delay).
+
+With `user` or `group` set, the bundle no longer removes permissions from the PID directory. It only adds
+the search permission.
+
+### New warning for a Unix socket directory
+
+When root starts the server, it can write a `[WARN]` line about the directory of a Unix socket. You do
+not need to do anything: the server starts and works as before. See
+[security.md](docs/security.md#unix-socket-directory) to remove the warning.
+
+### HTTP workers run in web mode
+
+The HTTP workers now have `APP_RUNTIME_MODE=web=1&worker=1`. Before, Symfony saw them as CLI processes.
+So `kernel.runtime_mode.web` and `kernel.runtime_mode.worker` are true there, and `kernel.runtime_mode.cli`
+is false. Symfony then uses its web error pages, and in debug mode its default logger keeps the log
+records of the request for the profiler.
+
+After a `bin/console` start, each HTTP worker builds its own service container. It does not use the
+services of the main process.
+
+To keep the old mode, set `APP_RUNTIME_MODE=web=0`. Tasks, supervised processes and console commands do
+not change.
+
 ### A missing static files root stops the start
 
 `start` and `restart` now stop with a non-zero exit code in these cases:

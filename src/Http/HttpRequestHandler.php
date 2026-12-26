@@ -99,6 +99,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
             return;
         }
 
+        $response = clone $response;
         $response->withProtocolVersion($request->protocolVersion());
         if ($this->shouldCloseConnection($request)) {
             $response->header('Connection', 'close');
@@ -183,6 +184,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
     public function __invoke(TcpConnection $connection, Request $request): void
     {
+        $connection->headers = [];
         $controllerCall = fn(Request $input): Http\Response => ($this->controller)($input, $connection);
         $pipeline = $this->getPipeline();
 

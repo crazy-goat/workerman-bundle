@@ -32,15 +32,35 @@ final class KernelFactory
         return $this->kernel;
     }
 
-    public function bootKernel(): KernelInterface
+    public function bootKernel(?string $defaultRuntimeMode = null): KernelInterface
     {
         $kernel = $this->createKernel();
         if ($kernel->isDebug()) {
             DotenvReloader::reload($kernel->getProjectDir());
         }
+        if ($defaultRuntimeMode !== null) {
+            $kernel = $this->useRuntimeMode($kernel, $defaultRuntimeMode);
+        }
         $kernel->boot();
 
         return $kernel;
+    }
+
+    private function useRuntimeMode(KernelInterface $kernel, string $mode): KernelInterface
+    {
+        if (isset($_SERVER['APP_RUNTIME_MODE']) || isset($_ENV['APP_RUNTIME_MODE']) || getenv('APP_RUNTIME_MODE') !== false) {
+            return $kernel;
+        }
+
+        $_SERVER['APP_RUNTIME_MODE'] = $mode;
+
+        try {
+            $kernel->getContainer();
+        } catch (\LogicException) {
+            return $kernel;
+        }
+
+        return $this->kernel = clone $kernel;
     }
 
     public function getEnvironment(): string

@@ -36,7 +36,7 @@ your diff, read only those `###` entries — never the whole file.
 - `grpc` — FAQ-007
 - `head` — FAQ-001, FAQ-002
 - `headers` — FAQ-012, FAQ-025, FAQ-027
-- `http` — FAQ-001, FAQ-002, FAQ-012, FAQ-025, FAQ-027
+- `http` — FAQ-001, FAQ-002, FAQ-012, FAQ-025, FAQ-027, FAQ-041
 - `inotify` — FAQ-006
 - `jitter` — FAQ-020
 - `lint` — FAQ-015, FAQ-031, FAQ-037
@@ -60,7 +60,7 @@ your diff, read only those `###` entries — never the whole file.
 - `response-strategy` — FAQ-001, FAQ-002
 - `runner` — FAQ-036
 - `scheduler` — FAQ-020, FAQ-021
-- `security` — FAQ-027
+- `security` — FAQ-027, FAQ-041
 - `sfx` — FAQ-003
 - `state` — FAQ-018
 - `static-files` — FAQ-004
@@ -70,7 +70,7 @@ your diff, read only those `###` entries — never the whole file.
 - `timers` — FAQ-013
 - `triage` — FAQ-017
 - `upgrade` — FAQ-016
-- `vendor` — FAQ-025
+- `vendor` — FAQ-025, FAQ-041
 - `yaml` — FAQ-034
 <!-- kb-index:end -->
 
@@ -305,6 +305,11 @@ Promoted — list every mask byte explicitly (`RequestConverter::HEADER_VALUE_CO
 <!-- kb: id=FAQ-025 date=2026-08-15 tags=http,headers,tests,vendor trigger="gating or testing header parsing on a raw-head line count, or relying on Workerman header semantics" hits=0 status=promoted gate="tests/RequestConverterTest.php::testRawHeadMayHaveDuplicates*" -->
 
 Promoted — the four corrections are pinned by `testRawHeadMayHaveDuplicates*` in `tests/RequestConverterTest.php`: `rawHead()` drops the trailing CRLF (no `- 1`), `parseHeaders()` does not trim names, duplicates join with a bare `,`, and middleware-added headers need `Http\Request::addedHeaderCount()` (issue #557).
+
+### The Workerman request cache skips `protocol::input()`
+<!-- kb: id=FAQ-041 date=2026-12-26 tags=http,security,vendor trigger="adding code that must see the first bytes of a connection, or every request" hits=0 status=active -->
+
+`TcpConnection::baseRead()` answers a request that it has seen before from a static cache. All connections of a worker share this cache, and Workerman reads it before it calls the protocol class. So a check for each connection or each request in a protocol class can be skipped. Do the check before Workerman reads from the socket, for example in `onConnect`, as `ProxyProtocol` does. Found in #1013 (PR #1287).
 
 ### phpbench 1.x: only the `aggregate` report exists — and `#[ParamProviders]` sets arrive as one `array` argument
 <!-- kb: id=FAQ-028 date=2026-08-16 tags=benchmarks,tests,phpbench trigger="running a phpbench benchmark in this repo, or adding a parameterized benchmark method (#[ParamProviders])" hits=0 status=active -->

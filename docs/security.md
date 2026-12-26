@@ -473,6 +473,25 @@ The file has the mode `0600`. Protect it like the private key.
 A literal value in the YAML file also goes into the compiled container files in `var/cache/<env>/`, which other users can usually read.
 `bin/console debug:config workerman --resolve-env` prints the value.
 
+## Unix Socket Directory
+
+When root starts the server with an `http+unix://` listener, root removes the old socket file, creates the
+new one and changes its owner and group. A user who can rename a directory in the path can redirect these
+actions to another place.
+
+So use a socket directory that only root can write, and keep each parent directory the same. For example,
+create `/run/app` as `root:root` with mode `0755`. Root gives the socket to the workers, so they need no
+write access to the directory.
+
+The server does not refuse other directories, because many setups give `/run/app` to the worker user.
+It writes a `[WARN]` line to the log at start if the path has one of these:
+
+- a directory that another user owns,
+- a directory that the group (other than `root`) or everybody can write, without the sticky bit,
+- a symlink that root does not own.
+
+A sticky directory of root, such as the system temporary directory, gives no warning.
+
 ## PHAR Exclude Patterns (ReDoS Protection)
 
 `build.exclude_patterns` are user-supplied PCRE regexes applied to every file path during

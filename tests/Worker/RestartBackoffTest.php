@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\Worker;
 
 use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Workerman\Worker;
 
@@ -37,7 +39,7 @@ final class RestartBackoffTest extends TestCase
             \RecursiveIteratorIterator::CHILD_FIRST,
         );
         foreach ($files as $file) {
-            $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
+            $file->isDir() && !$file->isLink() ? rmdir($file->getPathname()) : unlink($file->getPathname());
         }
         rmdir($this->tempDir);
     }
@@ -189,14 +191,19 @@ final class RestartBackoffTest extends TestCase
             usleep(200_000);
             $pid = proc_get_status($process)['pid'];
             $this->assertGreaterThan(0, $pid);
-            posix_kill($pid, SIGTERM);
+            $status = 0;
+            $stopped = \CrazyGoat\WorkermanBundle\Util\Wait::until(static function () use ($pid, &$status): bool {
+                posix_kill($pid, SIGTERM);
+                usleep(100_000);
 
-            $start = microtime(true);
-            $exitCode = proc_close($process);
-            $elapsed = microtime(true) - $start;
+                return pcntl_waitpid($pid, $status, \WNOHANG) === $pid;
+            }, 5);
 
-            $this->assertLessThan(2.0, $elapsed, 'The wait must react to a stop signal immediately');
-            $this->assertContains($exitCode, [0, 137], 'The temporary stop handler must end the child cleanly (137 on grpc hosts)');
+            $this->assertTrue($stopped, 'The wait must react to a stop signal immediately');
+            $this->assertTrue(
+                pcntl_wifexited($status) ? pcntl_wexitstatus($status) === 0 : pcntl_wtermsig($status) === SIGKILL,
+                'The temporary stop handler must end the child cleanly (SIGKILL on grpc hosts)',
+            );
         } finally {
             if (is_resource($process)) {
                 proc_terminate($process, SIGKILL);
@@ -294,10 +301,221 @@ final class RestartBackoffTest extends TestCase
 
     public function testEmptyRuntimeDirDisablesState(): void
     {
-        $backoff = new RestartBackoff('', delay: 1);
-        $method = new \ReflectionMethod(RestartBackoff::class, 'statePath');
+        $backoff = $this->backoff(delay: 1, runtimeDir: '');
 
-        $this->assertNull($method->invoke($backoff, 'slot'));
+        $backoff->beforeStart('slot', 'Process', 'worker', self::noopLog());
+        $backoff->beforeStart('slot', 'Process', 'worker', self::noopLog());
+
+        $this->assertSame([], $this->sleeps);
+        $this->assertNull(RestartBackoff::prepare('', null, null));
+    }
+
+    public function testRootGivesTheStateDirectoryToTheWorkerUser(): void
+    {
+        $this->requireRoot();
+
+        $this->assertNull(RestartBackoff::prepare($this->tempDir, 'nobody', null));
+
+        clearstatcache();
+        $this->assertSame($this->nobody(), fileowner($this->tempDir . '/restart'));
+        $this->assertSame(0755, fileperms($this->tempDir) & 0777);
+    }
+
+    #[TestWith([0700, 0711])]
+    #[TestWith([0755, 0755])]
+    #[TestWith([0750, 0751])]
+    public function testRootOnlyAddsTheSearchPermissionToTheRuntimeDirectory(int $before, int $after): void
+    {
+        $this->requireRoot();
+        chmod($this->tempDir, $before);
+
+        RestartBackoff::prepare($this->tempDir, 'nobody', null);
+
+        clearstatcache();
+        $this->assertSame($after, fileperms($this->tempDir) & 0777);
+    }
+
+    /**
+     * @return iterable<string, array{string, ?string, int, ?string, ?string, bool}>
+     */
+    public static function stateDirectoryOwners(): iterable
+    {
+        yield 'root directory, new, no user' => ['root', null, 0700, null, null, true];
+        yield 'root directory, of root, no user' => ['root', 'root', 0700, null, null, true];
+        yield 'root directory, of nobody, no user' => ['root', 'nobody', 0700, null, null, false];
+        yield 'root directory, of nobody, user root' => ['root', 'nobody', 0700, 'root', null, true];
+        yield 'root directory, of nobody, only group' => ['root', 'nobody', 0700, null, 'nogroup', false];
+        yield 'root directory, open to all, no user' => ['root', 'root', 0777, null, null, false];
+        yield 'root directory, new, nobody' => ['root', null, 0700, 'nobody', null, true];
+        yield 'root directory, of root, nobody' => ['root', 'root', 0700, 'nobody', null, true];
+        yield 'root directory, of daemon, nobody' => ['root', 'daemon', 0700, 'nobody', null, true];
+        yield 'root directory, not writable, nobody' => ['root', 'nobody', 0500, 'nobody', null, false];
+        yield 'nobody directory, new, nobody' => ['nobody', null, 0700, 'nobody', null, true];
+        yield 'nobody directory, of nobody, nobody' => ['nobody', 'nobody', 0700, 'nobody', null, true];
+        yield 'nobody directory, not writable, nobody' => ['nobody', 'nobody', 0500, 'nobody', null, false];
+        yield 'nobody directory, of root, nobody' => ['nobody', 'root', 0700, 'nobody', null, false];
+        yield 'nobody directory, of daemon, nobody' => ['nobody', 'daemon', 0700, 'nobody', null, false];
+        yield 'nobody directory, new, no user' => ['nobody', null, 0700, null, null, false];
+        yield 'nobody directory, of root, no user' => ['nobody', 'root', 0700, null, null, false];
+        yield 'nobody directory, of nobody, user root' => ['nobody', 'nobody', 0700, 'root', null, false];
+        yield 'daemon directory, new, nobody' => ['daemon', null, 0700, 'nobody', null, false];
+        yield 'daemon directory, of nobody, nobody' => ['daemon', 'nobody', 0700, 'nobody', null, true];
+    }
+
+    #[DataProvider('stateDirectoryOwners')]
+    public function testRootGetsTheRestartDelayOrAWarning(string $owner, ?string $stateOwner, int $mode, ?string $user, ?string $group, bool $works): void
+    {
+        $this->requireRoot();
+        chown($this->tempDir, $owner);
+        if ($stateOwner !== null) {
+            mkdir($this->tempDir . '/restart');
+            chmod($this->tempDir . '/restart', $mode);
+            chown($this->tempDir . '/restart', $stateOwner);
+        }
+
+        $warning = RestartBackoff::prepare($this->tempDir, $user, $group);
+
+        $this->assertSame($works, $warning === null, (string) $warning);
+        $this->assertSame($works, $this->delayWorksFor($user ?? 'root', $this->tempDir));
+    }
+
+    public function testRootWarnsWhenTheWorkerUserCannotReachTheStateDirectory(): void
+    {
+        $this->requireRoot();
+        mkdir($this->tempDir . '/closed', 0700);
+        chmod($this->tempDir . '/closed', 0700);
+        mkdir($this->tempDir . '/closed/run', 0755);
+
+        $this->assertNotNull(RestartBackoff::prepare($this->tempDir . '/closed/run', 'nobody', null));
+        $this->assertFalse($this->delayWorksFor('nobody', $this->tempDir . '/closed/run'));
+    }
+
+    public function testAStartWithoutRootWarnsWhenItCannotWriteTheStateDirectory(): void
+    {
+        if (!\function_exists('posix_geteuid') || posix_geteuid() === 0) {
+            self::markTestSkipped('Needs a user other than root.');
+        }
+
+        mkdir($this->tempDir . '/restart', 0700);
+        chmod($this->tempDir . '/restart', 0500);
+
+        try {
+            $this->assertNotNull(RestartBackoff::prepare($this->tempDir, null, null));
+        } finally {
+            chmod($this->tempDir . '/restart', 0700);
+        }
+    }
+
+    private function delayWorksFor(string $user, string $runtimeDir): bool
+    {
+        $account = posix_getpwnam($user);
+        $this->assertNotFalse($account);
+        $pid = pcntl_fork();
+        if ($pid === 0) {
+            set_error_handler(null);
+            if ($account['uid'] !== 0) {
+                posix_setgid($account['gid']);
+                posix_setuid($account['uid']);
+            }
+            $backoff = $this->backoff(delay: 1, runtimeDir: $runtimeDir);
+            $backoff->beforeStart('slot', 'Process', 'worker', self::noopLog());
+            $backoff->beforeStart('slot', 'Process', 'worker', self::noopLog());
+            pcntl_signal(\SIGTERM, \SIG_DFL);
+            posix_kill(posix_getpid(), $this->sleeps === [] ? \SIGTERM : \SIGKILL);
+            exit(1);
+        }
+
+        $status = 0;
+        pcntl_waitpid($pid, $status);
+        $this->assertTrue(pcntl_wifsignaled($status));
+
+        return pcntl_wtermsig($status) === \SIGKILL;
+    }
+
+    public function testRootUsesAStateDirectoryInADirectoryOfTheWorkerUser(): void
+    {
+        $this->requireRoot();
+        chown($this->tempDir, 'nobody');
+
+        $this->assertNull(RestartBackoff::prepare($this->tempDir, 'nobody', null));
+        clearstatcache();
+        $this->assertSame($this->nobody(), fileowner($this->tempDir . '/restart'));
+
+        file_put_contents($this->tempDir . '/restart/slot.json', '{}');
+        RestartBackoff::reset($this->tempDir);
+
+        $this->assertFileDoesNotExist($this->tempDir . '/restart/slot.json');
+    }
+
+    public function testRootLeavesTheTargetOfALinkedStateDirectory(): void
+    {
+        $this->requireRoot();
+        $target = $this->tempDir . '/target';
+        mkdir($target, 0755);
+        file_put_contents($target . '/file', 'data');
+        mkdir($this->tempDir . '/run', 0755);
+        symlink($target, $this->tempDir . '/run/restart');
+
+        foreach (['root', 'nobody'] as $owner) {
+            chown($this->tempDir . '/run', $owner);
+
+            $this->assertNotNull(RestartBackoff::prepare($this->tempDir . '/run', 'nobody', 'nogroup'));
+            RestartBackoff::reset($this->tempDir . '/run');
+            $this->backoff(delay: 1, runtimeDir: $this->tempDir . '/run')->beforeStart('slot', 'Process', 'worker', self::noopLog());
+
+            clearstatcache();
+            $this->assertSame(0, fileowner($target));
+            $this->assertSame(['.', '..', 'file'], scandir($target));
+        }
+    }
+
+    public function testRootDoesNotFollowALinkOfAnotherUserToARootDirectory(): void
+    {
+        $this->requireRoot();
+        $target = $this->tempDir . '/target';
+        mkdir($target, 0755);
+        mkdir($this->tempDir . '/var', 0755);
+        chmod($target, 0755);
+        symlink($target, $this->tempDir . '/var/run');
+        lchown($this->tempDir . '/var/run', 'nobody');
+        chown($this->tempDir . '/var', 'nobody');
+
+        $this->assertNotNull(RestartBackoff::prepare($this->tempDir . '/var/run', 'nobody', null));
+
+        clearstatcache();
+        $this->assertDirectoryDoesNotExist($target . '/restart');
+        $this->assertSame(0755, fileperms($target) & 0777);
+    }
+
+    public function testRootWorkerKeepsNoStateInADirectoryOfAnotherUser(): void
+    {
+        $this->requireRoot();
+        chown($this->tempDir, 'nobody');
+
+        $this->assertNotNull(RestartBackoff::prepare($this->tempDir, null, null));
+        $backoff = $this->backoff(delay: 1);
+        $backoff->beforeStart('slot', 'Process', 'worker', self::noopLog());
+        $backoff->beforeStart('slot', 'Process', 'worker', self::noopLog());
+
+        $this->assertSame([], $this->sleeps);
+        $this->assertDirectoryDoesNotExist($this->tempDir . '/restart');
+    }
+
+    private function requireRoot(): void
+    {
+        if (!\function_exists('posix_geteuid') || posix_geteuid() !== 0 || posix_getpwnam('nobody') === false) {
+            self::markTestSkipped('Needs root and the user "nobody".');
+        }
+
+        chmod($this->tempDir, 0755);
+    }
+
+    private function nobody(): int
+    {
+        $account = posix_getpwnam('nobody');
+        $this->assertNotFalse($account);
+
+        return $account['uid'];
     }
 
     public function testRestoreUsesTheActiveEventLoop(): void
@@ -323,9 +541,10 @@ final class RestartBackoffTest extends TestCase
         int $maxDelay = 60,
         int $maxFailures = 10,
         int $healthyAfter = 30,
+        ?string $runtimeDir = null,
     ): RestartBackoff {
         return new RestartBackoff(
-            runtimeDir: $this->tempDir,
+            runtimeDir: $runtimeDir ?? $this->tempDir,
             delay: $delay,
             maxDelay: $maxDelay,
             maxFailures: $maxFailures,

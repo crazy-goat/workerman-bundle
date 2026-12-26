@@ -18,6 +18,7 @@ use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use CrazyGoat\WorkermanBundle\Worker\SslContext;
 use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
+use CrazyGoat\WorkermanBundle\Worker\WorkerAccount;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
@@ -132,6 +133,7 @@ final readonly class ServerManager
         }
 
         EventLoop::fromConfig($config['event_loop'] ?? null)->workermanClass();
+        WorkerAccount::assertUsable($config['user'] ?? null, $config['group'] ?? null);
 
         foreach (\is_array($config['servers'] ?? null) ? $config['servers'] : [] as $server) {
             $listen = \is_array($server) && \is_string($server['listen'] ?? null) ? $server['listen'] : null;

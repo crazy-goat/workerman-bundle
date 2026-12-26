@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
+use CrazyGoat\WorkermanBundle\Util\DirectoryTrust;
 use Workerman\Worker;
 
 final class UnixSocketWorker extends Worker
@@ -90,6 +91,7 @@ final class UnixSocketWorker extends Worker
         }
 
         $this->assertSocketAvailable();
+        $this->warnAboutChangeableDirectory();
         if (file_exists($this->path) && !unlink($this->path)) {
             throw new UnixSocketException(sprintf('Cannot remove the old Unix socket "%s".', $this->path));
         }
@@ -128,6 +130,23 @@ final class UnixSocketWorker extends Worker
                 'Cannot check if a server listens on the Unix socket "%s": %s. Remove the file if no server uses it.',
                 $this->path,
                 $error,
+            ));
+        }
+    }
+
+    private function warnAboutChangeableDirectory(): void
+    {
+        if (posix_geteuid() !== 0) {
+            return;
+        }
+
+        $changeable = DirectoryTrust::walk(\dirname($this->path))['changeable'];
+        if ($changeable !== null) {
+            self::log(sprintf(
+                '[WARN] A user other than root can change "%s", which is in the path of the Unix socket "%s". '
+                . 'Root removes and changes the socket there. Use a directory that only root can write.',
+                $changeable,
+                $this->path,
             ));
         }
     }

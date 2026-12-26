@@ -38,6 +38,7 @@ final class SchedulerWorker
         $this->worker->count = 1;
         $this->worker->reloadable = true;
         $this->worker->onWorkerStart = function () use ($kernelFactory, $schedulerConfig): void {
+            WorkerAccount::assertApplied($this->worker);
             $this->worker->log($this->worker->name . ' started');
 
             $this->installSigchldHandler();

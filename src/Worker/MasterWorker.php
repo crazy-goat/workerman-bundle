@@ -49,6 +49,11 @@ final class MasterWorker extends Worker
         return null;
     }
 
+    public static function masterPid(): int
+    {
+        return self::$masterPid;
+    }
+
     public static function signalHandler(int $signal, mixed ...$args): void
     {
         if (self::refusesReload($signal)) {

@@ -207,34 +207,36 @@ jobs:
       - name: Run root-only permission tests and reject skips
         run: |
           set -euo pipefail
-          filter='testLoadFromCacheRefusesGroupWritableCacheDirectoryOfForeignGroup|testLoadFromCacheRefusesCacheFileOwnedByAnotherUser|testLoadFromCacheProceedsWithWarningForForeignOwnedFileWhenTrustSet'
           php_bin="$(command -v php)"
-          output="$(sudo "$php_bin" vendor/bin/phpunit --no-coverage --filter="$filter" tests/ConfigLoaderTest.php 2>&1)" || {
-            printf '%s\n' "$output"
-            exit 1
-          }
-          printf '%s\n' "$output"
-          ssl_output="$(sudo "$php_bin" vendor/bin/phpunit --no-coverage --filter='testRoot' tests/Worker/SslContextTest.php 2>&1)" || {
-            printf '%s\n' "$ssl_output"
-            exit 1
-          }
-          printf '%s\n' "$ssl_output"
           # PHPUnit 10 prints "OK (3 tests, N assertions)" when clean and
           # "Tests: 3, Assertions: 0, Skipped: 3." when the tests skipped
           # (chgrp/chown failed). A skip here means the root leg lost its
           # privileges, which must fail the job rather than pass silently.
-          if grep -Eq 'some tests were skipped|Skipped: [1-9]' <<<"$output$ssl_output"; then
-            echo 'Root-only permission tests were skipped; the leg must run as root.' >&2
-            exit 1
-          fi
-          if ! grep -Eq 'OK \(3 tests|Tests: 3,' <<<"$output"; then
-            echo 'Expected exactly the three root-only cache permission tests to run.' >&2
-            exit 1
-          fi
-          if ! grep -Eq 'OK \(4 tests|Tests: 4,' <<<"$ssl_output"; then
-            echo 'Expected exactly the four root-only TLS file tests to run.' >&2
-            exit 1
-          fi
+          run_root_tests() {
+            local expected="$1" output
+            shift
+            output="$(sudo "$php_bin" vendor/bin/phpunit --no-coverage "$@" 2>&1)" || {
+              printf '%s\n' "$output"
+              exit 1
+            }
+            printf '%s\n' "$output"
+            if grep -Eq 'some tests were skipped|Skipped: [1-9]' <<<"$output"; then
+              echo 'Root-only permission tests were skipped; the leg must run as root.' >&2
+              exit 1
+            fi
+            if ! grep -Eq "OK \($expected tests?,|Tests: $expected," <<<"$output"; then
+              echo "Expected exactly $expected root-only tests from: $*" >&2
+              exit 1
+            fi
+          }
+          filter='testLoadFromCacheRefusesGroupWritableCacheDirectoryOfForeignGroup|testLoadFromCacheRefusesCacheFileOwnedByAnotherUser|testLoadFromCacheProceedsWithWarningForForeignOwnedFileWhenTrustSet'
+          run_root_tests 3 --filter="$filter" tests/ConfigLoaderTest.php
+          run_root_tests 4 --filter='testRoot' tests/Worker/SslContextTest.php
+          run_root_tests 29 --filter='testRoot' tests/Worker/RestartBackoffTest.php
+          run_root_tests 1 --filter='testRoot' tests/Util/DirectoryTrustTest.php
+          run_root_tests 2 --filter='testRoot' tests/Worker/UnixSocketWorkerTest.php
+          run_root_tests 11 --filter='testRoot' tests/Worker/WorkerAccountTest.php
+          run_root_tests 1 --filter='testRoot' tests/Worker/WorkerGroupOnlyStartTest.php
 
   benchmark:
     name: Benchmark

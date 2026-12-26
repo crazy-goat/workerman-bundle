@@ -111,6 +111,25 @@ The file holds the failure count, the last start time and whether the unhealthy 
 The master creates `restart/` before it forks the workers and gives it to the
 configured `user`/`group`, so the workers can write it after dropping privileges.
 
+When root starts the server, root uses the `restart/` directory only if no other user can redirect it:
+
+- In a PID directory that only root can change, root creates `restart/` and gives it to `user`/`group`.
+  No symlink of another user can be part of the path.
+- In a PID directory that another user can change, root creates `restart/` as the configured `user`.
+  `restart/` must belong to that user.
+
+The delay works only if the workers can use `restart/`:
+
+- Workers of a `user` other than root must be able to write it.
+- Workers of root need a `restart/` that root owns and that no other user can write.
+
+In all other cases the server runs without the restart delay. `start` and `restart` write a `[WARN]` line
+to the log that says why. This also applies to a start by a user other than root that cannot write
+`restart/`.
+
+With `user` or `group` set, the bundle adds the search permission (`x`) for the group and for others to the
+PID directory. It does not remove a permission.
+
 - The first start does not wait.
 - After one fast failure the next start waits `delay` seconds.
 - The wait doubles after each fast failure, up to `max_delay`.

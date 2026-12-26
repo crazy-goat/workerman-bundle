@@ -178,6 +178,7 @@ final readonly class ServerWorker
     private function workerStartHandler(KernelFactory $kernelFactory, array $serverConfig, int $connectionTimeout, int $keepaliveTimeout, ?ConnectionLimit $limit): \Closure
     {
         return function (Worker $worker) use ($connectionTimeout, $kernelFactory, $keepaliveTimeout, $serverConfig, $limit): void {
+            WorkerAccount::assertApplied($worker);
             Http::requestClass(Request::class);
             EarlyHints::configure($serverConfig['early_hints'] ?? false);
 
@@ -194,7 +195,7 @@ final readonly class ServerWorker
             );
 
             $worker->log(sprintf('%s "%s" started', $worker->name, $serverConfig['name']));
-            $kernel = $kernelFactory->bootKernel();
+            $kernel = $kernelFactory->bootKernel('web=1&worker=1');
 
             $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
             $this->applyMaxRequestsOverride($handler, $worker);

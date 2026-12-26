@@ -248,6 +248,43 @@ final class UnixSocketWorkerTest extends TestCase
         yield 'unknown group' => ['/run/app.sock', ['socket_group' => 'no-such-group-991'], 'socket_group'];
     }
 
+    public function testRootWarnsAboutASocketDirectoryOfAnotherUser(): void
+    {
+        $this->requireRoot();
+        \chown($this->dir, 'nobody');
+
+        self::assertStringContainsString(\sprintf('[WARN] A user other than root can change "%s"', $this->dir), $this->listenLog());
+    }
+
+    public function testRootDoesNotWarnAboutASocketDirectoryThatOnlyRootCanWrite(): void
+    {
+        $this->requireRoot();
+
+        self::assertStringNotContainsString('[WARN]', $this->listenLog());
+    }
+
+    private function requireRoot(): void
+    {
+        if (\posix_geteuid() !== 0 || \posix_getpwnam('nobody') === false) {
+            self::markTestSkipped('Needs root and the user "nobody".');
+        }
+    }
+
+    private function listenLog(): string
+    {
+        $log = $this->dir . '/workerman.log';
+        [$logFile, $daemonize] = [Worker::$logFile, Worker::$daemonize];
+        Worker::$logFile = $log;
+        Worker::$daemonize = true;
+        try {
+            $this->listen([]);
+        } finally {
+            [Worker::$logFile, Worker::$daemonize] = [$logFile, $daemonize];
+        }
+
+        return \is_file($log) ? (string) \file_get_contents($log) : '';
+    }
+
     /**
      * @param array{socket_mode?: string, socket_user?: string, socket_group?: int|string} $options
      */
