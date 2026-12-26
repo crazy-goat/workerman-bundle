@@ -229,7 +229,7 @@ final class PharRuntimeE2ETest extends TestCase
         try {
             $this->assertSucceeds(['workerman:server', 'start', '-d'], $env, $console);
             $this->assertServes();
-            self::assertStringContainsString('Probe server', $this->assertSucceeds(['workerman:server', 'status'], $env, $console));
+            $this->assertStatusShowsServer($env, $console);
             $this->assertSucceeds(['workerman:server', 'stop'], $env, $console);
         } finally {
             $this->phar(['workerman:server', 'stop'], $env, $console);
@@ -263,7 +263,7 @@ final class PharRuntimeE2ETest extends TestCase
         $this->assertServes();
         self::assertFileExists($this->dir . '/run/var/run/workerman.pid');
 
-        self::assertStringContainsString('Probe server', $this->assertSucceeds(['workerman:server', 'status']));
+        $this->assertStatusShowsServer();
         $this->assertSucceeds(['workerman:server', 'connections']);
         $this->assertSucceeds(['workerman:server', 'reload']);
         $this->assertServes();
@@ -398,6 +398,19 @@ final class PharRuntimeE2ETest extends TestCase
         }
 
         self::fail('The server does not answer: ' . @file_get_contents($this->dir . '/run/var/log/workerman.log'));
+    }
+
+    /**
+     * @param array<string, string> $env
+     */
+    private function assertStatusShowsServer(array $env = [], ?string $script = null): void
+    {
+        $output = '';
+        for ($attempt = 0; $attempt < 10 && !str_contains($output, 'Probe server'); ++$attempt) {
+            $output = $this->assertSucceeds(['workerman:server', 'status'], $env, $script);
+        }
+
+        self::assertStringContainsString('Probe server', $output);
     }
 
     private function freePort(): int
