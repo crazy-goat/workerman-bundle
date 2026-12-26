@@ -78,12 +78,31 @@ final class ProxyProtocol
         }
 
         foreach (\is_array($config['trusted_sources'] ?? null) ? $config['trusted_sources'] : [] as $source) {
-            if (\is_string($source) && str_ends_with($source, '/0')) {
-                $warnings[] = sprintf('[WARN] The server "%s" has "%s" in "proxy_protocol.trusted_sources": every client of this address family can choose its own address.', $serverName, $source);
+            if (self::isVeryWide($source)) {
+                $warnings[] = sprintf('[WARN] The server "%s" has the very wide range "%s" in "proxy_protocol.trusted_sources": each client in this range can choose its own address.', $serverName, $source);
             }
         }
 
         return $warnings;
+    }
+
+    /**
+     * @phpstan-assert-if-true string $source
+     */
+    private static function isVeryWide(mixed $source): bool
+    {
+        if (!self::isAddressOrRange($source) || !str_contains($source, '/')) {
+            return false;
+        }
+
+        [$ip, $prefix] = explode('/', $source);
+        if (!str_contains($ip, ':')) {
+            return (int) $prefix < 8;
+        }
+
+        $canHoldIpv4 = str_starts_with((string) inet_pton($ip), str_repeat("\0", 10));
+
+        return (int) $prefix < ($canHoldIpv4 ? 96 + 8 : 7);
     }
 
     public function accept(TcpConnection $connection): void

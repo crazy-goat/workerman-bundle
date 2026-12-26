@@ -377,7 +377,7 @@ final class HttpsBehindLoadBalancer
 }
 ```
 
-The listener applies to all servers of the application. If another server takes plain HTTP, check `SERVER_PORT` in the listener.
+The listener applies to all servers of the application. If another server takes plain HTTP, its requests get `HTTPS` too. In this case, check `SERVER_PORT` in the listener.
 
 - If the load balancer is an HTTP proxy that sets `X-Forwarded-*`, do not use `proxy_protocol`. Use [trusted proxies](reverse-proxy.md#trusted-proxies).
 
@@ -388,7 +388,7 @@ The listener applies to all servers of the application. If another server takes 
 - The server closes a connection at once, without an HTTP answer, when the peer is not trusted or the header is wrong or missing. It writes at most one warning in 10 seconds per worker to the log, with the number of the other closed connections.
 - A connection that waits for its header uses a slot of [`max_connections`](#connection-limit). A load balancer sends the header directly after the connect, so only a host in `trusted_sources` can leave it unfinished.
 - `connection_timeout` starts when the server accepts the connection, so it closes a connection with an incomplete header. With `connection_timeout: 0`, such a connection can stay open without limit. Do not use `proxy_protocol` with `connection_timeout: 0`; `start` and `restart` write a warning to the log file.
-- A range with the prefix `0` (`0.0.0.0/0` or `::/0`) is allowed, but each client of that address family can then choose its address. `start` and `restart` write a warning to the log file.
+- A very wide range (for example `0.0.0.0/0`, `::/0` or `::ffff:0.0.0.0/96`) is allowed, but each client in it can then choose its address. `start` and `restart` write a warning to the log file.
 - A version 2 header can have at most 4096 bytes after its first 16 bytes. The bundle skips the TLV fields, and does not check their checksum.
 
 ## Files and streamed responses

@@ -230,6 +230,7 @@ final class ProxyProtocolE2ETest extends TestCase
 
     public function testTheConnectionsCommandShowsTheClientAddress(): void
     {
+        $this->connectionTimeout = 0;
         $this->start();
         $client = $this->connect();
         $this->write($client, self::V1 . self::REQUEST);
@@ -248,6 +249,7 @@ final class ProxyProtocolE2ETest extends TestCase
         \proc_close($process);
 
         self::assertStringContainsString('203.0.113.7:51234', $output);
+        self::assertSame(1, \substr_count((string) \file_get_contents($this->dir . '/workerman.log'), 'with "connection_timeout: 0"'), 'Only the start warns');
     }
 
     public function testAGracefulStopEndsWhenAHeaderIsUnfinished(): void

@@ -117,5 +117,11 @@ final class ProxyProtocolTest extends TestCase
         self::assertCount(2, $open);
         self::assertStringContainsString('"0.0.0.0/0"', $open[0]);
         self::assertStringContainsString('"::/0"', $open[1]);
+
+        foreach (['0.0.0.0/1', '::/1', '::ffff:0.0.0.0/96', '::/64', '8000::/1'] as $range) {
+            self::assertCount(1, $warnings(['enabled' => true, 'trusted_sources' => [$range]], 120), $range);
+        }
+        $private = ['10.0.0.0/8', '172.16.0.0/12', 'fc00::/7', '2001:db8::/32', '::1', '::1/128', '::ffff:10.0.0.0/104', '0.0.0.0', 5];
+        self::assertSame([], $warnings(['enabled' => true, 'trusted_sources' => $private], 120));
     }
 }

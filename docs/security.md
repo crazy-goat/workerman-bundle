@@ -279,7 +279,7 @@ The [`proxy_protocol`](http-server.md#proxy-protocol) option takes the client ad
 Each host in `trusted_sources` can thus claim any client address, and the application, its rate limits and its allow lists believe it.
 List only your load balancers, and block all other hosts with a firewall too.
 The server checks the peer before it reads a byte, and reads the header only at the start of a connection.
-A range with the prefix `0` (`0.0.0.0/0` or `::/0`) is allowed and only logs a warning at start: each client of that address family can then choose its address.
+A very wide range (for example `0.0.0.0/0`, `::/0` or `::ffff:0.0.0.0/96`) is allowed and only logs a warning at `start` and `restart`: each client in it can then choose its address.
 A connection that waits for its header uses a `max_connections` slot, and `connection_timeout` ends it.
 With `connection_timeout: 0` it can stay open without limit, so do not combine `proxy_protocol` with it.
 Do not set `trusted_proxies: REMOTE_ADDR` on such a server: `REMOTE_ADDR` is the address of the client, so this trusts the `X-Forwarded-*` headers of each client.
