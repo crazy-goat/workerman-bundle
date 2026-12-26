@@ -6,6 +6,8 @@ namespace CrazyGoat\WorkermanBundle\Http;
 
 use CrazyGoat\WorkermanBundle\Exception\ClientInputExceptionInterface;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\FileCleanupState;
+use CrazyGoat\WorkermanBundle\Integration\SentryRequestScope;
+use CrazyGoat\WorkermanBundle\Middleware\DoctrineConnectionMiddleware;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
 use CrazyGoat\WorkermanBundle\Middleware\SymfonyController;
@@ -34,6 +36,8 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         private readonly SymfonyController         $controller,
         private RebootStrategyInterface            $rebootStrategy,
         private readonly ?LoggerInterface          $logger = null,
+        private readonly ?DoctrineConnectionMiddleware $doctrine = null,
+        private readonly ?SentryRequestScope       $sentry = null,
     ) {
     }
 
@@ -91,6 +95,9 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         $middlewares = $this->middlewares;
         if ($this->staticFilesMiddleware instanceof StaticFilesMiddleware) {
             $middlewares[] = $this->staticFilesMiddleware;
+        }
+        if ($this->doctrine instanceof DoctrineConnectionMiddleware) {
+            array_unshift($middlewares, $this->doctrine);
         }
 
         $this->pipeline = fn(Request $request, callable $controller): Http\Response
@@ -195,6 +202,25 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
     public function __invoke(TcpConnection $connection, Request $request): void
     {
+        $this->sentry?->begin();
+
+        try {
+            $this->handle($connection, $request);
+        } finally {
+            $this->sentry?->end();
+        }
+
+        if ($this->shouldCloseConnection($request)) {
+            $connection->close();
+        }
+
+        if ($this->rebootStrategy->shouldReboot()) {
+            Utils::reload();
+        }
+    }
+
+    private function handle(TcpConnection $connection, Request $request): void
+    {
         $this->accessLog?->begin($connection);
         $connection->headers = [];
         $controllerCall = fn(Request $input): Http\Response => ($this->controller)($input, $connection);
@@ -221,13 +247,5 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
         $this->accessLog?->write($connection, $request);
         $this->doTerminate();
-
-        if ($this->shouldCloseConnection($request)) {
-            $connection->close();
-        }
-
-        if ($this->rebootStrategy->shouldReboot()) {
-            Utils::reload();
-        }
     }
 }

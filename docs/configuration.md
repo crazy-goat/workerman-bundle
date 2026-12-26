@@ -175,6 +175,77 @@ workerman:
 The services are built by a listener of [`WorkerStartedEvent`](events.md#http-worker-events) with priority `1024`.
 So your listeners with a lower priority run after it.
 
+## integrations
+
+Both integrations are on by default. The bundle adds one only when its library bundle is in your application.
+Without it, the option does nothing.
+
+```yaml
+workerman:
+    integrations:
+        doctrine:
+            enabled: true
+            check_interval: 30
+        sentry: true
+```
+
+| Key | Type | Default | What it does |
+|-----|------|---------|--------------|
+| `integrations.doctrine.enabled` | bool | `true` | Turns the [Doctrine](#doctrine) integration on. `doctrine: false` is the short form to turn it off. |
+| `integrations.doctrine.check_interval` | int, seconds, minimum 0 | `30` | How old the last check of the connections must be before the next one. `0` checks before each request. |
+| `integrations.sentry` | bool | `true` | Turns the [Sentry](#sentry) integration on. |
+
+### Doctrine
+
+Needs `doctrine/doctrine-bundle`. It works on every DBAL connection of the application.
+
+DoctrineBundle already does these things, and the bundle does not repeat them:
+
+- After each request, it clears each entity manager. It resets a closed entity manager, so the next request can use it.
+- Its option `doctrine.dbal.idle_connection_ttl` (default 600 seconds) closes a connection that was opened too long ago, before a request.
+
+The bundle adds a middleware, which is always the first one:
+
+- It rolls back each transaction that is still open after the response and `kernel.terminate`, or at the latest before the next request starts. It writes a warning to the log. So the next request never sees the transaction. A streamed response sends its body before this step.
+- If the rollback fails, it closes the connection. Doctrine opens it again for the next query.
+- Before a request, it checks each open connection with one query (`SELECT 1` on most databases). It closes a dead connection.
+
+The check is not done before every request. It is done when the last check is `check_interval` seconds old or more,
+and before the request that follows an exception or a `5xx` response.
+Each check is one database round trip for each open connection of the worker.
+
+A connection that dies between two checks can still fail one request.
+Set `check_interval: 0` to check before every request, if this is not acceptable.
+
+With the DBAL option `auto_commit: false`, a transaction is always open. The bundle then rolls back after each request that used the connection.
+
+The rollback needs a worker that handles one request at a time. All values of [`event_loop`](#event-loop) do this. If you set a Fiber event loop yourself, turn this integration off.
+
+A transaction that you start with plain SQL (`executeStatement('BEGIN')`) or on the PDO object is not seen.
+
+The middleware and the rollback are for HTTP requests only:
+
+- **Messenger consumers** ([messenger.md](messenger.md)) reset the entity managers after each message (DoctrineBundle does this). Messenger has the bus middlewares `doctrine_ping_connection`, `doctrine_close_connection` and `doctrine_transaction` for the connections.
+- **Scheduler tasks** run in a new child process each time. Nothing stays for the next run.
+- **Supervised processes** run one method for a long time. Check or close the connection in your method.
+
+### Sentry
+
+Needs `sentry/sentry-symfony`.
+
+Version 5.12 or newer already starts a new Sentry context for each request at `kernel.request` and ends it after `kernel.terminate`.
+So the user, the tags and the breadcrumbs of a controller do not reach the next request.
+
+The bundle adds what is outside that window:
+
+- It pushes a new scope before the request and pops it after the last step of the request. This covers data that a Workerman middleware or a late `kernel.terminate` listener sets. `sentry-symfony` 5 needs this: with `sentry: false`, such data can reach the next request. Version 6 separates the requests without it.
+- When an HTTP worker stops or reloads, it flushes the Sentry client.
+
+With `sentry/sentry` 5, the Sentry context of the controller starts empty: data that a Workerman middleware sets on the scope is not in the events of the controller.
+Set data for all events on the global scope.
+
+For Messenger consumers, `sentry-symfony` has its own option `sentry.messenger`. For scheduler tasks and supervised processes, the bundle adds nothing.
+
 ## messenger
 
 Each item of this list runs `messenger:consume` in its own processes.
