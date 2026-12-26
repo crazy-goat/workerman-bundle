@@ -167,10 +167,28 @@ workerman:
 - A service that throws is written as an `[ERROR]` line to the Workerman log file. The worker builds the other services and answers requests. A request that needs the broken service fails as usual.
 - The worker only creates each service. A lazy service, or work that a service does later (for example, the router loads its routes), is not done.
 - All workers build the services at the same time. If a service opens a database connection in its constructor, check the connection limit of the database.
-- Scheduler and supervisor processes do not use this option.
+- Scheduler, supervisor and Messenger processes do not use this option.
 
 The services are built by a listener of [`WorkerStartedEvent`](events.md#http-worker-events) with priority `1024`.
 So your listeners with a lower priority run after it.
+
+## messenger
+
+Each item of this list runs `messenger:consume` in its own processes.
+See [messenger.md](messenger.md) for the behaviour.
+It needs `symfony/messenger`.
+
+| Key | Type | Default | What it does |
+|-----|------|---------|--------------|
+| `messenger[].transports` | list of strings | required | The transport names, in the order of priority. |
+| `messenger[].processes` | int, minimum 0 | `1` | The number of processes. |
+| `messenger[].limit` | int or null, minimum 1 | `null` | The process ends after this number of messages, then it starts again. |
+| `messenger[].memory_limit` | int or string or null | `null` | Bytes, or a value like `128M`. |
+| `messenger[].time_limit` | int or null, seconds, minimum 1 | `null` | The process ends after this time, then it starts again. |
+| `messenger[].failure_limit` | int or null, minimum 1 | `null` | The process ends after this number of failed messages. |
+| `messenger[].sleep` | int or null, seconds, minimum 0 | `null` | The wait when the transports are empty. `null` means the default of Messenger (1). |
+| `messenger[].bus` | string or null | `null` | The bus for the received messages. |
+| `messenger[].queues` | list of strings | `[]` | Consume only from these queues. |
 
 ## restart
 

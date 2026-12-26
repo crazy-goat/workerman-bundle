@@ -229,6 +229,8 @@ Long-running processes are configured with the `#[AsProcess]` attribute or with 
 The bundle starts them again when they end.
 See [docs/supervisor.md](docs/supervisor.md) for the parameters, the restart rules and errors.
 
+For Symfony Messenger you do not write a process. The `workerman.messenger` block runs the consumers, see [docs/messenger.md](docs/messenger.md).
+
 ## Packaging (experimental)
 
 > **⚠️ Experimental:** PHAR and standalone binary packaging are new features. The API may change in future releases.

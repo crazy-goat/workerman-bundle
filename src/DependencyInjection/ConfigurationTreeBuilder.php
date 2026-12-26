@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
+use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
@@ -26,6 +27,7 @@ final readonly class ConfigurationTreeBuilder
         $this->configureWarmNode($children);
         $this->configureRestartNode($children);
         $this->configureServersNode($children);
+        $this->configureMessengerNode($children);
         $this->configureReloadStrategyNode($children);
         $this->configureXSendfileNode($children);
         $this->configureBuildNode($children);
@@ -208,6 +210,69 @@ final readonly class ConfigurationTreeBuilder
                         ->min(0)
                         ->defaultValue(30)
                         ->end()
+                ->end()
+            ->end();
+    }
+
+    private function configureMessengerNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('messenger')
+                ->info('Symfony Messenger consumers. Each item starts its own processes, which run "messenger:consume". Needs symfony/messenger.')
+                ->arrayPrototype()
+                    ->beforeNormalization()
+                        ->ifArray()
+                        ->then($this->withoutNullValues(...))
+                        ->end()
+                    ->children()
+                        ->arrayNode('transports')
+                            ->info('Transport names from framework.messenger.transports, in order of priority.')
+                            ->isRequired()
+                            ->requiresAtLeastOneElement()
+                            ->scalarPrototype()->cannotBeEmpty()->end()
+                            ->end()
+                        ->integerNode('processes')
+                            ->info('Number of consumer processes. 0 starts none.')
+                            ->min(0)
+                            ->defaultValue(1)
+                            ->end()
+                        ->integerNode('limit')
+                            ->info('Like --limit: the process ends after this number of messages, then it starts again.')
+                            ->min(1)
+                            ->defaultNull()
+                            ->end()
+                        ->scalarNode('memory_limit')
+                            ->info('Like --memory-limit: a number of bytes or a value like "128M".')
+                            ->defaultNull()
+                            ->validate()
+                                ->ifTrue(static fn(mixed $value): bool => $value !== '' && !ConsumerConfig::isMemoryLimit($value))
+                                ->thenInvalid('Invalid "memory_limit" value %s. Use a number of bytes or a value like "128M".')
+                                ->end()
+                            ->end()
+                        ->integerNode('time_limit')
+                            ->info('Like --time-limit: seconds after which the process ends, then it starts again.')
+                            ->min(1)
+                            ->defaultNull()
+                            ->end()
+                        ->integerNode('failure_limit')
+                            ->info('Like --failure-limit: the process ends after this number of failed messages.')
+                            ->min(1)
+                            ->defaultNull()
+                            ->end()
+                        ->integerNode('sleep')
+                            ->info('Like --sleep: seconds to wait when the transports are empty. Default of Messenger: 1.')
+                            ->min(0)
+                            ->defaultNull()
+                            ->end()
+                        ->scalarNode('bus')
+                            ->info('Like --bus: the bus for the received messages.')
+                            ->defaultNull()
+                            ->end()
+                        ->arrayNode('queues')
+                            ->info('Like --queues: consume only from these queues of the transports.')
+                            ->scalarPrototype()->end()
+                            ->end()
+                    ->end()
                 ->end()
             ->end();
     }
