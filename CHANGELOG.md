@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Each HTTP response now gets only the headers of its own request. The bundle sends a copy of the response object, so a middleware can return the same object for many requests. Headers that stay on a connection after a request, for example from the native Workerman session, are removed before the next request (#9999)
+
 ### Changed
 
 - `file_monitor` now watches `.env`, `.env.local`, `.env.local.php`, `.env.<environment>` and `.env.<environment>.local` by default, and in debug mode each worker reads the `.env` files again when it starts. So a reload makes a new value visible. See [UPGRADE.md](UPGRADE.md#file_monitor-watches-the-env-files) (#1011)
