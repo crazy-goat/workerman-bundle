@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Fixtures\State;
 
+use Symfony\Contracts\Service\Attribute\Required;
+
 final class CartCalculator extends CountingBase
 {
     use RemembersTenant;
@@ -18,6 +20,11 @@ final class CartCalculator extends CountingBase
     /** @var list<object> */
     private array $setterOnly = [];
     private static int $calls = 0;
+    private int $total = 0;
+    private string $log = '';
+    private string $label;
+    /** @var list<int> */
+    private array $untouched = [];
 
     public function __construct(private ?\Countable $dependency = null, public readonly ?object $other = null)
     {
@@ -30,6 +37,22 @@ final class CartCalculator extends CountingBase
         $this->items[$this->key($item)] = $item;
         ++self::$calls;
         $this->lazy ??= new \stdClass();
+    }
+
+    public function totals(Sorter $sorter): string
+    {
+        ++$this->total;
+        $this->total += 2;
+        $this->log .= 'counted';
+        $sorter->sort($this->untouched);
+
+        return $this->total . $this->log . $this->label . \count($this->untouched);
+    }
+
+    #[Required]
+    public function setLabel(): void
+    {
+        $this->label = 'cart';
     }
 
     public function discount(string $code): bool

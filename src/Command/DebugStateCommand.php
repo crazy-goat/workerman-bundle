@@ -16,14 +16,17 @@ use Symfony\Contracts\Service\ResetInterface;
 #[AsCommand(name: 'workerman:debug:state', description: 'List the services that can keep state between requests')]
 final class DebugStateCommand extends Command
 {
+    private readonly MutablePropertyFinder $finder;
+
     /**
      * @param list<array{string, string, list<string>}> $services
      */
     public function __construct(
-        private readonly array $services = [],
-        private readonly MutablePropertyFinder $finder = new MutablePropertyFinder(),
+        private readonly array $services,
+        string $projectDir,
     ) {
         parent::__construct();
+        $this->finder = new MutablePropertyFinder($projectDir);
     }
 
     protected function configure(): void
@@ -41,9 +44,12 @@ final class DebugStateCommand extends Command
         $includeVendor = (bool) $input->getOption('vendor');
 
         $rows = [];
+        $unreadable = [];
         foreach ($this->services as [$id, $class, $setupMethods]) {
             $properties = \str_starts_with($class, $prefix) ? $this->mutableProperties($class, $setupMethods, $includeVendor) : [];
-            if ($properties !== []) {
+            if ($properties === null) {
+                $unreadable[$class] = true;
+            } elseif ($properties !== []) {
                 $rows[] = [$id, $class, '$' . \implode(', $', $properties)];
             }
         }
@@ -54,10 +60,15 @@ final class DebugStateCommand extends Command
             $io->table(['Service', 'Class', 'Mutable properties'], $rows);
         }
 
+        if ($unreadable !== []) {
+            $io->warning(\sprintf('%d classes could not be read, so they are not in the list.', \count($unreadable)));
+        }
+
         $io->note([
             'These are hints, not errors. A cache that does not depend on the request is safe.',
             'The command reads source code. It reports a property only if a method of the class writes it directly after the construction.',
             'It cannot see: changes inside an object ($this->items->add()), static properties and variables, global state, writes from another class or through a reference, "??=", services that are not shared, and objects that are not services.',
+            'It also misses writes in property hooks, "$this->$name", "foreach (... as &$item)" and writes through "$that = $this".',
             $includeVendor ? 'Classes in vendor/ are included.' : 'Classes in vendor/ are skipped. Use --vendor to read them.',
         ]);
 
@@ -66,13 +77,13 @@ final class DebugStateCommand extends Command
 
     /**
      * @param list<string> $setupMethods
-     * @return list<string>
+     * @return list<string>|null
      */
-    private function mutableProperties(string $class, array $setupMethods, bool $includeVendor): array
+    private function mutableProperties(string $class, array $setupMethods, bool $includeVendor): ?array
     {
         try {
             if (!\class_exists($class)) {
-                return [];
+                return \str_contains($class, '\\') && !\interface_exists($class) && !\trait_exists($class) ? null : [];
             }
 
             $reflection = new \ReflectionClass($class);
@@ -82,7 +93,7 @@ final class DebugStateCommand extends Command
 
             return $this->finder->find($reflection, $setupMethods, $includeVendor);
         } catch (\Error | \ReflectionException) {
-            return [];
+            return null;
         }
     }
 }

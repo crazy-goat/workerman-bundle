@@ -251,10 +251,15 @@ The command cannot see all state. It does not report these cases:
 
 * a change inside an object, for example `$this->items->add($item)` or `$this->storage->attach($object)`
 * a write from another class, through a reference, or through `[$this->a] = $values`
+* a write in a property hook (PHP 8.4), for example `set { $this->x = $value; }`
+* a dynamic property name, for example `$this->$name = $value`
+* a change in `foreach ($this->items as &$item)`
+* a write through a copy of `$this`, for example `$that = $this; $that->x = 1;`
 * a lazy value or a memo with `??=`
 * static properties, static variables and global variables
 * services that are not shared, and objects that are not services
 
+The command counts the classes that it cannot load, and prints the number.
 An empty list does not prove that the application has no state leak.
 
 ## `workerman:build:phar`

@@ -9,13 +9,21 @@ use Symfony\Contracts\Service\Attribute\Required;
 /**
  * @internal
  */
-final class MutablePropertyFinder
+final readonly class MutablePropertyFinder
 {
     private const SETUP_METHODS = ['__construct', '__destruct', '__clone', '__unserialize', '__wakeup'];
 
     private const WRITE_OPERATORS = ['=', '+=', '-=', '*=', '/=', '.=', '%=', '&=', '|=', '^=', '<<=', '>>=', '**=', '++', '--'];
 
     private const BY_REFERENCE_CALLS = ['unset', 'array_push', 'array_pop', 'array_shift', 'array_unshift', 'array_splice', 'sort', 'rsort', 'usort', 'uasort', 'uksort', 'asort', 'arsort', 'ksort', 'krsort', 'shuffle'];
+
+    private string $vendorDir;
+
+    public function __construct(string $projectDir)
+    {
+        $realDir = \realpath($projectDir);
+        $this->vendorDir = \rtrim(\str_replace('\\', '/', $realDir === false ? $projectDir : $realDir), '/') . '/vendor/';
+    }
 
     /**
      * @param \ReflectionClass<object> $class
@@ -55,7 +63,7 @@ final class MutablePropertyFinder
     {
         $file = $class->getFileName();
 
-        return $file === false || \str_contains(\str_replace('\\', '/', $file), '/vendor/');
+        return $file === false || \str_starts_with(\str_replace('\\', '/', $file), $this->vendorDir);
     }
 
     /**
@@ -102,7 +110,8 @@ final class MutablePropertyFinder
 
         $operator = ($tokens[$next] ?? null)->text ?? '';
         $before = ($tokens[$i - 1] ?? null)->text ?? '';
-        $call = $before === '(' ? \strtolower(\ltrim(($tokens[$i - 2] ?? null)->text ?? '', '\\')) : '';
+        $isMethod = isset($tokens[$i - 3]) && $tokens[$i - 3]->is([\T_OBJECT_OPERATOR, \T_NULLSAFE_OBJECT_OPERATOR, \T_DOUBLE_COLON]);
+        $call = $before === '(' && !$isMethod ? \strtolower(\ltrim(($tokens[$i - 2] ?? null)->text ?? '', '\\')) : '';
 
         return \in_array($operator, self::WRITE_OPERATORS, true)
             || $before === '++'

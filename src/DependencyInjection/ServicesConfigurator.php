@@ -206,6 +206,7 @@ final readonly class ServicesConfigurator
         if ($container->getParameter('kernel.debug') === true) {
             $container
                 ->register(DebugStateCommand::class)
+                ->setArguments([[], $container->getParameter('kernel.project_dir')])
                 ->addTag('console.command')
             ;
         }
