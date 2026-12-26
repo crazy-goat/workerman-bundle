@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `StaticFilesMiddleware` now checks a cached path again before each answer, so the symlink rules also apply to a cached file (#1109)
+- With `$followSymlinks: true`, the target of a pre-compressed file that is a symlink must now pass the list of blocked files and `$allowedExtensions` (#1109)
+- **Breaking**: `workerman:build:phar` now stops when an `exclude_patterns` entry fails with a PCRE error, for example at the backtrack limit. Before, the file went into the PHAR. The check for nested quantifiers now also reads the groups after `(?<=` and `(?<!`. See [UPGRADE.md](UPGRADE.md#exclude_patterns-that-fail-now-stop-the-build) (#1110)
+
+### Fixed
+
+- `StaticFilesMiddleware` now serves a pre-compressed file when the plain file passed `$allowedExtensions`. `br` and `gz` are not necessary in the list (#1231)
+
 ## [0.36.0] - 2026-12-26
 
 ### Added

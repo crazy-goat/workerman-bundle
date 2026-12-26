@@ -24,6 +24,18 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.37
+
+### `exclude_patterns` that fail now stop the build
+
+`workerman:build:phar` now stops with an error that names the pattern and the path when PCRE cannot finish a match. Before, the build continued and put the file into the PHAR.
+
+The check for nested quantifiers now also refuses a pattern such as `(?<=x)(a+)+`.
+
+**Migration:** rewrite the pattern. See [build-packaging.md](docs/build-packaging.md#exclude_patterns-regex-defence-issue-334) ([#1110](https://github.com/crazy-goat/workerman-bundle/issues/1110)).
+
+---
+
 ## Upgrading to 0.35
 
 ### File permissions of the files of the server
