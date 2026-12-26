@@ -23,7 +23,7 @@ final readonly class FileMonitorWorker
         int $pollingInterval = FileMonitorWatcher::DEFAULT_POLLING_INTERVAL,
         int $maxFilesPerTick = FileMonitorWatcher::DEFAULT_MAX_FILES_PER_TICK,
     ) {
-        $worker = new Worker();
+        $worker = new MasterWorker();
         $worker->name = self::PROCESS_TITLE;
         $worker->user = $user ?? '';
         $worker->group = $group ?? '';

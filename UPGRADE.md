@@ -26,6 +26,73 @@ forward-looking view; past migrations live in the sections below.
 
 ## Upgrading to 0.35
 
+### File permissions of the files of the server
+
+The server no longer makes the PID, status, log and stdout files world-writable.
+A tool that writes to one of them as a different user now needs its own permission.
+
+A file from an earlier start can keep `root` as its owner.
+The server removes the write permission of other users, and it copies the file when the account that writes cannot open it.
+To get new files, stop the server and delete the old ones.
+
+When `root` starts the server and it cannot use the PID, log or stdout file, `start` and `restart` now stop with an error.
+The message names the file. See [security.md](docs/security.md#root-start-and-runtime-files).
+
+### New ETag values for static files
+
+The `ETag` of a static file now uses a hash of the file path that is keyed with `kernel.secret`.
+Each value changes once after the upgrade. A client that sends an old value downloads the file again.
+
+Do these checks:
+
+1. Set `APP_SECRET` (`framework.secret`) to a long random value in production.
+   The Symfony recipes for 7.2 and later leave `APP_SECRET` empty in `.env` and set it only for development.
+   With an empty secret, the hash has no key, so a client can test a guess of the path.
+2. Give all servers that serve the same files the same secret.
+3. After you change the secret, expect new `ETag` values.
+
+### The client address has no brackets
+
+Before, `REMOTE_ADDR` of an IPv6 client was `[2001:db8::1]`.
+An IPv4 client of a `[::]` listener was `[::ffff:192.0.2.1]`.
+Now the values are `2001:db8::1` and `192.0.2.1`.
+`$request->connection->getRemoteIp()` returns the same values.
+`getRemoteAddress()` of the connection returns `address:port` without brackets, as with `proxy_protocol`.
+A `proxy_protocol` header with an IPv4-mapped address also gives the plain IPv4 address.
+
+Check that each `trusted_proxies` entry covers only the proxies that you use.
+IPv6 and IPv4-mapped peers now match the same entries, so a broad range can match more clients than before.
+
+Check your application in these cases:
+
+- It removes the brackets itself. The code can stay.
+- A list or a log rule contains the old form, with brackets or with `::ffff:`. Write the plain address instead.
+- `trusted_proxies` contains an IPv6 proxy, `127.0.0.1` behind a `[::]` listener, or `REMOTE_ADDR`.
+  Before, Symfony did not trust such a peer. Now it does, and it reads the `X-Forwarded-*` headers of that peer.
+
+### Runtime files in a directory that another user can change
+
+This applies only when `root` starts the server.
+It applies to the PID, fingerprint, stdout, log and status files.
+When a user other than `root` can change the directory of one of these files, the server now writes it with the rights of that user.
+Before, it wrote the file with the rights of `root`.
+
+The usual layout, with `var/` owned by the `user` from the config, needs no change.
+On the first start:
+
+- The files get the owner of the account that writes them.
+- The server replaces a file that `root` made before, and that the account cannot write, with a copy.
+- A `var/run` or `var/log` directory that `root` owns inside a `var/` of the `user` gets that user as its owner.
+
+Check your deployment in these cases:
+
+- A runtime file is a symlink to a file that only `root` can write, and the `user` can change the directory.
+  The server removes the symlink, or stops with an error when `root` owns the symlink.
+- A parent of the directory has no `x` permission for the account. The server cannot write the file.
+- A symlink of another user leads to a directory that only `root` can change. Run `chown -h root:root` on the symlink.
+
+See [security.md](docs/security.md#root-start-and-runtime-files).
+
 ### Doctrine transactions end with the request
 
 This applies to applications with `doctrine/doctrine-bundle`.
@@ -43,6 +110,8 @@ workerman:
 ```
 
 See [docs/configuration.md#doctrine](docs/configuration.md#doctrine).
+
+---
 
 ## Upgrading to 0.34
 
@@ -687,7 +756,7 @@ use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 | Before                          | After                                                |
 |---------------------------------|------------------------------------------------------|
 | `\InvalidArgumentException`     | `FileUploadValidationException`, `InvalidTriggerException`, `InvalidCronExpressionException`, `InvalidMiddlewareException`, `StaticFileMiddlewareException`, `MalformedRequestException`, `InvalidCacheWarmupTimeoutException` |
-| `\RuntimeException`             | `KernelCreationException`, `InvalidCacheDirectoryException`, `CacheWarmupException`, `SfxExtractionException`, `UnsupportedListenSchemeException`, `InvalidStaticRootException`  |
+| `\RuntimeException`             | `KernelCreationException`, `InvalidCacheDirectoryException`, `CacheWarmupException`, `SfxExtractionException`, `UnsupportedListenSchemeException`, `InvalidStaticRootException`, `UnusableRuntimePathException`  |
 | `\LogicException`               | `InvalidCronExpressionException` (extends `\InvalidArgumentException`) |
 
 **Exception hierarchy:**
@@ -709,7 +778,8 @@ WorkermanExceptionInterface
 │   │   ├── KernelCreationException
 │   │   ├── InvalidCacheDirectoryException
 │   │   ├── CacheWarmupException
-│   │   └── InvalidStaticRootException
+│   │   ├── InvalidStaticRootException
+│   │   └── UnusableRuntimePathException
 │   └── UnsupportedListenSchemeException
 ├── SfxExtractionException (extends \RuntimeException)
 ├── ValidationException (extends \InvalidArgumentException)

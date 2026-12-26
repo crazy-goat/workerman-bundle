@@ -1622,6 +1622,36 @@ final class HttpRequestHandlerTest extends TestCase
         self::assertNull($shared->getHeader('Connection'));
     }
 
+    /**
+     * @return iterable<string, array{WorkermanResponse|null, string, int}>
+     */
+    public static function headAnswers(): iterable
+    {
+        yield 'text' => [new WorkermanResponse(403, ['X-A' => 'b'], 'Forbidden'), 'HTTP/1.1 403 Forbidden', 9];
+        yield 'file' => [(new WorkermanResponse())->withFile(__FILE__), 'HTTP/1.1 200 OK', (int) filesize(__FILE__)];
+        yield 'part of a file' => [(new WorkermanResponse())->withFile(__FILE__, 10, 5), 'HTTP/1.1 200 OK', 5];
+        yield 'exception' => [null, 'HTTP/1.1 500 Internal Server Error', 21];
+    }
+
+    #[DataProvider('headAnswers')]
+    public function testHeadAnswerHasNoBody(?WorkermanResponse $response, string $statusLine, int $length): void
+    {
+        $this->handler->withMiddlewares($response instanceof WorkermanResponse ? $this->middlewareReturning($response) : new class implements MiddlewareInterface {
+            public function __invoke(Request $request, callable $next): WorkermanResponse
+            {
+                throw new \RuntimeException('Expected by the test');
+            }
+        });
+        $connection = new MockTcpConnection();
+
+        ($this->handler)($connection, new Request("HEAD / HTTP/1.1\r\nHost: test\r\n\r\n"));
+
+        self::assertCount(1, $connection->sentData);
+        self::assertStringStartsWith($statusLine . "\r\n", $connection->sentData[0]);
+        self::assertStringEndsWith("\r\n\r\n", $connection->sentData[0]);
+        self::assertStringContainsString("\r\nContent-Length: {$length}\r\n", $connection->sentData[0]);
+    }
+
     public function testHeadersLeftOnTheConnectionDoNotReachTheNextResponse(): void
     {
         $connection = new MockTcpConnection();

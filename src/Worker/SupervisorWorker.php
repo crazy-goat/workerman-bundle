@@ -57,7 +57,7 @@ final readonly class SupervisorWorker
             }
             $backoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig, $restartDelay, $maxRestartDelay);
             $stateKey = sprintf('process:%s::%s', $serviceId, $method);
-            $worker = new Worker();
+            $worker = new MasterWorker();
             $worker->name = self::PROCESS_TITLE;
             $worker->user = $user ?? '';
             $worker->group = $group ?? '';

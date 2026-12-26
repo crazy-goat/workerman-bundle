@@ -46,7 +46,7 @@ final class ReverseProxyDocTest extends TestCase
         }
         self::assertStringContainsString('server unix:/run/app/app.sock;', $unixSocket);
 
-        foreach (['proxy_http_version 1.1;', 'proxy_set_header Connection "";', 'X-Forwarded-For $remote_addr;', 'X-Forwarded-Proto $scheme;', 'X-Forwarded-Host $host;', 'X-Forwarded-Port $server_port;', 'proxy_set_header Host $host;'] as $needle) {
+        foreach (['proxy_http_version 1.1;', 'proxy_set_header Connection "";', 'X-Forwarded-For $remote_addr;', 'X-Forwarded-Proto $scheme;', 'X-Forwarded-Host $host;', 'X-Forwarded-Port $server_port;', 'proxy_set_header Host $host;', 'proxy_set_header X-Sendfile-Type "";', 'proxy_set_header X-Accel-Mapping "";'] as $needle) {
             self::assertStringContainsString($needle, $nginx);
         }
         self::assertStringContainsString('location ~ \.php$ {', $nginx);

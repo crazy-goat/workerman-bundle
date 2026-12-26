@@ -67,9 +67,12 @@ final class ZeroDowntimeKernel extends Kernel
             $server['listen'] = 'http+unix://' . $this->dir . '/app.sock';
         }
 
+        $user = (string) \getenv('WMB_ZDT_USER');
+
         $container->extension('framework', ['test' => true]);
         $container->extension('workerman', [
-            'pid_file' => $this->dir . '/workerman.pid',
+            'pid_file' => (\getenv('WMB_ZDT_RUN_DIR') ?: $this->dir) . '/workerman.pid',
+            ...($user === '' ? [] : ['user' => $user]),
             'log_file' => $this->dir . '/workerman.log',
             'stdout_file' => $this->dir . '/stdout.log',
             'graceful_stop_timeout' => 3,
@@ -78,7 +81,9 @@ final class ZeroDowntimeKernel extends Kernel
         $services = $container->services();
         $services->set('logger', NullLogger::class);
         $services->set(ZeroDowntimeBootGate::class)->public();
-        $services->set(ZeroDowntimeTask::class)->autoconfigure()->args([$this->dir, $this->release]);
+        if (\getenv('WMB_ZDT_TASKS') !== '0') {
+            $services->set(ZeroDowntimeTask::class)->autoconfigure()->args([$this->dir, $this->release]);
+        }
         $services->set(ZeroDowntimeProcess::class)->autoconfigure()->args([$this->dir, $this->release]);
     }
 

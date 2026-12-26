@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher;
 
+use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use Workerman\Events\EventInterface;
 use Workerman\Worker;
 
@@ -35,7 +36,7 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
             }
             if ($fd === false) {
                 try {
-                    @Worker::log(
+                    @MasterWorker::log(
                         'InotifyMonitorWatcher: inotify_init() failed, files are not watched; '
                         . 'check /proc/sys/fs/inotify/max_user_instances and the open files limit',
                     );
@@ -205,7 +206,7 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
         if ($wd === false) {
             if (!isset($this->loggedWatchFailures[$path])) {
                 $this->loggedWatchFailures[$path] = true;
-                Worker::log(sprintf(
+                MasterWorker::log(sprintf(
                     'InotifyMonitorWatcher: failed to watch "%s" (inotify_add_watch() returned false); '
                     . 'check /proc/sys/fs/inotify/max_user_watches if many directories are unwatched',
                     $path,

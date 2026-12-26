@@ -39,6 +39,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Two runs of a scheduled task could overlap when a run that ended deleted the task PID file at the same moment (#1230)
 - The scheduler could block the first run of a task with its own lock, and the run was skipped (#1230)
 
+### Security
+
+- `start` and `restart` now stop with an error when root starts the server and it cannot use the PID, log or stdout file. (#1323)
+- In daemon mode, the PID, status, log and stdout files are no longer world-writable. (#1323)
+- The documentation now says when an application can trust the `X-Sendfile-Type` request header, and the proxy examples remove this header of the client. Check your proxy if your application calls `BinaryFileResponse::trustXSendfileTypeHeader()`. (#1323)
+- The `ETag` of a static file uses a hash of the file path that is keyed with `kernel.secret`. All `ETag` values change once, so clients download each cached file again. (#1323)
+- The answer to a `HEAD` request never has a body now, also when a middleware returns one or an exception stops the request. (#1323)
+- A client that sends many requests at once now gets one complete response for each request, in order. A client that does not read the responses can be disconnected. See [pipelining](docs/http-server.md#pipelining). (#1323)
+- **Breaking**: `REMOTE_ADDR` of an IPv6 client has no brackets now, and an IPv4 client of an IPv6 listener has its IPv4 address. The same applies to `$request->connection->getRemoteIp()`. See [UPGRADE.md](UPGRADE.md#the-client-address-has-no-brackets) (#1323)
+- When root starts the server and another user can change the directory of the PID, fingerprint, stdout, log or status file, the server now writes the file with the rights of that user. Ownership of these files can change. See [UPGRADE.md](UPGRADE.md#runtime-files-in-a-directory-that-another-user-can-change) (#1323)
+
 ## [0.34.0] - 2026-12-26
 
 ### Changed

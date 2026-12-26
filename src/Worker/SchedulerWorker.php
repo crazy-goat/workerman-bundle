@@ -49,7 +49,7 @@ final class SchedulerWorker
      */
     public function __construct(KernelFactory $kernelFactory, ?string $user, ?string $group, array $schedulerConfig)
     {
-        $this->worker = new Worker();
+        $this->worker = new MasterWorker();
         $this->worker->name = self::PROCESS_TITLE;
         $this->worker->user = $user ?? '';
         $this->worker->group = $group ?? '';

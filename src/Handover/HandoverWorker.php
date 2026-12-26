@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Handover;
 
+use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use Workerman\Worker;
 
 /**
  * @internal
  */
-final class HandoverWorker extends Worker
+final class HandoverWorker extends MasterWorker
 {
     private bool $released = false;
 

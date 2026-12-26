@@ -1,0 +1,316 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CrazyGoat\WorkermanBundle\Test\Worker;
+
+use CrazyGoat\WorkermanBundle\Test\CleansUpOnSignal;
+use CrazyGoat\WorkermanBundle\Util\Wait;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+
+#[Group('e2e')]
+final class RuntimeFilesStartTest extends TestCase
+{
+    use CleansUpOnSignal;
+
+    private const FILES = ['workerman.pid', 'workerman.log', 'stdout.log'];
+
+    private static string $project = '';
+
+    private string $dir = '';
+
+    private string $run = '';
+
+    private string $user = '';
+
+    private int $port = 0;
+
+    private int $umask = 0;
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$project !== '') {
+            exec('rm -rf ' . escapeshellarg(self::$project));
+            self::$project = '';
+        }
+    }
+
+    protected function setUp(): void
+    {
+        if (!\extension_loaded('pcntl') || !\extension_loaded('posix')) {
+            self::markTestSkipped('pcntl and posix extensions are required.');
+        }
+
+        $this->cleanUpOnSignal();
+        $this->umask = umask(0022);
+        $this->dir = sys_get_temp_dir() . '/runtime-files-' . bin2hex(random_bytes(4));
+        mkdir($this->dir, 0755);
+        chmod($this->dir, 0755);
+        $this->run = $this->dir . '/run';
+
+        $probe = stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($probe);
+        $this->port = (int) substr((string) strrchr((string) stream_socket_get_name($probe, false), ':'), 1);
+        fclose($probe);
+    }
+
+    protected function tearDown(): void
+    {
+        $this->cleanUp();
+        umask($this->umask);
+        $this->restoreSignalHandlers();
+    }
+
+    private function cleanUp(): void
+    {
+        if ($this->dir === '' || !is_dir($this->dir)) {
+            return;
+        }
+        if (is_file($this->run . '/workerman.pid')) {
+            $this->console(['stop']);
+        }
+        exec('rm -rf ' . escapeshellarg($this->dir));
+    }
+
+    public function testADaemonOfAnOrdinaryStartMakesNoWorldWritableFile(): void
+    {
+        mkdir($this->run, 0700);
+
+        $this->assertServerRuns();
+    }
+
+    #[TestWith(['owned by the worker user'])]
+    #[TestWith(['owned by root'])]
+    #[TestWith(['sticky'])]
+    #[TestWith(['group writable'])]
+    #[TestWith(['behind a link of root'])]
+    #[TestWith(['behind a link of the worker user'])]
+    #[TestWith(['behind a link of a deploy user'])]
+    public function testRootServesStatusReloadAndRestartWithoutWorldWritableFiles(string $layout): void
+    {
+        $this->needRoot();
+        $release = $this->dir . '/releases/1';
+        mkdir($release . '/run', 0755, true);
+        match ($layout) {
+            'owned by the worker user' => $this->own($release . '/run', 'nobody'),
+            'owned by root' => null,
+            'sticky' => chmod($release . '/run', 01777),
+            'group writable' => chgrp($release . '/run', $this->groupOf('nobody')) && chmod($release . '/run', 0775),
+            default => $this->own($release . '/run', 'nobody'),
+        };
+        if (str_starts_with($layout, 'behind')) {
+            symlink($release, $this->dir . '/current');
+            $owner = ['behind a link of root' => 'root', 'behind a link of the worker user' => 'nobody'][$layout] ?? 'daemon';
+            lchown($this->dir . '/current', $owner);
+            if ($owner !== 'root') {
+                $this->own($release, $owner);
+                $this->own($this->dir . '/releases', $owner);
+            }
+            $this->run = $this->dir . '/current/run';
+        } else {
+            $this->run = $release . '/run';
+        }
+        $this->user = 'nobody';
+
+        $this->assertServerRuns();
+    }
+
+    public function testRootReplacesWorldWritableFilesOfAnEarlierStart(): void
+    {
+        $this->needRoot();
+        mkdir($this->run, 0755);
+        foreach (['workerman.log', 'stdout.log'] as $name) {
+            file_put_contents($this->run . '/' . $name, "EARLIER\n");
+            chmod($this->run . '/' . $name, 0666);
+        }
+        $this->own($this->run, 'nobody');
+        $this->user = 'nobody';
+
+        $this->assertServerRuns();
+
+        self::assertStringContainsString('EARLIER', (string) file_get_contents($this->run . '/workerman.log'));
+    }
+
+    #[TestWith(['pipe'])]
+    #[TestWith(['hard link'])]
+    #[TestWith(['dangling link'])]
+    public function testRootStartsOverAnUnusableEntryAndKeepsTheTarget(string $entry): void
+    {
+        $this->needRoot();
+        mkdir($this->run, 0755);
+        foreach (self::FILES as $name) {
+            $target = $this->dir . '/' . $name . '.target';
+            if ($entry === 'pipe') {
+                posix_mkfifo($this->run . '/' . $name, 0666);
+            } else {
+                if ($entry === 'hard link') {
+                    file_put_contents($target, 'ORIGINAL');
+                    chmod($target, 0600);
+                    link($target, $this->run . '/' . $name);
+                } else {
+                    symlink($target, $this->run . '/' . $name);
+                    lchown($this->run . '/' . $name, 'nobody');
+                }
+            }
+        }
+        $this->own($this->run, 'nobody');
+        $this->user = 'nobody';
+
+        $this->assertServerRuns();
+
+        foreach (self::FILES as $name) {
+            $target = $this->dir . '/' . $name . '.target';
+            if ($entry === 'hard link') {
+                self::assertSame('ORIGINAL', file_get_contents($target), $name);
+            } else {
+                self::assertFileDoesNotExist($target);
+            }
+        }
+    }
+
+    public function testRootDoesNotStartWhenItCannotUseARuntimeFile(): void
+    {
+        $this->needRoot();
+        mkdir($this->dir . '/of-root', 0755);
+        symlink($this->dir . '/of-root', $this->run);
+        lchown($this->run, 'daemon');
+        $this->user = 'nobody';
+
+        [$code, $output] = $this->console(['start', '-d']);
+
+        self::assertNotSame(0, $code, $output);
+        self::assertStringContainsString('The server did not start', $output);
+        self::assertSame([], glob($this->dir . '/of-root/*'));
+        self::assertFalse(@stream_socket_client('tcp://127.0.0.1:' . $this->port, $errno, $error, 0.5));
+    }
+
+    private function assertServerRuns(): void
+    {
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+        $first = $this->waitForAnotherWorker('');
+        $this->assertNoFileIsWorldWritable();
+
+        [, $status] = $this->console(['status']);
+        self::assertMatchesRegularExpression('/^' . $first . '\t/m', $status, $this->log());
+
+        $client = stream_socket_client('tcp://127.0.0.1:' . $this->port);
+        self::assertIsResource($client);
+        usleep(200_000);
+        [, $connections] = $this->console(['connections']);
+        fclose($client);
+        self::assertMatchesRegularExpression('/^' . $first . ' +\[Server\] files /m', $connections, $this->log());
+        $this->assertNoFileIsWorldWritable();
+
+        $this->console(['reload']);
+        $reloaded = $this->waitForAnotherWorker($first);
+
+        [$code, $output] = $this->console(['restart', '-d']);
+        self::assertSame(0, $code, $output);
+        $this->waitForAnotherWorker($reloaded);
+        $this->assertNoFileIsWorldWritable();
+
+        [$code, $output] = $this->console(['stop']);
+        self::assertSame(0, $code, $output);
+        self::assertTrue(Wait::until(fn(): bool => @stream_socket_client('tcp://127.0.0.1:' . $this->port, $errno, $error, 0.2) === false, 10));
+    }
+
+    private function assertNoFileIsWorldWritable(): void
+    {
+        clearstatcache();
+        foreach (self::FILES as $name) {
+            self::assertFileExists($this->run . '/' . $name);
+        }
+        foreach (glob($this->run . '/*') ?: [] as $path) {
+            self::assertSame(0, (int) fileperms($path) & 0002, \sprintf('%s has the mode %o', $path, (int) fileperms($path)));
+        }
+    }
+
+    private function waitForAnotherWorker(string $previous): string
+    {
+        $answer = '';
+        self::assertTrue(Wait::until(function () use ($previous, &$answer): bool {
+            $context = stream_context_create(['http' => ['timeout' => 2]]);
+            $answer = (string) @file_get_contents('http://127.0.0.1:' . $this->port . '/worker', false, $context);
+
+            return $answer !== '' && $answer !== $previous;
+        }, 30), 'No new worker: ' . $this->log());
+
+        return $answer;
+    }
+
+    /**
+     * @param list<string> $arguments
+     * @return array{int, string}
+     */
+    private function console(array $arguments): array
+    {
+        $root = $this->project();
+        $output = $this->dir . '/command.log';
+        file_put_contents($output, '');
+        $process = proc_open(
+            [\PHP_BINARY, $root . '/tests/Fixtures/runtime_files_app.php', ...$arguments],
+            [1 => ['file', $output, 'a'], 2 => ['file', $output, 'a']],
+            $pipes,
+            null,
+            [...getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_FILES_DIR' => $this->run, 'WMB_FILES_USER' => $this->user, 'WMB_FILES_PORT' => (string) $this->port],
+        );
+        self::assertIsResource($process);
+        $code = -1;
+        self::assertTrue(Wait::until(static function () use ($process, &$code): bool {
+            $state = proc_get_status($process);
+            $code = $state['exitcode'];
+
+            return !$state['running'];
+        }, 60), 'The command did not finish: ' . $this->log());
+        proc_close($process);
+
+        return [$code, (string) file_get_contents($output)];
+    }
+
+    private function project(): string
+    {
+        $root = \dirname(__DIR__, 2);
+        if ($this->user === '') {
+            return $root;
+        }
+
+        if (self::$project === '') {
+            self::$project = sys_get_temp_dir() . '/runtime-files-project-' . bin2hex(random_bytes(4));
+            mkdir(self::$project . '/tests/App', 0755, true);
+            foreach (['composer.json', 'vendor', 'src', 'tests/Fixtures', 'tests/App/SubprocessCoverage.php'] as $part) {
+                exec('cp -R ' . escapeshellarg($root . '/' . $part) . ' ' . escapeshellarg(self::$project . '/' . $part));
+            }
+            exec('chmod -R a+rX ' . escapeshellarg(self::$project));
+        }
+
+        return self::$project;
+    }
+
+    private function needRoot(): void
+    {
+        if (posix_geteuid() !== 0 || posix_getpwnam('nobody') === false || posix_getpwnam('daemon') === false) {
+            self::markTestSkipped('Needs root and the users "nobody" and "daemon".');
+        }
+    }
+
+    private function own(string $path, string $user): bool
+    {
+        return chown($path, $user);
+    }
+
+    private function groupOf(string $user): int
+    {
+        $account = posix_getpwnam($user);
+        self::assertNotFalse($account);
+
+        return $account['gid'];
+    }
+
+    private function log(): string
+    {
+        return @file_get_contents($this->run . '/workerman.log') . @file_get_contents($this->run . '/stdout.log') . @file_get_contents($this->dir . '/command.log');
+    }
+}

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Worker;
 
 use Psr\Container\ContainerInterface;
-use Workerman\Worker;
 
 /**
  * @internal
@@ -25,7 +24,7 @@ final readonly class ServiceWarmer
             try {
                 $this->locator->get($id);
             } catch (\Throwable $e) {
-                Worker::log(sprintf(
+                MasterWorker::log(sprintf(
                     '[ERROR] Warm-up of service "%s" failed: %s: %s in %s:%d',
                     $id,
                     $e::class,

@@ -16,10 +16,13 @@ use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\Middleware\SymfonyController;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\RebootStrategyInterface;
+use CrazyGoat\WorkermanBundle\Util\PathHash;
 use CrazyGoat\WorkermanBundle\Utils;
 use CrazyGoat\WorkermanBundle\Worker\ServerWorker;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\DependencyInjection\Container;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Workerman\Connection\TcpConnection;
@@ -1858,6 +1861,74 @@ final class ServerWorkerTest extends TestCase
             $eventLoop->stop();
         });
         $eventLoop->run();
+    }
+
+    public function testConfigureHandlerKeysThePathHashWithTheKernelSecret(): void
+    {
+        $container = $this->createMock(Container::class);
+        $container->method('get')->willReturn(static function (): void {
+        });
+        $container->method('hasParameter')->willReturnCallback(static fn(string $name): bool => $name === 'kernel.secret');
+        $container->method('getParameter')->willReturn('the secret');
+        $kernel = $this->createMock(KernelInterface::class);
+        $kernel->method('getContainer')->willReturn($container);
+        $serverWorker = (new \ReflectionClass(ServerWorker::class))->newInstanceWithoutConstructor();
+
+        $keyed = static fn(string $secret): string => substr(hash_hmac('sha256', "workerman-bundle:path\0/a/file", $secret), 0, 16);
+
+        try {
+            PathHash::useSecret(null);
+
+            $this->invokeConfigureHandler($serverWorker, $kernel, ['name' => 'test'], null);
+
+            self::assertSame($keyed('the secret'), PathHash::of('/a/file'));
+            self::assertNotSame($keyed('another secret'), PathHash::of('/a/file'));
+        } finally {
+            PathHash::useSecret(null);
+        }
+    }
+
+    public function testAConnectionThatSomethingElsePausedIsNotResumed(): void
+    {
+        [$connection, $peer] = $this->pairedConnection();
+        (new \ReflectionProperty(TcpConnection::class, 'sendBuffer'))->setValue($connection, 'waiting');
+        $connection->pauseRecv();
+        $serverWorker = (new \ReflectionClass(ServerWorker::class))->newInstanceWithoutConstructor();
+        $handler = (new \ReflectionMethod(ServerWorker::class, 'messageHandler'))->invoke($serverWorker, static function (): void {
+        });
+
+        $handler($connection, new \CrazyGoat\WorkermanBundle\Http\Request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"));
+
+        self::assertNull($connection->onBufferDrain);
+        self::assertTrue((new \ReflectionProperty(TcpConnection::class, 'isPaused'))->getValue($connection));
+        fclose($peer);
+    }
+
+    #[TestWith(['[::1]:5', '::1:5'])]
+    #[TestWith(['[::ffff:10.0.0.1]:5', '10.0.0.1:5'])]
+    #[TestWith(['[fe80::1%eth0]:5', 'fe80::1:5'])]
+    #[TestWith(['10.0.0.1:5', '10.0.0.1:5'])]
+    public function testThePeerAddressLosesBracketsMappedFormAndZone(string $peer, string $expected): void
+    {
+        [$connection, $other] = $this->pairedConnection();
+        (new \ReflectionProperty(TcpConnection::class, 'remoteAddress'))->setValue($connection, $peer);
+        $serverWorker = (new \ReflectionClass(ServerWorker::class))->newInstanceWithoutConstructor();
+
+        (new \ReflectionMethod(ServerWorker::class, 'usePlainPeerAddress'))->invoke($serverWorker, $connection);
+
+        self::assertSame($expected, $connection->getRemoteAddress());
+        fclose($other);
+    }
+
+    /**
+     * @return array{TcpConnection, resource}
+     */
+    private function pairedConnection(): array
+    {
+        $pair = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
+        self::assertIsArray($pair);
+
+        return [new TcpConnection(new Select(), $pair[0]), $pair[1]];
     }
 
     /**

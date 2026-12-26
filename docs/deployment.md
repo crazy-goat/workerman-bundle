@@ -184,6 +184,10 @@ Step 3 is the one that people forget: see the next section.
 The server also warms up the cache itself at start when the cache file is missing (in `prod`) or out of date (in debug mode).
 Then the user of the unit owns the cache, so this is safe, but the start takes longer.
 
+The unit above starts the server as `www-data`, so no process runs as `root`.
+If you start the server as `root`, read [Root start and runtime files](security.md#root-start-and-runtime-files) first.
+In that case, do not give `var/cache` to the runtime user.
+
 ## Restart without downtime
 
 `restart -d --zero-downtime` starts the new server next to the old one, on the same ports.
@@ -205,6 +209,13 @@ There is no way yet to use it with a foreground unit.
 When the running server is in a `.service` cgroup, the command asks `systemctl` for the main process of that service.
 If `systemctl` gives no answer, the command refuses.
 A running server writes what the command needs to know to `<pid_file>.handover`, next to the pid file.
+The command sends signals only to a WorkerMan master of the user that runs the command. It refuses when the files name another process.
+
+When `root` starts the server and another user can change the directory of `pid_file`, the command refuses.
+The directory and its parents must not be group-writable, also not for the group `root`.
+It does not open or read a file there, and it sends no signal. A normal `restart` still works.
+To use `--zero-downtime`, start the server as that user.
+For a server without scheduled tasks, you can also put `pid_file` into a directory that only `root` can change, for example `/run/my-app/`.
 
 ### What you need
 

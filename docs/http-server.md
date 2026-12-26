@@ -260,10 +260,11 @@ workerman:
 
 The default of Workerman is 1048576 (1 MB).
 You can only raise it.
-The server refuses a lower value, because a stream or a pipelined response then fails earlier.
+The server refuses a lower value, because a stream then fails earlier.
 
 - The limit does not cut a normal response, also when the response is larger.
 - A big file waits until the buffer is empty, and then continues.
+- The server reads the next request of a connection after it has sent the last response. So a client that sends many requests at once (pipelining) gets each response, in order. See [pipelining](#pipelining).
 - A [`StreamedResponse`](#files-and-streamed-responses) cannot wait. When the buffer is full, the server closes the connection and logs a warning. A higher value gives a slow client more time.
 
 A higher value uses more memory for each slow client.
@@ -272,6 +273,27 @@ A worker can run out of `memory_limit` with a very high value and many slow clie
 The server sets the value before it starts the workers.
 It applies to all connections of the server processes, also to connections that your code opens with Workerman.
 If your application sets `TcpConnection::$defaultMaxSendBufferSize` in a worker, its value wins.
+
+### Pipelining
+
+A client can send more requests before it has the first response.
+While the send buffer holds data, the server does not read from the connection.
+So such a client must read the responses while it sends.
+
+A client that sends a large amount of requests and reads only after that can stall:
+
+1. The buffers of the operating system fill up, and the client cannot send more.
+2. The client does not read, so the server cannot send.
+3. After [`connection_timeout`](#limits-and-timeouts) without progress, the server closes the connection. See [keep-alive](#keep-alive).
+
+The server does not use more memory while it waits.
+
+A client that reads slowly and sends without end can fill the receive buffer of the connection.
+When this buffer is larger than `max_package_size` (or `body_size_cap`), the server ends the connection after the current response.
+The client gets no response for the remaining requests, and must send them again.
+
+If your code calls `pauseRecv()` on the connection while it handles a request, the server does not resume the connection for you.
+Call `resumeRecv()` after the response is sent, for example in `onBufferDrain`.
 
 ## PROXY protocol
 
@@ -456,6 +478,7 @@ It writes a warning with the value to the log. The client does not get the path.
 With the option on, the server removes the `X-Sendfile-Type` and `X-Accel-Mapping` headers of each request.
 So a `BinaryFileResponse` sends its file itself, also if your application calls `BinaryFileResponse::trustXSendfileTypeHeader()`.
 With the option off, the header goes to the client, and a proxy in front of the server can use it.
+Without such a proxy, do not let Symfony trust `X-Sendfile-Type`. See [the security note](security.md#binaryfileresponse-and-the-x-sendfile-type-request-header).
 
 `response_chunk_size` is the size of the chunks of a streamed response.
 The default is 8192 bytes.

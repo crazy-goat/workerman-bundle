@@ -147,6 +147,8 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Sendfile-Type "";
+        proxy_set_header X-Accel-Mapping "";
         proxy_connect_timeout 5s;
         proxy_read_timeout 60s;
     }
@@ -166,6 +168,7 @@ What the directives do:
 - `location ~ \.php$` is important: `public/` of a Symfony app has `index.php`.
   Without this rule, `try_files` finds the file and nginx sends its source code.
   We saw this in a test.
+- The empty `X-Sendfile-Type` and `X-Accel-Mapping` remove these headers of the client. See [X-Sendfile-Type](#x-sendfile-type).
 - `deny all` for dotfiles keeps `.env` and similar files private.
   The `(?!well-known/)` part keeps `/.well-known/` open, which tools like certbot need.
 
@@ -181,7 +184,10 @@ This `Caddyfile` is tested in the same way (with `app:8080`, and `local_certs` f
 
 ```
 example.com {
-    reverse_proxy 127.0.0.1:8080
+    reverse_proxy 127.0.0.1:8080 {
+        header_up -X-Sendfile-Type
+        header_up -X-Accel-Mapping
+    }
 }
 ```
 
@@ -191,6 +197,19 @@ It ignores the values that a client sends, unless you list the client in the Cad
 We sent `X-Forwarded-For: 6.6.6.6` from outside, and the app still saw the real client address.
 Caddy does not send `X-Forwarded-Port`.
 Symfony then reads the port from the `Host` header, which is right when the client uses the port of the URL.
+
+## X-Sendfile-Type
+
+The `X-Sendfile-Type` and `X-Accel-Mapping` request headers are settings of a proxy, not of a client.
+The examples on this page remove them.
+If your application trusts this header, let the proxy set your own values, for example in nginx:
+
+```conf
+proxy_set_header X-Sendfile-Type X-Accel-Redirect;
+proxy_set_header X-Accel-Mapping /var/www/myapp/var/files/=/protected/;
+```
+
+Add an `internal` location for `/protected/`. Read [the security note](security.md#binaryfileresponse-and-the-x-sendfile-type-request-header) first.
 
 ## Unix socket
 

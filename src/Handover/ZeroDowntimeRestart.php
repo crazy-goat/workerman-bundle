@@ -33,7 +33,7 @@ final class ZeroDowntimeRestart
 
     public static function isRunning(string $pidFile): bool
     {
-        $lock = $pidFile === '' ? false : @fopen(self::lockPath($pidFile), 'r');
+        $lock = $pidFile === '' || HandoverState::otherUsersCanChange($pidFile) ? false : @fopen(self::lockPath($pidFile), 'r');
         if ($lock === false) {
             return false;
         }
@@ -55,7 +55,10 @@ final class ZeroDowntimeRestart
      */
     public function run(\Closure $startMaster): void
     {
+        $mask = umask(0077);
         $lock = @fopen(self::lockPath($this->pidFile), 'c');
+        umask($mask);
+        @chmod(self::lockPath($this->pidFile), 0600);
         if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
             throw new ZeroDowntimeRestartException('Another zero-downtime restart is running, or its lock file cannot be opened.' . $this->oldServer());
         }
@@ -209,11 +212,24 @@ final class ZeroDowntimeRestart
             }
 
             if ($type === 'master') {
-                $this->successor = HandoverState::fromJson($value);
+                $this->successor ??= $this->verifiedSuccessor($value);
             } elseif (isset($this->slots[$type])) {
                 $this->slots[$type][$value] = true;
             }
         }
+    }
+
+    /**
+     * @throws ZeroDowntimeRestartException
+     */
+    private function verifiedSuccessor(string $json): HandoverState
+    {
+        $state = HandoverState::fromJson($json);
+        if (!$state instanceof HandoverState || !Predecessor::isMasterProcess($state->pid) || posix_getpgid($state->pid) !== $state->processGroup) {
+            throw new ZeroDowntimeRestartException('The new server named a process that is not its master.');
+        }
+
+        return $state;
     }
 
     /**

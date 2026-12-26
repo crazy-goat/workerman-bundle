@@ -7,6 +7,7 @@ namespace CrazyGoat\WorkermanBundle\DTO;
 use CrazyGoat\WorkermanBundle\Exception\FileUploadValidationException;
 use CrazyGoat\WorkermanBundle\Exception\MalformedRequestException;
 use CrazyGoat\WorkermanBundle\Validator\FileUploadValidator;
+use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\Request;
 use Workerman\Worker;
@@ -260,7 +261,7 @@ final class RequestConverter
         }
 
         try {
-            Worker::log($message);
+            MasterWorker::log($message);
         } catch (\Throwable) {
             \error_log($message);
         }

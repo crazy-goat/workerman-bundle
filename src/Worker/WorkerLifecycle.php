@@ -58,7 +58,7 @@ final class WorkerLifecycle
 
     private static function log(string $serverName, string $what, \Throwable $e): void
     {
-        Worker::log(sprintf(
+        MasterWorker::log(sprintf(
             '[ERROR] Server "%s": %s: %s: %s in %s:%d',
             $serverName,
             $what,

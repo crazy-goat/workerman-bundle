@@ -34,7 +34,7 @@ final readonly class MessengerWorker
         $backoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig, max(1, is_numeric($delay) ? (int) $delay : 0));
         $stateKey = sprintf('messenger:%d:%s', $consumer->index, $consumer->name());
 
-        $worker = new Worker();
+        $worker = new MasterWorker();
         $worker->name = sprintf('%s %s', self::PROCESS_TITLE, $consumer->name());
         $worker->user = $user ?? '';
         $worker->group = $group ?? '';

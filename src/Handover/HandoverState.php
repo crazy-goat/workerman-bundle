@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Handover;
 
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
+use CrazyGoat\WorkermanBundle\Util\DirectoryTrust;
 use CrazyGoat\WorkermanBundle\Util\ProcFileReader;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 
@@ -117,6 +118,19 @@ final readonly class HandoverState
         return $pidFile . '.handover';
     }
 
+    public static function otherUsersCanChange(string $pidFile): bool
+    {
+        if (!\function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+            return false;
+        }
+
+        $directory = \dirname($pidFile);
+        $walk = DirectoryTrust::walk(str_starts_with($directory, '/') ? $directory : getcwd() . '/' . $directory, false);
+        $stat = @stat($walk['path']);
+
+        return $walk['changeable'] !== null || $walk['foreignLink'] !== null || $stat === false || !DirectoryTrust::onlyRootWrites($stat, false);
+    }
+
     public function toJson(): string
     {
         return json_encode(get_object_vars($this), \JSON_THROW_ON_ERROR | \JSON_INVALID_UTF8_SUBSTITUTE);
@@ -142,6 +156,10 @@ final readonly class HandoverState
 
     public function writeTo(string $pidFile): void
     {
+        if (self::otherUsersCanChange($pidFile)) {
+            return;
+        }
+
         $path = self::path($pidFile);
         $temporary = $path . '.' . bin2hex(random_bytes(8)) . '.tmp';
         $handle = @fopen($temporary, 'x');
