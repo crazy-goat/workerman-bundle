@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - [build-packaging.md](docs/build-packaging.md#runtime-environment) has a new section about the directories, environment variables and cache of a PHAR or BIN file. The `build` keys are now in [configuration.md](docs/configuration.md#build) (#893)
+- The README is short and links to the full [documentation index](docs/README.md). The comparison with the upstream bundle is now in [fork-differences.md](docs/fork-differences.md) (#895)
+- The user documentation has shorter and clearer sentences (#897)
 
 ### Fixed
 
@@ -24,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The CHANGELOG has an `### Internal` subheading for changes that users do not notice. `bin/check-changelog.php` fails when it is not the last subheading of a version (#896)
 - `ExceptionsDocTest` keeps [exceptions.md](docs/exceptions.md) in step with `src/Exception` (#894)
+- `composer lint` warns about sentences over 25 words in the user pages. The warning never fails lint (#897)
+- `DocsIndexTest` fails when a page in `docs/` is missing from the documentation index (#895)
 
 ## [0.35.0] - 2026-12-26
 
