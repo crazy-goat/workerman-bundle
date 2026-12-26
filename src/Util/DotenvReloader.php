@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Util;
 
 use Symfony\Component\Dotenv\Dotenv;
+use Symfony\Component\Dotenv\Exception\FormatException;
+use Symfony\Component\Dotenv\Exception\PathException;
 use Workerman\Worker;
 
 /**
@@ -34,6 +36,7 @@ final class DotenvReloader
         $fixed = array_intersect_key($_SERVER, [$envKey => true, $debugKey => true]);
         $usePutenv = getenv('SYMFONY_DOTENV_VARS') !== false;
         $dotenv = (new Dotenv($envKey, $debugKey))->usePutenv($usePutenv);
+        $before = [$_SERVER, $_ENV, getenv()];
 
         try {
             $dotenv->bootEnv(self::path($projectDir), 'dev', (array) (self::$options['test_envs'] ?? ['test']));
@@ -42,7 +45,8 @@ final class DotenvReloader
                 $dotenv->load(...array_values($extraPaths));
             }
         } catch (\Throwable $e) {
-            Worker::log('Cannot read the dotenv files again, so the worker keeps old env values: ' . $e->getMessage());
+            self::restore(...$before);
+            Worker::log('Cannot read the dotenv files again, so the worker keeps the old env values: ' . self::describe($e));
         }
 
         foreach ($fixed as $name => $value) {
@@ -51,6 +55,37 @@ final class DotenvReloader
                 putenv($name . '=' . $value);
             }
         }
+    }
+
+    /**
+     * @param array<mixed>          $server
+     * @param array<mixed>          $env
+     * @param array<string, string> $processEnv
+     */
+    private static function restore(array $server, array $env, array $processEnv): void
+    {
+        $_SERVER = $server;
+        $_ENV = $env;
+
+        foreach (array_keys(array_diff_key(getenv(), $processEnv)) as $name) {
+            putenv((string) $name);
+        }
+        foreach (array_diff_assoc($processEnv, getenv()) as $name => $value) {
+            putenv($name . '=' . $value);
+        }
+    }
+
+    private static function describe(\Throwable $e): string
+    {
+        if ($e instanceof FormatException) {
+            return sprintf('syntax error in "%s" on line %d.', $e->getContext()->getPath(), $e->getContext()->getLineno());
+        }
+
+        if ($e instanceof PathException) {
+            return $e->getMessage();
+        }
+
+        return sprintf('%s in "%s" on line %d.', $e::class, $e->getFile(), $e->getLine());
     }
 
     private static function path(string $projectDir): string

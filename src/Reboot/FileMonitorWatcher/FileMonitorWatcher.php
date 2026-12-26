@@ -71,8 +71,8 @@ abstract class FileMonitorWatcher
         foreach ($this->sourceFiles as $path) {
             if (!file_exists($path) && !str_starts_with(basename($path), '.env')) {
                 Worker::log(sprintf(
-                    'FileMonitorWatcher: the source_dir entry "%s" does not exist. It is watched only as a file '
-                    . 'that can be created later, not as a directory.',
+                    'FileMonitorWatcher: the source_dir entry "%s" does not exist. If it is a file, it is watched '
+                    . 'when you create it. If it is a directory, create it and restart the server.',
                     $path,
                 ));
             }

@@ -329,6 +329,7 @@ final readonly class ConfigurationTreeBuilder
                             '%kernel.project_dir%/config',
                             '%kernel.project_dir%/.env',
                             '%kernel.project_dir%/.env.local',
+                            '%kernel.project_dir%/.env.local.php',
                             '%kernel.project_dir%/.env.%kernel.environment%',
                             '%kernel.project_dir%/.env.%kernel.environment%.local',
                         ])

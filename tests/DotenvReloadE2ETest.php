@@ -69,6 +69,7 @@ final class DotenvReloadE2ETest extends TestCase
         $first = $this->request();
         self::assertNotNull($first);
         self::assertSame(['one', 'one', 'real'], [$first['param'], $first['server'], $first['real']]);
+        $this->assertBackgroundValue('one');
 
         \usleep(200_000);
         \file_put_contents($this->dir . '/.env.local', "WMB_VALUE=two\nWMB_REAL=local\n");
@@ -84,6 +85,17 @@ final class DotenvReloadE2ETest extends TestCase
         self::assertSame('two', $response['param'], '%env()% must read the new value');
         self::assertSame('two', $response['server']);
         self::assertSame('real', $response['real'], 'A real environment variable wins over the dotenv files');
+        $this->assertBackgroundValue('two');
+    }
+
+    private function assertBackgroundValue(string $expected): void
+    {
+        foreach (['task', 'process'] as $name) {
+            $file = $this->dir . '/var/' . $name . '.value';
+            Wait::until(static fn(): bool => @\file_get_contents($file) === $expected, 15);
+
+            self::assertSame($expected, @\file_get_contents($file), 'The ' . $name . ' must see the value');
+        }
     }
 
     /**

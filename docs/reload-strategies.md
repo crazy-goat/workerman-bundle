@@ -121,6 +121,7 @@ workerman:
         - '%kernel.project_dir%/config'
         - '%kernel.project_dir%/.env'
         - '%kernel.project_dir%/.env.local'
+        - '%kernel.project_dir%/.env.local.php'
         - '%kernel.project_dir%/.env.%kernel.environment%'
         - '%kernel.project_dir%/.env.%kernel.environment%.local'
       file_pattern: ['*.php', '*.yaml']
@@ -131,7 +132,8 @@ workerman:
 - A file can be absent at the start. The process sees it when you create it.
 - An absent entry writes a warning to the log. An absent file with a name that starts with `.env` does not.
 - A directory that is absent at the start is not watched. Create it, then restart the server.
-- With `inotify`, the parent directory of a single file must exist at the start. For a symbolic link, `inotify` sees a change of the link, not of its target.
+- With `inotify`, the parent directory of a single file must exist at the start.
+- `inotify` does not see a change of the target of a symbolic link, or a Kubernetes ConfigMap update, which swaps a link. The polling watcher sees both. The server uses polling when the `inotify` extension is not loaded.
 
 Your own `source_dir` list replaces the defaults.
 Add the `.env` files to your list if you want to watch them.
@@ -151,11 +153,11 @@ Some changes need a full restart (`stop`, then `start`, or `restart`):
 
 More limits:
 
-- If `.env.local.php` exists (`composer dump-env`), Symfony reads it and not the `.env` files. Make it again or remove it.
-- A start without the bundle runtime does not know your runtime options. Then the workers do not use `dotenv_extra_paths`, `test_envs` or a custom `env_var_name`. With Symfony 6.4, they also do not know a custom `dotenv_path`. Set `APP_RUNTIME` as in [Getting started](getting-started.md), or restart the server.
+- If `.env.local.php` exists (`composer dump-env`), Symfony reads it and not the `.env` files. A change in a `.env` file then has no effect. Make `.env.local.php` again or remove it.
+- A start without the bundle runtime does not know your runtime options. Then the workers do not use `dotenv_extra_paths`, `test_envs` or a custom `env_var_name`. With Symfony 6.4, they also do not know a custom `dotenv_path`. Set `APP_RUNTIME` (see [configuration](configuration.md#environment-variables)), or restart the server.
 - A custom `dotenv_path` or an extra file is not in the default `source_dir`. Add it to your list.
 - After a start with `bin/console`, a value that the main process already used can stay old. See [Development](development.md#changes-that-a-reload-does-not-load).
-- If a `.env` file has a syntax error, the worker writes it to the log and keeps the old values.
+- If a `.env` file has a syntax error, the worker keeps all the old values. It writes the file and the line to the log, not the content.
 
 ## always
 

@@ -45,6 +45,11 @@ final class DotenvKernel extends Kernel
     {
         $container->extension('framework', ['test' => true]);
         $container->parameters()->set('wmb.value', '%env(WMB_VALUE)%');
+        foreach ([DotenvTask::class, DotenvProcess::class] as $service) {
+            $container->services()->set($service)
+                ->autoconfigure()
+                ->args([$this->appDir . '/var', '%env(WMB_VALUE)%']);
+        }
         $container->extension('workerman', [
             'pid_file' => $this->appDir . '/var/workerman.pid',
             'log_file' => $this->appDir . '/var/workerman.log',

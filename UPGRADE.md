@@ -39,7 +39,7 @@ Before you upgrade, create each directory, or remove the server or the middlewar
 
 ### `file_monitor` watches the `.env` files
 
-The default `source_dir` of `file_monitor` now also has `.env`, `.env.local`, `.env.<environment>` and `.env.<environment>.local` ([#1011](https://github.com/crazy-goat/workerman-bundle/issues/1011)). A change in one of these files reloads all workers. In debug mode, each worker now reads the `.env` files again when it starts.
+The default `source_dir` of `file_monitor` now also has `.env`, `.env.local`, `.env.local.php`, `.env.<environment>` and `.env.<environment>.local` ([#1011](https://github.com/crazy-goat/workerman-bundle/issues/1011)). A change in one of these files reloads all workers. In debug mode, each worker now reads the `.env` files again when it starts.
 
 An entry of `source_dir` that is a single file was ignored before. Now the server watches it. An absent entry now writes a warning to the log, except for a `.env` file.
 

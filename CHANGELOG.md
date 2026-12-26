@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `file_monitor` now watches `.env`, `.env.local`, `.env.<environment>` and `.env.<environment>.local` by default, and in debug mode each worker reads the `.env` files again when it starts. So a reload makes a new value visible. See [UPGRADE.md](UPGRADE.md#file_monitor-watches-the-env-files) (#1011)
+- `file_monitor` now watches `.env`, `.env.local`, `.env.local.php`, `.env.<environment>` and `.env.<environment>.local` by default, and in debug mode each worker reads the `.env` files again when it starts. So a reload makes a new value visible. See [UPGRADE.md](UPGRADE.md#file_monitor-watches-the-env-files) (#1011)
 - **Breaking**: `start` and `restart` now stop with one error if the `root_dir` of a server with `serve_files` does not exist, or if the root of a `StaticFilesMiddleware` from `_defaults.bind` or a parent definition does not exist. Before, the workers of that server restarted again and again. See [UPGRADE.md](UPGRADE.md#a-missing-static-files-root-stops-the-start) (#977)
 - **Breaking**: `max_requests.requests` must be at least 1 and `dispersion` must be from 0 to 100. Other values now fail at boot. See [UPGRADE.md](UPGRADE.md#max_requests-values-are-validated). Thanks @rootsiemen (#1123)
 - **Breaking**: `Runner::run()` now throws `CacheWarmupException` if the cache re-warm fails after an environment change. A `WorkermanExceptionInterface` or `\RuntimeException` catch handles this exception. The exception keeps the original failure as its previous exception. See [UPGRADE.md](UPGRADE.md#runner-throws-cachewarmupexception-if-the-cache-re-warm-fails) (#1040)
