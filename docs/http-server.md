@@ -141,6 +141,7 @@ The error also stops output from a function that a PHP function calls, for examp
 The server cannot safely stop all output.
 A function such as `fpassthru()`, `readfile()`, `passthru()` or `stream_copy_to_stream()` first runs to its end.
 The same applies to `curl_exec()` when it writes the body itself.
+`SplFileObject::fwrite()` on `php://output` also does not stop your callback.
 The server drops the output.
 Your callback then stops at its next `echo`.
 If all the output of your callback is of these kinds, the callback runs to its end.

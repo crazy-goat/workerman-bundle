@@ -224,7 +224,17 @@ final class StreamedResponseAbortTest extends TestCase
 
         try {
             $output = $this->convert(new StreamedResponse(function (): void {
-                $this->writeItems();
+                $this->writeItemsWithPrefix(new class implements \Stringable {
+                    public function __toString(): string
+                    {
+                        return 'prefix';
+                    }
+
+                    public function __destruct()
+                    {
+                        echo 'destructed';
+                    }
+                });
             }));
         } finally {
             ini_set('zend.exception_ignore_args', $ignoreArgs);
@@ -394,10 +404,10 @@ final class StreamedResponseAbortTest extends TestCase
         ++$this->produced;
     }
 
-    private function writeItems(): void
+    private function writeItemsWithPrefix(\Stringable $prefix): void
     {
         foreach ($this->items() as $item) {
-            echo $item;
+            echo $prefix . $item;
         }
     }
 
