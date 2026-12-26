@@ -1,21 +1,24 @@
 # Troubleshooting
 
-Workerman keeps the Symfony kernel and DI container alive across requests. This is the source of its performance advantage — and also the source of the most common surprises when moving from a traditional PHP-FPM setup.
+Workerman keeps the Symfony kernel and the DI container alive between requests.
+This makes it fast.
+It also causes the most common surprises when you move from PHP-FPM.
 
-This page documents the long-running worker gotchas, how to recognise them, and what to do about them.
+This page lists the problems of long-running workers.
+It shows how to find them and how to fix them.
 
 ## Symfony Container Reuse and Service State Pollution
 
 ### The problem
 
-In PHP-FPM each request gets a fresh container. In Workerman the same container instance lives for the lifetime of the worker (potentially thousands of requests). **Any service that accumulates state will carry that state into the next request.**
+In PHP-FPM each request gets a fresh container. In Workerman the same container lives as long as the worker, often for thousands of requests. **Any service that accumulates state will carry that state into the next request.**
 
 Commonly affected services:
 
-- **Doctrine's `EntityManager`**: It has an internal identity map. After the first request, entities loaded in that request remain in the identity map. Subsequent requests see stale data unless `EntityManager::clear()` is called.
+- **Doctrine's `EntityManager`**: It keeps each entity that it loads in an identity map. If nothing calls `EntityManager::clear()`, later requests see old data.
 - **Monolog handlers with buffering**: Memory or stream handlers that buffer log entries will grow unbounded.
-- **Custom repositories / services that cache results in instance properties**: Any service that stores request-scoped data in a property will leak data between requests.
-- **Kernel state**: The Symfony kernel itself can accumulate state — e.g. the `_request_stack` can grow if requests are not properly popped.
+- **Your services with a cache in a property**: A service that stores data of one request in a property shows it to the next request.
+- **Kernel state**: The Symfony kernel itself can keep state. For example, the `request_stack` can grow if a request is not removed from it.
 
 ### Detection
 
@@ -39,9 +42,11 @@ See [Commands](commands.md#workermandebugstate) for what the command cannot see.
 
 ### Mitigation
 
-- **Ensure services are stateless or properly reset**. The best approach is to mark request-scoped services as `kernel.reset`-aware by implementing `Symfony\Contracts\Service\ResetInterface` (or adding a `reset()` method with the `kernel.reset` tag). Workerman calls `kernel.reset` after each request.
-- **Use `EntityManager::clear()`** before each request in a middleware or event listener (or rely on the Doctrine bundle's `Doctrine\Bundle\DoctrineBundle\ManagerConfigurator` when it is correctly configured for the Workerman runtime).
-- **Use the `max_requests` or `always` reload strategy** to periodically recreate the container as a safety net:
+- **Keep services stateless, or reset them.** Implement `Symfony\Contracts\Service\ResetInterface` in a service that keeps data of a request.
+  You can also add a `reset()` method and the `kernel.reset` tag. The bundle resets these services after each request.
+- **Let Doctrine clear the entity managers.** With `doctrine/doctrine-bundle`, the services reset clears each entity manager after each request.
+  See [Doctrine](configuration.md#doctrine).
+- **Use the `max_requests` or `always` reload strategy** as a safety net. Then the server replaces the container from time to time:
   ```yaml
   workerman:
     reload_strategy:
@@ -55,7 +60,10 @@ See [Commands](commands.md#workermandebugstate) for what the command cannot see.
 
 ### The problem
 
-Static class properties, global variables, and closures that capture variables by reference persist across requests. Code that works correctly in PHP-FPM (where the process is killed after the request) can silently leak state in a long-running worker.
+Static class properties and global variables stay between requests.
+So do closures that capture variables by reference.
+PHP-FPM starts each request with clean memory.
+A long-running worker does not, so correct PHP-FPM code can leak state.
 
 ### Detection
 
@@ -66,7 +74,7 @@ Static class properties, global variables, and closures that capture variables b
 ### Mitigation
 
 - **Avoid static state entirely** for request-scoped data.
-- If you must use static properties (e.g. for a memoisation cache), ensure they are scoped per worker and cleared when no longer needed.
+- If you must use static properties, for example for a cache, clear them when you do not need them. Each worker has its own copy.
 - **Prefer dependency injection** over global state.
 - Use the `exception` reload strategy to restart the worker when an unexpected exception occurs:
   ```yaml
@@ -146,7 +154,7 @@ Common blocking operations:
 
 - **Set [`max_execution_time`](configuration.md#max-execution-time)** so that a stuck request cannot block a worker forever. Also set a timeout on each network call.
 - **Do not use `sleep()`, `usleep()`, or `time_nanosleep()` in request handlers.** Use Workerman's `Timer::add()` or the bundle's [scheduler](scheduler.md) for periodic work.
-- **Use non-blocking HTTP clients** such as `React\Http\Browser` or Guzzle with the `curl` handler in parallel mode.
+- **Send independent HTTP requests in parallel**, for example with the async requests of Guzzle. This makes the wait shorter. The worker still blocks until you have the last response.
 - **Offload slow operations** to a separate worker process running as a [supervised process](supervisor.md).
 - **Increase the number of worker processes** (`processes: N`) so that other workers can handle requests while one is blocked. This treats the symptom, not the cause — still aim to fix blocking calls.
 - Consider using the `php-event` extension for better event-loop performance.
@@ -155,9 +163,12 @@ Common blocking operations:
 
 ### The problem
 
-Database servers close idle connections after a timeout (`wait_timeout` in MySQL, `idle_in_transaction_session_timeout` in PostgreSQL). In a long-running worker, a DB connection opened at worker start will be silently closed by the server if no query is executed within the timeout window. The worker will then throw a `MySQL has gone away` or similar error on the next query.
+Database servers close idle connections after a timeout (`wait_timeout` in MySQL, `idle_in_transaction_session_timeout` in PostgreSQL).
+A long-running worker keeps its connection open.
+If it sends no query for too long, the database server closes the connection without a message.
+The next query then fails with `MySQL has gone away` or a similar error.
 
-This also affects Doctrine's `EntityManager` which holds a reference to the connection.
+This also affects the Doctrine `EntityManager`, because it keeps the connection.
 
 ### Detection
 
@@ -167,17 +178,11 @@ This also affects Doctrine's `EntityManager` which holds a reference to the conn
 
 ### Mitigation
 
-- **Enable the `max_requests` reload strategy** so workers are recycled before connections go stale:
-  ```yaml
-  workerman:
-    reload_strategy:
-      max_requests:
-        active: true
-        requests: 500
-  ```
 - **Keep the Doctrine integration on** (the default). With `doctrine/doctrine-bundle`, the bundle checks the open connections before a request, closes the dead ones and rolls back transactions that a request left open. See [configuration.md](configuration.md#doctrine) and the `check_interval` option.
 - **Use `idle_connection_ttl`.** DoctrineBundle has this option for long-running processes. It closes connections that were opened too long ago. Check the DoctrineBundle docs for your version.
-- **Set `wait_timeout` appropriately** on your MySQL server (at least higher than your `max_requests` × average request duration).
+- **Set `wait_timeout` for the idle time.** MySQL counts the time since the last query of a connection. A value that you raise must be longer than the longest pause of a worker.
+
+> **Note:** The `max_requests` reload strategy does not solve this problem. It counts requests, not time, so a worker without traffic keeps its old connection.
 
 ## Opcache Caveats
 
@@ -185,11 +190,12 @@ This also affects Doctrine's `EntityManager` which holds a reference to the conn
 
 PHP's opcache caches compiled PHP files in shared memory. In a long-running worker:
 
-1. **File-monitor reload vs. opcache** — When using `file_monitor` reload strategy, file changes are detected and the worker reloads. However, opcache's `validate_timestamps` setting controls whether PHP checks if files have changed on disk. If `opcache.validate_timestamps=0` (common in production for performance), PHP never looks at the files by itself. The `file_monitor` reload and `bin/console workerman:server reload` both go through the master process, which invalidates its OPcache first (see [Deployment](deployment.md#opcache)). A worker that is replaced alone, for example by the `always` strategy, does not get this invalidation.
+1. **File-monitor reload and opcache** — The `file_monitor` strategy finds file changes and reloads the workers. The opcache setting `validate_timestamps` controls if PHP checks the files on disk. If `opcache.validate_timestamps=0` (common in production for performance), PHP never looks at the files by itself. The `file_monitor` reload and `bin/console workerman:server reload` both go through the master process, which invalidates its OPcache first (see [Deployment](deployment.md#opcache)). A worker that the server replaces alone, for example by the `always` strategy, does not get this invalidation.
 
 2. **Development workflow** — In dev mode with `file_monitor` active, you need `opcache.validate_timestamps=1` and `opcache.revalidate_freq=0` so that code changes are picked up immediately.
 
-3. **Memory exhaustion** — Opcache uses a fixed-size shared memory buffer. If your application grows significantly, opcache may run out of memory and stop caching new files, silently falling back to interpreting them.
+3. **Memory limit** — Opcache uses shared memory of a fixed size. A large application can fill it.
+Then opcache stops caching new files, and PHP compiles them each time. You get no message.
 
 ### Detection
 
@@ -212,13 +218,16 @@ PHP's opcache caches compiled PHP files in shared memory. In a long-running work
   - Or use `bin/console workerman:server restart` (which starts a completely new set of workers) instead of `reload`.
   - Or set `opcache.validate_timestamps=1` with `opcache.revalidate_freq=2` (check every 2 seconds — acceptable for most deployments).
 - **Monitor opcache memory** — Use `opcache_get_status()['memory_usage']['free_memory']` in a health-check endpoint or (for prometheus) expose it via the [symfony-opcache-metrics](https://github.com/ovrflo/symfony-opcache-metrics) bundle.
-- **Use the `always` reload strategy during an active deploy window** only with `opcache.validate_timestamps=1`: each worker is then replaced after one request and reads the new files.
+- **Use the `always` reload strategy during a deploy** only with `opcache.validate_timestamps=1`.
+  The server then replaces each worker after one request, and the new worker reads the new files.
 
 ## gRPC Extension and Fork Safety
 
 ### The problem
 
-If you have the `grpc` PHP extension installed, it spawns internal background threads. Forking a worker process (which happens in the scheduler when tasks run in forked child processes) will **deadlock** in these extension threads unless fork support is explicitly enabled.
+The `grpc` PHP extension starts background threads.
+The scheduler forks a child process for each task.
+Such a child can **deadlock** on these threads, unless you turn fork support on.
 
 ### Symptoms
 
@@ -243,46 +252,43 @@ and `GRPC_ENABLE_FORK_SUPPORT` is unset.
 
 ### The other direction: shutdown hangs and SIGKILL termination
 
-Fork support fixes the deadlock *inside* forked children, but it leaves a
-second grpc hazard: `grpc_shutdown()` — which runs when a PHP process
-exits — can hang indefinitely in a forked child (observed on macOS with
-Homebrew PHP; the shutdown handler waits on a condition variable that
-never fires). A supervised process worker or a scheduled task child that
-finishes its work therefore never dies, the supervisor cannot respawn it,
-and failed runs leave live processes behind.
+Fork support fixes the deadlock *inside* forked children.
+A second grpc problem stays.
+`grpc_shutdown()` runs when a PHP process exits.
+It can hang with no end in a forked child.
+We saw this on macOS with Homebrew PHP. A child that hangs never ends, also when its work is finished.
+The supervisor cannot start such a supervised process again.
+Failed runs leave live processes behind.
 
-Because of this, when the `grpc` extension is loaded the bundle terminates
-worker children with **SIGKILL** instead of `exit()` (see
-[`ProcessTerminator`](../src/Util/ProcessTerminator.php), which is also
-used by the cache-warmup child via `posix_kill()`). SIGKILL bypasses PHP
-module shutdown entirely. Scheduler task children use a separate
-`php -n -r 'exit(<code>);'` hand-off, so the `grpc` extension is not loaded in
-the hand-off process; SIGKILL is only their fallback when `pcntl_exec` is
-unavailable or fails.
+So when the `grpc` extension is loaded, the bundle ends worker children with **SIGKILL**, not with `exit()`.
+See [`ProcessTerminator`](../src/Util/ProcessTerminator.php).
+The cache warmup child also ends with SIGKILL, through `posix_kill()`.
+SIGKILL skips the shutdown of all PHP modules.
+A scheduler task child, on every host, replaces itself with a `php -n -r 'exit(<code>);'` process.
+That process does not load `grpc`.
+The child uses SIGKILL only when `pcntl_exec` is missing or fails.
 
-- **Trade-off:** destructors and `register_shutdown_function()` callbacks
-  are skipped for supervised processes on grpc hosts, and for every scheduler
-  task child (the hand-off skips PHP shutdown). Logging directly before
-  termination is unaffected (it is synchronous).
-- **Stop/reload on grpc hosts:** prefer *non-graceful* `stop` / `reload`
-  (SIGINT/SIGUSR1). A graceful stop (`SIGQUIT`, or `SIGTERM` with
-  `graceful_sigterm`) now has a `graceful_stop_timeout` SIGKILL backstop, so
-  it ends, but on grpc hosts it can wait up to that timeout (default 30 s)
-  for children stuck in `grpc_shutdown`.
-- **Zombie master after a hung daemonize intermediate:** when the
-  intermediate hangs in `grpc_shutdown()` it never reaps the SIGINTed
-  master, which stays a zombie. Since issue #651 the liveness check reads
-  the kernel state via `ps -o stat=` on macOS/BSD (a zombie reports state
-  `Z`), so `workerman:server stop` no longer waits out the full
-  `stop_timeout` in this scenario and returns success once the master is
-  dead. The hung intermediate itself is still not reaped/killed on
-  non-Linux; clean it up by hand if it accumulates.
+- **Trade-off:** on grpc hosts, supervised processes do not run destructors or `register_shutdown_function()` callbacks.
+  No scheduler task child runs them, on any host.
+  A log line that you write just before the end still arrives.
+- **Stop and reload on grpc hosts:** prefer `stop` and `reload` without `-g` (SIGINT and SIGUSR1).
+  A graceful stop is `SIGQUIT`, or `SIGTERM` with `graceful_sigterm`.
+  It ends after `graceful_stop_timeout` (default 30 seconds) at the latest, with SIGKILL.
+  On grpc hosts it can wait that long for children that hang in `grpc_shutdown`.
+- **Zombie master after a hung daemon start:** `start -d` uses a short intermediate process.
+  If it hangs in `grpc_shutdown()`, it never collects the stopped master.
+  The master then stays a zombie.
+  On macOS and BSD, the bundle reads the process state with `ps -o stat=`.
+  A zombie has the state `Z`.
+  So `workerman:server stop` does not wait the full `stop_timeout`. It reports success as soon as the master is dead.
+  Outside Linux, the bundle does not kill the hung intermediate process.
+  Stop it by hand if you find more of them.
 
 ## Big StreamedResponse Bodies Are Cut
 
 ### The problem
 
-A `StreamedResponse` writes its chunks in one event-loop tick. The client cannot read in between, so the send buffer of the connection fills up. When more than about 1 MB is waiting (`maxSendBufferSize`), Workerman drops the next chunk. On a Unix socket this can occur earlier than on TCP, because the kernel buffer is smaller.
+A `StreamedResponse` writes all its chunks in one step of the event loop. The client cannot read in between, so the send buffer of the connection fills up. When more than about 1 MB is waiting (`maxSendBufferSize`), Workerman drops the next chunk. On a Unix socket this can occur earlier than on TCP, because the kernel buffer is smaller.
 
 ### Detection
 
@@ -295,50 +301,14 @@ The bundle logs a warning, `Streamed response was cut`, and closes the connectio
 
 ## Sessions in a long-running worker
 
-A worker process handles many requests, but a Symfony session is scoped to one
-request: the session listener opens it from the request cookie and saves it
-before the response is sent. tests/SessionTest.php runs two requests on the
-same single-worker test server and asserts that a request without the session
-cookie gets an empty session, not the value written by the first request. It
-also checks that SessionInterface::migrate() sends a new session id.
+A worker process handles many requests, but a Symfony session belongs to one request.
+The session listener opens it from the request cookie.
+It saves it before the server sends the response.
+`tests/SessionTest.php` sends two requests to a test server with one worker.
+The request without the session cookie gets an empty session, not the value of the first request.
+The test also checks that `SessionInterface::migrate()` sends a new session ID.
 
-Keep sessions on Symfony's session storage (the test app uses the mock-file
-factory, as a test app should). Do not keep request data in a global such as
-$_SESSION outside the request lifecycle: that is the state that would survive
-into the next request on the same worker.
-
-## Ports used by the test suite
-
-`composer test` boots a real Workerman daemon that binds **127.0.0.1:8888**,
-**127.0.0.1:9999** and **127.0.0.1:9991** by default (the last is the
-middleware dispatch-contract server). `tests/App/TestPorts.php` is the single
-source for the kernel, the bootstrap readiness check, the wait script and every
-test client. Override a port with `WMB_PORT_HTTP`, `WMB_PORT_SECOND` or
-`WMB_PORT_THIRD` (1..65535); the listen *address* is `WMB_LISTEN_ADDR`
-(default `127.0.0.1`).
-
-To run two worktrees on the same host, give the second worktree its own set and
-override all three ports so no default is left behind:
-
-```bash
-WMB_PORT_HTTP=18888 WMB_PORT_SECOND=19999 WMB_PORT_THIRD=19991 composer test
-```
-
-A non-default set compiles into its own `var/cache/ports-<ports>-<address-hash>`
-directory, so changing either the ports or `WMB_LISTEN_ADDR` gets a fresh
-container. The default set keeps `var/cache/<env>`: after changing only
-`WMB_LISTEN_ADDR` with the default ports, stop the daemon and remove
-`var/cache/<env>` so the new bind address is not masked by the cached one.
-
-"Address already in use" during `composer test` means one of the three ports
-is held by a stale daemon or an unrelated service. Find and free it (replace
-the ports with your `WMB_PORT_*` values when you use overrides):
-
-```bash
-lsof -i :8888 -i :9999 -i :9991   # or: ss -tlnp | grep -E '8888|9999|9991'
-php tests/App/index.php stop       # stop a daemon left by an interrupted run
-```
-
-Additional knobs (parallel runs across git worktrees, ephemeral Docker port
-publishing) are documented in
-[CONTRIBUTING.md](../CONTRIBUTING.md#parallel-test-runs-across-git-worktrees).
+Keep sessions in the session storage of Symfony.
+The test application uses the mock-file factory.
+Do not keep request data in a global such as `$_SESSION` after the request ends.
+Such data stays for the next request of the same worker.

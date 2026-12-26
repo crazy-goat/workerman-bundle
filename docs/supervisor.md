@@ -108,8 +108,8 @@ With the default configuration there is no pause between restarts.
 Turn on the [restart delay](#restart-delay) to add one.
 
 If your method throws an exception, it is the same.
-The exception is caught and reported with `ProcessErrorEvent`.
-Then the method counts as ended, and the process is started again.
+The bundle catches the exception and reports it with `ProcessErrorEvent`.
+Then the method counts as ended, and the process starts again.
 
 So a method that returns or fails at once is started again and again, many times a second.
 Turn on the restart delay, or add a `sleep()` or wait for new work inside your loop.
@@ -218,11 +218,12 @@ workerman:
         healthy_after: 30     # a run this long resets the counter
 ```
 
-The bundle keeps one small state file per process slot in the `restart/`
-subdirectory of the PID file directory (`var/run/restart/` by default).
+The bundle keeps one small state file for each process slot.
+The files are in `restart/` in the directory of the PID file (`var/run/restart/` by default).
 The file holds the failure count, the last start time and whether the unhealthy line was written.
-The master creates `restart/` before it forks the workers and gives it to the
-configured `user`/`group`, so the workers can write it after dropping privileges.
+The master creates `restart/` before it forks the workers.
+It gives the directory to the configured `user` and `group`.
+So the workers can write it after they drop their privileges.
 
 When root starts the server, root uses the `restart/` directory only if no other user can redirect it:
 
@@ -236,9 +237,9 @@ The delay works only if the workers can use `restart/`:
 - Workers of a `user` other than root must be able to write it.
 - Workers of root need a `restart/` that root owns and that no other user can write.
 
-In all other cases the server runs without the restart delay. `start` and `restart` write a `[WARN]` line
-to the log that says why. This also applies to a start by a user other than root that cannot write
-`restart/`.
+In all other cases the server runs without the restart delay.
+`start` and `restart` write a `[WARN]` line to the log that says why.
+This also applies when a user other than root cannot write `restart/`.
 
 With `user` or `group` set, the bundle adds the search permission (`x`) for the group and for others to the
 PID directory. It does not remove a permission.
@@ -253,15 +254,16 @@ PID directory. It does not remove a permission.
 - Set `delay: 0` to keep the old behaviour. `max_failures: 0` turns the line off.
 - `healthy_after: 0` treats every start as healthy, so the backoff never waits.
   A `max_delay` smaller than `delay` is raised to `delay`.
-- An intentional reload (manual, file monitor or a reload strategy) forgets the
-  slot's failure count, so a healthy worker that recycles is not reported as unhealthy.
+- A planned reload sets the failure count of the slot to zero.
+  A planned reload is a manual reload, a file monitor reload or a reload strategy.
+  So the bundle does not call a healthy worker unhealthy.
 
 A process can set its own first and maximum wait with `restartDelay` and
 `maxRestartDelay`, or with the tag attributes `restart_delay` and
 `max_restart_delay`. The global `max_failures` and `healthy_after` still apply.
 
-The wait is made of short sleeps and calls `pcntl_signal_dispatch()` between them,
-so a stop or reload ends the waiting child at once instead of after the full delay.
+The child waits in short sleeps and calls `pcntl_signal_dispatch()` between them.
+So a stop or reload ends the waiting child at once.
 
 ## Errors and events
 
@@ -289,13 +291,13 @@ Destructors and shutdown functions do not run.
 After a reload, the process starts again.
 
 Do not use the graceful option `-g` with `stop`, `restart` or `reload` when you have supervised processes.
-A graceful `stop` or `restart` now ends after `graceful_stop_timeout` (default
-30 seconds), then the master kills the worker with `SIGKILL`.
+A graceful `stop` or `restart` ends after `graceful_stop_timeout` (default 30 seconds).
+Then the master kills the worker with `SIGKILL`.
 Keep `graceful_stop_timeout` close to `stop_timeout` for such apps.
-A graceful `reload` (`-g`, `SIGUSR2`) still has no backstop and can hang;
-use a non-graceful reload.
+A graceful `reload` (`-g`, `SIGUSR2`) has no time limit and can hang.
+Use a reload without `-g`.
 See [#911](https://github.com/crazy-goat/workerman-bundle/issues/911).
-The `graceful_sigterm` option has the same backstop as a graceful stop.
+The `graceful_sigterm` option has the same time limit as a graceful stop.
 
 Save the state of your work often, because the process can be killed at any time.
 The supervisor does not use the [reload strategies](reload-strategies.md).

@@ -50,8 +50,8 @@ These are the options:
 The `-d` option has no effect on `stop` and `reload`.
 On its own, the `-g` option has no effect on `start`.
 
-You can use `-d` and `-g` in the same command: `-g` makes the stop or reload
-part graceful, and `-d` starts the new server in the background.
+You can use `-d` and `-g` in the same command.
+`-g` makes the stop or reload part graceful. `-d` starts the new server in the background.
 For example, `restart -g -d` and `restart -d -g` both start a daemon.
 
 Examples:
@@ -171,10 +171,11 @@ The exit code tells the state:
 |-----------|---------|---------|
 | 0 | `running` | The master process answered. Some workers can be without an answer. |
 | 3 | `not_running` | No server runs. |
-| 1 | `error` | The command cannot tell the state, for example another user runs the server, or the master process gave no data in `status_timeout`. |
+| 1 | `error` | The command cannot tell the state. For example, another user runs the server, or the master process gave no data in `status_timeout`. |
 
 Run the command as the user that started the server, or as `root`.
-Exit code 1 without a JSON document means that the command stopped before it read the status, for example because the application did not boot or an option is wrong.
+Exit code 1 without a JSON document means that the command stopped before it read the status.
+For example, the application did not boot or an option is wrong.
 
 ```json
 {
@@ -288,8 +289,8 @@ PID      Worker          CID       Trans   Protocol        ipv4   ipv6   Recv-Q 
 | `Local Address` | The local address, as `ip:port`. |
 | `Foreign Address` | The address of the other side, as `ip:port`. |
 
-> **Platform note:** `status` and `connections` send signals to the master process, so they work on Linux and macOS.
-> They do not work on Windows, because the commands use `posix_kill()`.
+> **Platform note:** `status` and `connections` send signals to the master process with `posix_kill()`.
+> So they work on Linux and macOS, and not on Windows.
 
 > **Note:** For better performance, Workerman recommends the `php-event` extension.
 
@@ -336,9 +337,11 @@ The command exists only when `kernel.debug` is true. It adds nothing to a runnin
 It reads the services of the compiled container and the source code of their classes.
 It lists a shared service when a method of the class writes a property after the construction.
 
-A write is an assignment (also `.=`, `[] =` and `++`), `unset()`, or a call such as `array_push()` or `sort()` with the property as the first argument.
-These methods are part of the construction, so the command ignores their writes:
-`__construct`, `__destruct`, `__clone`, `__unserialize`, `__wakeup`, `#[Required]` methods and the setter calls of the service definition.
+A write is an assignment (also `.=`, `[] =` and `++`) or `unset()`.
+It is also a call such as `array_push()` or `sort()` with the property as the first argument.
+The command ignores writes in methods that are part of the construction.
+These are `__construct`, `__destruct`, `__clone`, `__unserialize` and `__wakeup`.
+They are also `#[Required]` methods and the setter calls of the service definition.
 
 The command does not list these services:
 

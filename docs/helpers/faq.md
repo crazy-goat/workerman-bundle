@@ -29,6 +29,7 @@ your diff, read only those `###` entries — never the whole file.
 - `docs` — FAQ-019
 - `download` — FAQ-003
 - `env` — FAQ-036
+- `flock` — FAQ-043
 - `gc` — FAQ-023
 - `gh` — FAQ-017
 - `git-hooks` — FAQ-015
@@ -42,7 +43,7 @@ your diff, read only those `###` entries — never the whole file.
 - `lint` — FAQ-015, FAQ-031, FAQ-037
 - `listen-scheme` — FAQ-019
 - `logging` — FAQ-008
-- `long-running` — FAQ-018
+- `long-running` — FAQ-018, FAQ-042
 - `macos` — FAQ-007
 - `master` — FAQ-016
 - `memory` — FAQ-023
@@ -50,18 +51,19 @@ your diff, read only those `###` entries — never the whole file.
 - `mocks` — FAQ-022
 - `permissions` — FAQ-005, FAQ-036, FAQ-040
 - `php-strings` — FAQ-027
-- `php82` — FAQ-037
+- `php82` — FAQ-037, FAQ-043
 - `php84` — FAQ-029
 - `phpbench` — FAQ-028
 - `phpstan` — FAQ-014, FAQ-029
 - `ports` — FAQ-009
-- `process` — FAQ-007, FAQ-030, FAQ-032, FAQ-038, FAQ-039
+- `process` — FAQ-007, FAQ-030, FAQ-032, FAQ-038, FAQ-039, FAQ-042, FAQ-043
 - `reflection` — FAQ-038
 - `response-strategy` — FAQ-001, FAQ-002
 - `runner` — FAQ-036
 - `scheduler` — FAQ-020, FAQ-021
 - `security` — FAQ-027, FAQ-041
 - `sfx` — FAQ-003
+- `signals` — FAQ-042
 - `state` — FAQ-018
 - `static-files` — FAQ-004
 - `streamed-response` — FAQ-002
@@ -161,14 +163,14 @@ inside `runAll()` (feof() on null).
 `Symfony\Runtime\GenericRuntime::__construct()` calls `umask(0o000)` in debug, and `Workerman\Worker::daemonize()` calls `umask(0)` before forking workers, so setting `umask(0077)` at the top of `tests/App/index.php` (or before starting the daemon) is overwritten before the kernel writes `var/cache`/`var/log`. `tests/App/bootstrap.php` pins the umask for the PHPUnit process and calls `harden_test_var_tree()` **after** `workerman_start()` to chmod the daemon's tree (drop group/other bits on dirs, group/other write on files). See #778.
 
 ### "Address already in use" when running `composer test`
-<!-- kb: id=FAQ-009 date=2026-11-07 tags=tests,ports,daemon trigger="composer test fails with connection errors or 'Address already in use' on the test ports" hits=0 status=promoted gate="AGENTS.md + docs/troubleshooting.md § Ports used by the test suite document WMB_PORT_HTTP/SECOND/THIRD and php tests/App/index.php stop; tests/TestPortsTest.php covers the resolution" -->
+<!-- kb: id=FAQ-009 date=2026-11-07 tags=tests,ports,daemon trigger="composer test fails with connection errors or 'Address already in use' on the test ports" hits=0 status=promoted gate="AGENTS.md + CONTRIBUTING.md document WMB_PORT_HTTP/SECOND/THIRD and php tests/App/index.php stop; tests/TestPortsTest.php covers the resolution" -->
 
 Promoted — ports default to 8888/9999/9991 and are overridden with `WMB_PORT_HTTP`/`WMB_PORT_SECOND`/`WMB_PORT_THIRD` (resolved by `tests/App/TestPorts.php`); `php tests/App/index.php stop` clears a stale daemon.
 
 ### How the test suite works
 <!-- kb: id=FAQ-010 date=2026-08-08 tags=tests,coverage trigger="running or debugging the test suite" hits=0 status=promoted gate="composer.json test scripts + AGENTS.md" -->
 
-Promoted — the three scripts live in `composer.json`; ports 8888/9999/9991 and the daemon stop command in `AGENTS.md` / `docs/troubleshooting.md`. Gotcha that survives here: on slow hosts (grpc/macOS) Composer's 300 s process timeout can kill `phpunit` mid-run — raise it with `COMPOSER_PROCESS_TIMEOUT=1800 composer test`.
+Promoted — the three scripts live in `composer.json`; ports 8888/9999/9991 and the daemon stop command in `AGENTS.md`. Gotcha that survives here: on slow hosts (grpc/macOS) Composer's 300 s process timeout can kill `phpunit` mid-run — raise it with `COMPOSER_PROCESS_TIMEOUT=1800 composer test`.
 
 ### CI enforces an 80% line-coverage floor
 <!-- kb: id=FAQ-011 date=2026-08-08 tags=tests,coverage,ci trigger="adding logic that needs coverage" hits=0 status=promoted gate="composer.json coverage:check + tests/CoverageCiGateTest.php" -->
@@ -351,3 +353,13 @@ Mirror image of FAQ-029: `new readonly class` (anonymous readonly class) is PHP 
 <!-- kb: id=FAQ-038 date=2026-09-09 tags=tests,process,reflection trigger="needing to test an unreadable/edge branch of a final readonly class that reads real /proc for a live process" hits=0 status=active -->
 
 A fail-closed branch (e.g. unreadable UID / start time in `ProcessInspector::matchesFingerprint()`) cannot be reached through a real `/proc` read on a live process: a live process always yields readable values, and making `/proc` genuinely unreadable needs a `hidepid` mount. `final readonly` classes cannot be mocked, and public static readers (`MasterFingerprint::readUidForPid()`) cannot be monkey-patched. The seam that works: extract the branch decision into a private method taking a value DTO (`ProcessSnapshot`) and invoke it via reflection with a crafted snapshot — see the crafted-snapshot tests in `tests/ProcessInspectorTest.php`. Plan for Rector's `RemoveAlwaysElseRector` if the extraction makes the surrounding `if/else` always-return: flatten to early returns. Keep mismatch tests (real `/proc`, wrong values) alongside the crafted-snapshot unreadable tests — they are complementary, not redundant. Discovered in #567 (PR #801).
+
+### Check the inode of a lock file after `flock()`, and clear the stat cache first
+<!-- kb: id=FAQ-043 date=2026-12-26 tags=process,flock,php82 trigger="code that locks a file which another process can delete or replace" hits=0 status=active -->
+
+A lock on a deleted file protects nothing, so compare `fstat()` of the handle with `lstat()` of the path after the lock. On PHP 8.2 the path result can come from the stat cache: call `clearstatcache(true, $path)` before it. Never share the descriptor across a fork, because a lock belongs to the open file. See `SchedulerWorker::isPidFileInodeMismatch()` (#1230); the bug showed only in the PHP 8.2 leg of CI.
+
+### Workers run with async signals off
+<!-- kb: id=FAQ-042 date=2026-12-26 tags=process,signals,long-running trigger="pcntl_async_signals, pcntl_alarm or a signal handler in an HTTP worker" hits=0 status=active -->
+
+With async signals on, a reload or stop handler of Workerman can run in the middle of a request. `ExecutionTimeLimit` defers these signals and raises them again after the request. PHP also drops a pending signal when the interrupted internal call throws. A test that changes a handler must restore the previous one (`pcntl_signal_get_handler()`), because `tests/App/bootstrap.php` ignores `SIGUSR1`.

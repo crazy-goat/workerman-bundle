@@ -7,6 +7,7 @@ This directory contains documentation for the WorkermanBundle.
 ### User-facing (included in Composer dist archives)
 
 - [README.md](README.md) — This documentation index
+- [fork-differences.md](fork-differences.md) — How this fork differs from the upstream bundle
 - [getting-started.md](getting-started.md) — Requirements, install, minimal config and first start
 - [configuration.md](configuration.md) — Every config key and environment variable
 - [commands.md](commands.md) — Every console command with its options
@@ -30,6 +31,7 @@ This directory contains documentation for the WorkermanBundle.
 - [build-packaging.md](build-packaging.md) — PHAR and standalone binary packaging and the runtime environment
 - [security.md](security.md) — Security hardening and trusted hosts
 - [troubleshooting.md](troubleshooting.md) — Long-running worker pitfalls and mitigations
+- [websocket.md](websocket.md) — Design note: WebSocket listeners are not supported yet
 
 ### Contributor-facing (in the source repository, not the dist archive)
 
@@ -41,5 +43,6 @@ This directory contains documentation for the WorkermanBundle.
 
 For bundle usage and configuration, see the [main README](../README.md);
 for a short contributor checklist, see [CONTRIBUTING.md](https://github.com/crazy-goat/workerman-bundle/blob/master/CONTRIBUTING.md).
-Contributor links above point to GitHub so they also work when reading this index
-from an installed dist archive; in a source checkout, the same paths are local.
+The contributor links above point to GitHub.
+So they also work when you read this index from an installed dist archive.
+In a source checkout, the same files are on your disk.

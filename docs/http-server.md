@@ -11,7 +11,8 @@ The config keys are in the [configuration reference](configuration.md#servers).
 `listen` is required.
 A server without `listen` does not start.
 Use `http://` or `https://`, for example `http://0.0.0.0:80`.
-WebSocket listeners (`ws://`, `wss://`) are not supported yet and are rejected at startup. The spike and decision are in [WebSocket support](websocket.md).
+The server does not support WebSocket listeners (`ws://`, `wss://`) yet. It rejects them at start.
+The reasons are in [WebSocket support](websocket.md).
 
 For `https://` you also need `local_cert` and `local_pk`.
 The bundle checks both files before the start.
@@ -422,7 +423,10 @@ The server sends a Symfony response in the way that fits its type.
 - A `BinaryFileResponse` sends the file.
 - A `StreamedResponse` is sent in chunks with `Transfer-Encoding: chunked`. Then the memory does not grow with the size of the body. HTTP/1.0 clients get the body without chunks, and the connection is closed after it.
 - For a `HEAD` request, the server sends the headers and no body.
-- A file response that Symfony made bodyless sends no file either: a `1xx`, `204` or `304` status, and the `X-Sendfile` or `X-Accel-Redirect` hand-off, where the server in front sends the file. The reply keeps the `Content-Length` that `prepare()` set — the file size for the hand-off, `0` for the empty statuses — and the file is not opened.
+- Symfony can remove the body of a file response. Then the server sends no file and does not open it.
+  This happens with a `1xx`, `204` or `304` status.
+  It also happens with the `X-Sendfile` or `X-Accel-Redirect` hand-off, where the server in front sends the file.
+  The reply keeps the `Content-Length` that `prepare()` set: the file size for the hand-off, `0` for the empty statuses.
 
 ### X-Sendfile and X-Accel-Redirect
 
