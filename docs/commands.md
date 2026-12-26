@@ -9,6 +9,7 @@ For the scripts of the bundle itself, see [`bin/README.md`](../bin/README.md).
 | Command | What it does |
 |---------|--------------|
 | `workerman:server` | Starts, stops and controls the server. |
+| `workerman:debug:state` | Lists the services that can keep state between requests. Debug mode only. |
 | `workerman:build:phar` | Builds a PHAR archive of your application. |
 | `workerman:build:bin` | Builds a standalone binary of your application. |
 
@@ -220,6 +221,41 @@ In a deploy script, run `bin/console workerman:server reload` instead.
 
 It needs the `pcntl` and `posix` PHP extensions.
 The Workerman runtime always has them.
+
+## `workerman:debug:state`
+
+```bash
+bin/console workerman:debug:state [--namespace=PREFIX] [--vendor]
+```
+
+The command exists only when `kernel.debug` is true. It adds nothing to a running server.
+It reads the services of the compiled container and the source code of their classes.
+It lists a shared service when a method of the class writes a property after the construction.
+
+A write is an assignment (also `.=`, `[] =` and `++`), `unset()`, or a call such as `array_push()` or `sort()` with the property as the first argument.
+These methods are part of the construction, so the command ignores their writes:
+`__construct`, `__destruct`, `__clone`, `__unserialize`, `__wakeup`, `#[Required]` methods and the setter calls of the service definition.
+
+The command does not list these services:
+
+* services that implement `Symfony\Contracts\Service\ResetInterface`
+* services with the `kernel.reset` tag
+* services whose classes are in `vendor/`, unless you use `--vendor`
+
+| Option | What it does |
+|--------|--------------|
+| `--namespace=PREFIX` | Shows only the classes of this namespace, for example `App`. |
+| `--vendor` | Also reads the classes in `vendor/`, also the parent classes of your classes. The list can be long. |
+
+The command cannot see all state. It does not report these cases:
+
+* a change inside an object, for example `$this->items->add($item)` or `$this->storage->attach($object)`
+* a write from another class, through a reference, or through `[$this->a] = $values`
+* a lazy value or a memo with `??=`
+* static properties, static variables and global variables
+* services that are not shared, and objects that are not services
+
+An empty list does not prove that the application has no state leak.
 
 ## `workerman:build:phar`
 

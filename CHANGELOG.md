@@ -10,7 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The new `workerman.messenger` list runs Symfony Messenger consumers in their own processes, next to the HTTP server, also for `scheduler_default`. Each process runs `messenger:consume`, so retries, the failure transport and the service reset work. `symfony/messenger` stays optional. See [messenger.md](docs/messenger.md) (#995)
+- New command `workerman:debug:state`, only in debug mode: it lists the shared services that write their own properties after the construction and are not reset between requests. The list contains hints and is not complete. See [commands.md](docs/commands.md#workermandebugstate) (#1006)
 - New option `log_file_max_size`: the size at which Workerman cuts `log_file` and deletes the older half. `0` never cuts the file, for use with logrotate. Without the option, the limit stays 10 MB. See [configuration.md](docs/configuration.md#log-file-size) (#1005)
+
+### Fixed
+
+- `docs/troubleshooting.md` now names the right reset interface, `Symfony\Contracts\Service\ResetInterface` (#1006)
 
 ## [0.34.0] - 2026-12-26
 

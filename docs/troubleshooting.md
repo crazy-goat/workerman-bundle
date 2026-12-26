@@ -23,9 +23,23 @@ Commonly affected services:
 - Entities that should have been updated in the database still return old values
 - Monotonically growing memory usage that never drops after a response is sent
 
+### Find the risky services
+
+In debug mode, this command lists the shared services that change their own properties after the construction.
+It skips the services that implement `ResetInterface` or have the `kernel.reset` tag, and it skips `readonly` properties.
+
+```bash
+bin/console workerman:debug:state
+bin/console workerman:debug:state --namespace=App
+```
+
+The list contains hints, not errors.
+A cache that does not depend on the request is safe.
+See [Commands](commands.md#workermandebugstate) for what the command cannot see.
+
 ### Mitigation
 
-- **Ensure services are stateless or properly reset**. The best approach is to mark request-scoped services as `kernel.reset`-aware by implementing `Symfony\Component\HttpKernel\DependencyInjection\ResettableServiceInterface` (or adding a `reset()` method with the `kernel.reset` tag). Workerman calls `kernel.reset` after each request.
+- **Ensure services are stateless or properly reset**. The best approach is to mark request-scoped services as `kernel.reset`-aware by implementing `Symfony\Contracts\Service\ResetInterface` (or adding a `reset()` method with the `kernel.reset` tag). Workerman calls `kernel.reset` after each request.
 - **Use `EntityManager::clear()`** before each request in a middleware or event listener (or rely on the Doctrine bundle's `Doctrine\Bundle\DoctrineBundle\ManagerConfigurator` when it is correctly configured for the Workerman runtime).
 - **Use the `max_requests` or `always` reload strategy** to periodically recreate the container as a safety net:
   ```yaml

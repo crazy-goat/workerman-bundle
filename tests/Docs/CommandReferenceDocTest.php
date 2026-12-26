@@ -86,6 +86,6 @@ final class CommandReferenceDocTest extends TestCase
         $names = array_keys(iterator_to_array(self::commandProvider()));
         sort($names);
 
-        self::assertSame(['workerman:build:bin', 'workerman:build:phar', 'workerman:server'], $names);
+        self::assertSame(['workerman:build:bin', 'workerman:build:phar', 'workerman:debug:state', 'workerman:server'], $names);
     }
 }

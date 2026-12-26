@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Attribute\AsTask;
 use CrazyGoat\WorkermanBundle\Command\BuildBinCommand;
 use CrazyGoat\WorkermanBundle\Command\BuildPathResolver;
 use CrazyGoat\WorkermanBundle\Command\BuildPharCommand;
+use CrazyGoat\WorkermanBundle\Command\DebugStateCommand;
 use CrazyGoat\WorkermanBundle\Command\WorkermanCommand;
 use CrazyGoat\WorkermanBundle\ConfigLoader;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\BinaryFileResponseReflector;
@@ -201,6 +202,13 @@ final readonly class ServicesConfigurator
             ->addTag('console.command')
             ->setAutowired(true)
         ;
+
+        if ($container->getParameter('kernel.debug') === true) {
+            $container
+                ->register(DebugStateCommand::class)
+                ->addTag('console.command')
+            ;
+        }
     }
 
     private function configureBuildServices(ContainerBuilder $container): void
