@@ -156,6 +156,22 @@ final class SocketOptionsE2ETest extends TestCase
         \fclose($other);
     }
 
+    public function testAnIpv6OnlyServerDoesNotStartOnAnIpv6PortInUse(): void
+    {
+        $this->requireIpv6();
+        $context = \stream_context_create(['socket' => ['ipv6_v6only' => true]]);
+        $other = \stream_socket_server('tcp://[::]:0', $code, $error, \STREAM_SERVER_BIND | \STREAM_SERVER_LISTEN, $context);
+        self::assertIsResource($other);
+        $port = (int) \substr((string) \strrchr((string) \stream_socket_get_name($other, false), ':'), 1);
+        $this->launch('http://[::]:' . $port, ['WMB_SOCKET_V6ONLY' => '1'], [self::APP, 'start']);
+
+        self::assertTrue(
+            Wait::until(fn(): bool => \str_contains((string) \file_get_contents($this->dir . '/server.log'), 'Cannot listen on tcp://[::]:' . $port), 30),
+            'No port error: ' . \file_get_contents($this->dir . '/server.log'),
+        );
+        \fclose($other);
+    }
+
     public function testListenOptionMovesAnIpv6ServerToIpv4(): void
     {
         $address = '127.0.0.1:' . $this->freePort();
@@ -253,6 +269,20 @@ final class SocketOptionsE2ETest extends TestCase
      */
     private function start(string $listen, string $address, array $environment, array $command = [self::APP, 'start']): void
     {
+        $this->launch($listen, $environment, $command);
+
+        self::assertTrue(
+            Wait::until(fn(): bool => $this->get($address, '/buffer') !== '', 30),
+            'No response: ' . \file_get_contents($this->dir . '/server.log'),
+        );
+    }
+
+    /**
+     * @param array<string, string> $environment
+     * @param list<string> $command
+     */
+    private function launch(string $listen, array $environment, array $command): void
+    {
         if (\str_starts_with($listen, 'https://')) {
             TlsTestCertificates::create($this->dir, 'unused');
         }
@@ -267,11 +297,6 @@ final class SocketOptionsE2ETest extends TestCase
         );
         self::assertIsResource($server);
         $this->server = $server;
-
-        self::assertTrue(
-            Wait::until(fn(): bool => $this->get($address, '/buffer') !== '', 30),
-            'No response: ' . \file_get_contents($this->dir . '/server.log'),
-        );
     }
 
     private function stopServer(): void

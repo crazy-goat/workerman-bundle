@@ -389,7 +389,7 @@ final class ServerWorkerTest extends TestCase
     {
         yield 'http' => ['http://[::]:8080'];
         yield 'https' => ['https://[::]:8443'];
-        yield 'unix socket' => ['http+unix:///tmp/socket-1016.sock'];
+        yield 'unix socket' => ['http+unix:///run/socket-1016.sock'];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('socketOptionListens')]
