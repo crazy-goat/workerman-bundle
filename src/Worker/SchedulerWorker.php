@@ -408,6 +408,7 @@ final class SchedulerWorker
 
     private function isPidFileInodeMismatch(mixed $fp, string $pidFile): bool
     {
+        clearstatcache(true, $pidFile);
         $statFd = @fstat($fp);
         $statPath = @lstat($pidFile);
         if ($statFd === false || $statPath === false) {
