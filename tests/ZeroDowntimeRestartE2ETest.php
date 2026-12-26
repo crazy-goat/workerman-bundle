@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
+use CrazyGoat\WorkermanBundle\Test\Fixtures\ZeroDowntimeTask;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -223,6 +224,41 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         self::assertSame('1', $this->body());
     }
 
+    public function testRootRunsScheduledTasksWithAUserAndARootOnlyPidDirectory(): void
+    {
+        $this->requireRoot();
+        \chmod($this->dir, 0755);
+        $this->runDir = $this->dir . '/run';
+        \mkdir($this->runDir, 0700);
+        foreach (['process.log', 'task.log', 'workerman.log'] as $log) {
+            \touch($this->dir . '/' . $log);
+            \chown($this->dir . '/' . $log, 'nobody');
+        }
+        $this->copyProjectWhereTheUserCanReadIt();
+        $previous = $this->runDir . '/workerman.task.' . \hash('xxh64', ZeroDowntimeTask::class . '::__invoke') . '.pid';
+        $held = \fopen($previous, 'c');
+        self::assertIsResource($held);
+        \chmod($previous, 0644);
+        self::assertTrue(\flock($held, LOCK_EX));
+        $env = ['WMB_ZDT_USER' => 'nobody'];
+        $mask = \umask(0022);
+        $this->warmUp('1', $env);
+        $this->startServer($env);
+        \umask($mask);
+        \usleep(2_500_000);
+        self::assertSame('', \file_get_contents($this->dir . '/task.log'), 'The run under the previous path still goes on');
+
+        \flock($held, LOCK_UN);
+        \fclose($held);
+
+        self::assertTrue(Wait::until(fn(): bool => (string) \file_get_contents($this->dir . '/task.log') !== '', 15), 'A task must run');
+        \clearstatcache();
+        self::assertSame(\posix_getpwnam('nobody')['uid'] ?? null, \fileowner($this->runDir . '/workerman.scheduler'));
+        self::assertStringNotContainsString('cannot open PID file', (string) \file_get_contents($this->dir . '/workerman.log'));
+        $this->console('1', ['stop'], $env);
+        self::assertSame(0, $this->exitCode);
+    }
+
     public function testRootSwitchesToTheNewReleaseWithAUserAndARootOnlyPidDirectory(): void
     {
         $this->requireRoot();
@@ -230,18 +266,19 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         $this->runDir = $this->dir . '/run';
         \mkdir($this->runDir);
         \chmod($this->runDir, 0755);
-        foreach (['process.log', 'workerman.log'] as $log) {
+        foreach (['process.log', 'task.log', 'workerman.log'] as $log) {
             \touch($this->dir . '/' . $log);
             \chown($this->dir . '/' . $log, 'nobody');
         }
         $this->copyProjectWhereTheUserCanReadIt();
-        $env = ['WMB_ZDT_USER' => 'nobody', 'WMB_ZDT_TASKS' => '0'];
+        $env = ['WMB_ZDT_USER' => 'nobody', ];
         $mask = \umask(0022);
         $this->warmUp('1', $env);
         $this->warmUp('2', $env);
         $this->startServer($env);
         $master = $this->masterPid();
         $this->waitForLog('process.log');
+        self::assertTrue(Wait::until(fn(): bool => (string) \file_get_contents($this->dir . '/task.log') !== '', 15), 'A task must run');
 
         $output = $this->console('2', self::RESTART, $env);
         \umask($mask);
@@ -251,6 +288,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         self::assertFalse($this->isAlive($master));
         self::assertSame('2', $this->body());
         $this->assertNoOverlap('process.log', 2);
+        $this->assertNoOverlap('task.log', 2);
         self::assertSame(0600, \fileperms($this->runDir . '/workerman.pid.handover.lock') & 0777);
         $this->console('2', ['stop'], $env);
         self::assertSame(0, $this->exitCode);

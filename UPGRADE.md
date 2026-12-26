@@ -24,6 +24,15 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.37
+
+### Status file of a `pid_file` without the `.pid` suffix
+
+Before, the status file of such a `pid_file` was the PID file itself, so `status` removed the PID file.
+Now the status file is `<pid_file>.status`, and the connections file is `<pid_file>.status.connection`.
+A `pid_file` that ends with `.pid` keeps its paths.
+Stop the server before the upgrade and start it after the upgrade.
+
 ## Upgrading to 0.35
 
 ### File permissions of the files of the server

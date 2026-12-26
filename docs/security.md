@@ -699,7 +699,19 @@ Keep these limits in mind:
 So the command refuses when `root` runs the server and another user can change that directory.
 The server then does not use `<pid_file>.handover` or its lock file.
 Start the server as that user instead.
-For a server without scheduled tasks, you can also put `pid_file` into a directory that only `root` can change.
+You can also put `pid_file` into a directory that only `root` can change.
+
+### Scheduled tasks and a directory that only root can change
+
+The scheduler runs as the `user` and writes files for its tasks next to `pid_file`.
+When only `root` can write there, `start` and `restart` prepare the subdirectory `workerman.scheduler` for the `user`.
+The scheduler then keeps its task files in that subdirectory.
+
+- `root` makes the directory, gives it to the `user` and adds the search permission to its parent.
+- `root` does not follow a link at that name. It writes a `[WARN]` line, and the tasks do not run.
+- `root` does not read the files in the subdirectory. It only removes the `.immediate` entries at a start, and does not follow links.
+
+In all other layouts, the task files stay next to `pid_file`.
 
 For a root start, keep `var/cache` owned by `root`, and warm up the cache as `root`.
 Give the `user` only the directories that the application writes, for example `var/log` and `var/run`.

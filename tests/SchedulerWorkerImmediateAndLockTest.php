@@ -58,7 +58,11 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
         Worker::$pidFile = $this->savedPidFile;
         Worker::$globalEvent = $this->savedEventLoop;
         (new \ReflectionProperty(Worker::class, 'outputStream'))->setValue(null, $this->savedOutputStream);
-        foreach (['/a', '/b', ''] as $dir) {
+        chmod($this->tmpDir . '/a', 0700);
+        foreach (['/a/workerman.scheduler', '/a', '/b', ''] as $dir) {
+            if (!is_dir($this->tmpDir . $dir)) {
+                continue;
+            }
             array_map(unlink(...), array_filter(glob($this->tmpDir . $dir . '/*') ?: [], is_file(...)));
             rmdir($this->tmpDir . $dir);
         }
@@ -410,6 +414,34 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
 
         $this->assertCount(1, $messages);
         $this->assertStringContainsString('lost its shared lock', $messages[0]);
+    }
+
+    public function testATaskThatStillRunsUnderThePreviousPathIsNotStartedAgain(): void
+    {
+        if (posix_geteuid() === 0) {
+            self::markTestSkipped('Root can write to every directory.');
+        }
+        $pidDir = dirname(Worker::$pidFile);
+        $name = sprintf('workerman.task.%s.pid', hash('xxh64', 'test.shared.once::__invoke'));
+        $previous = fopen($pidDir . '/' . $name, 'c');
+        $this->assertIsResource($previous);
+        $this->assertTrue(flock($previous, LOCK_EX));
+        mkdir($pidDir . '/workerman.scheduler', 0700);
+        chmod($pidDir, 0500);
+        $service = new ServiceMethod('test.shared.once', '__invoke');
+        $handler = $this->handler(fn(): int|false => file_put_contents($this->tmpDir . '/runs', 'x', FILE_APPEND));
+        $worker = $this->worker();
+
+        $this->invoke($worker, 'runCallback', new PeriodicalTrigger(3600), $service, 'task', $handler);
+        $this->reapChildren();
+        $this->assertFileDoesNotExist($this->tmpDir . '/runs');
+
+        fclose($previous);
+        $this->invoke($worker, 'runCallback', new PeriodicalTrigger(3600), $service, 'task', $handler);
+        $this->reapChildren();
+
+        $this->assertStringEqualsFile($this->tmpDir . '/runs', 'x');
+        $this->assertStringNotContainsString('cannot open PID file', $this->log());
     }
 
     private function requireLock(): void

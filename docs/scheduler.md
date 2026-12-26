@@ -143,7 +143,7 @@ services:
 - `jitter` also delays this first run. Use it when many tasks are `immediate`.
 - A run of the old scheduler that still works after a reload blocks the new run, as for every task.
 - `start`, `restart` and `reload` run the task again at once. In debug mode, the file monitor reloads after each code change, so the task runs after each change.
-- The master starts a crashed scheduler again. The new scheduler does not run the task if the task ran less than one interval ago. It waits for the rest of the interval. So a crash loop cannot run the task in a fast loop. The scheduler keeps the time of the last run in a `workerman.task.*.immediate` file next to the PID file.
+- The master starts a crashed scheduler again. The new scheduler does not run the task if the task ran less than one interval ago. It waits for the rest of the interval. So a crash loop cannot run the task in a fast loop. The scheduler keeps the time of the last run in a `workerman.task.*.immediate` file in the same directory as its lock files.
 
 ## More than one replica
 
@@ -261,6 +261,8 @@ Your task cannot block the scheduler, and a crash in the task does not stop the 
 
 Every task has a lock file.
 It is in the same directory as the Workerman PID file, and its name starts with `workerman.task.`.
+When `root` starts the server and the `user` cannot write to that directory, the files are in its subdirectory `workerman.scheduler`.
+See [Root Start and Runtime Files](security.md#root-start-and-runtime-files).
 Before a run, the scheduler takes the lock.
 If the lock is not free, the last run is still going.
 Then the scheduler skips this run and plans the next one.

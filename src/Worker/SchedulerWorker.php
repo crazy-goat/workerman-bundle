@@ -44,6 +44,8 @@ final class SchedulerWorker
 
     private ?OpenTelemetryFlusher $spans = null;
 
+    private ?string $runtimeDir = null;
+
     /**
      * @param mixed[] $schedulerConfig
      */
@@ -84,9 +86,21 @@ final class SchedulerWorker
         $this->worker->onWorkerStop = function (): void {
             $this->spans?->shutdown();
         };
-        $this->worker->onWorkerReload = static function (): void {
-            self::forgetImmediateRuns(dirname(Worker::$pidFile));
+        $this->worker->onWorkerReload = function (): void {
+            self::forgetImmediateRuns($this->runtimeDir());
         };
+    }
+
+    /**
+     * @internal
+     */
+    public static function prepareRuntimeDirectory(string $runtimeDir, ?string $user, ?string $group): ?string
+    {
+        if ($runtimeDir === '' || !\function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+            return null;
+        }
+
+        return RootStateDirectory::prepareForScheduler(rtrim($runtimeDir, '/'), (string) $user, (string) $group);
     }
 
     /**
@@ -98,9 +112,47 @@ final class SchedulerWorker
             return;
         }
 
-        foreach (glob(rtrim($runtimeDir, '/') . '/workerman.task.*.immediate') ?: [] as $file) {
-            @unlink($file);
+        $delete = static function (string $prefix): void {
+            foreach (glob($prefix . 'workerman.task.*.immediate') ?: [] as $file) {
+                @unlink($file);
+            }
+        };
+        $delete(rtrim($runtimeDir, '/') . '/');
+
+        if (\function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            RootStateDirectory::runForScheduler(rtrim($runtimeDir, '/'), static fn() => $delete(''));
         }
+    }
+
+    private function runtimeDir(): string
+    {
+        if ($this->runtimeDir === null) {
+            $pidDir = dirname(Worker::$pidFile);
+            $own = $pidDir . '/' . RootStateDirectory::SCHEDULER;
+            clearstatcache(true);
+            $this->runtimeDir = !is_writable($pidDir) && !is_link($own) && is_dir($own) && is_writable($own) ? $own : $pidDir;
+        }
+
+        return $this->runtimeDir;
+    }
+
+    private function runsUnderPreviousPath(ServiceMethod $service): bool
+    {
+        if ($this->runtimeDir() === dirname(Worker::$pidFile)) {
+            return false;
+        }
+
+        $path = $this->taskPidPathIn(dirname(Worker::$pidFile), $service);
+        clearstatcache(true, $path);
+        $handle = !is_link($path) && is_file($path) ? @fopen($path, 'rn') : false;
+        if ($handle === false) {
+            return false;
+        }
+
+        $free = flock($handle, LOCK_SH | LOCK_NB);
+        fclose($handle);
+
+        return !$free;
     }
 
     /**
@@ -190,7 +242,7 @@ final class SchedulerWorker
 
     private function spansMarker(int $pid): string
     {
-        return sprintf('%s/workerman.task.spans.%d', dirname(Worker::$pidFile), $pid);
+        return sprintf('%s/workerman.task.spans.%d', $this->runtimeDir(), $pid);
     }
 
     protected static function sigkillIsNormalCompletion(): bool
@@ -280,7 +332,7 @@ final class SchedulerWorker
 
     private function getImmediateRunPath(ServiceMethod $service): string
     {
-        return sprintf('%s/workerman.task.%s.immediate', dirname(Worker::$pidFile), hash('xxh64', $service->toString()));
+        return sprintf('%s/workerman.task.%s.immediate', $this->runtimeDir(), hash('xxh64', $service->toString()));
     }
 
     private function onTickTimer(TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler): void
@@ -303,6 +355,12 @@ final class SchedulerWorker
         }
 
         $this->releaseLock($fp);
+
+        if ($this->runsUnderPreviousPath($service)) {
+            $this->scheduleCallback($trigger, $service, $taskName, $handler);
+
+            return;
+        }
 
         $key = $service->toString();
         $lock = null;
@@ -593,7 +651,12 @@ final class SchedulerWorker
 
     private function getTaskPidPath(ServiceMethod $service): string
     {
-        return sprintf('%s/workerman.task.%s.pid', dirname(Worker::$pidFile), hash('xxh64', $service->toString()));
+        return $this->taskPidPathIn($this->runtimeDir(), $service);
+    }
+
+    private function taskPidPathIn(string $directory, ServiceMethod $service): string
+    {
+        return sprintf('%s/workerman.task.%s.pid', $directory, hash('xxh64', $service->toString()));
     }
 
     private function deleteTaskPid(ServiceMethod $service): void
