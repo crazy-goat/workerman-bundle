@@ -52,7 +52,13 @@ final class StreamedResponseAbortTest extends TestCase
             }
         }), '1.1'];
 
-        yield 'iterable of chunks on HTTP/1.0' => [static fn(self $test): StreamedResponse => new StreamedResponse($test->items()), '1.0'];
+        yield 'echo, ob_flush and flush on HTTP/1.0' => [static fn(self $test): StreamedResponse => new StreamedResponse(static function () use ($test): void {
+            foreach ($test->items() as $item) {
+                echo $item;
+                @ob_flush();
+                flush();
+            }
+        }), '1.0'];
 
         yield 'nested buffer of the application' => [static fn(self $test): StreamedResponse => new StreamedResponse(static function () use ($test): void {
             foreach ($test->items() as $item) {
@@ -380,7 +386,11 @@ final class StreamedResponseAbortTest extends TestCase
 
     public function testNextResponseIsSentAfterAnAbort(): void
     {
-        $this->convert(new StreamedResponse($this->items()));
+        $this->convert(new StreamedResponse(function (): void {
+            foreach ($this->items() as $item) {
+                echo $item;
+            }
+        }));
 
         $sent = '';
         $connection = $this->createMock(TcpConnection::class);
