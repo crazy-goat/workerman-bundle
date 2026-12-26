@@ -202,8 +202,8 @@ final class WorkermanCompilerPass implements CompilerPassInterface
 
     private function assertValidLock(string $id, mixed $lock): void
     {
-        if (!in_array($lock, [null, 'local', 'shared'], true)) {
-            throw new InvalidArgumentException(sprintf('The "lock" of the task "%s" must be "local" or "shared", got %s.', $id, get_debug_type($lock) . ' ' . var_export($lock, true)));
+        if (!in_array($lock, [null, 'shared'], true)) {
+            throw new InvalidArgumentException(sprintf('The "lock" of the task "%s" must be "shared" or not set, got %s.', $id, get_debug_type($lock) . ' ' . var_export($lock, true)));
         }
     }
 

@@ -7,6 +7,8 @@ namespace CrazyGoat\WorkermanBundle\Test;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Scheduler\SharedTaskLocks;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
+use CrazyGoat\WorkermanBundle\Scheduler\Trigger\DateTimeTrigger;
+use CrazyGoat\WorkermanBundle\Scheduler\Trigger\JitterTrigger;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\PeriodicalTrigger;
 use CrazyGoat\WorkermanBundle\Util\ServiceMethod;
 use CrazyGoat\WorkermanBundle\Util\Wait;
@@ -19,6 +21,7 @@ use Symfony\Component\Lock\Exception\LockConflictedException;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\PersistingStoreInterface;
 use Symfony\Component\Lock\Store\InMemoryStore;
+use Symfony\Component\Lock\Store\PdoStore;
 use Workerman\Events\EventInterface;
 use Workerman\Events\Select;
 use Workerman\Worker;
@@ -164,8 +167,136 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
         $this->assertFileDoesNotExist($this->lastRunPath('test.immediate.onreload'));
     }
 
+    public function testExitOfTheTaskChildEndsTheSharedRun(): void
+    {
+        $this->requireLock();
+        $factory = new LockFactory(new InMemoryStore());
+        $locks = new SharedTaskLocks(static fn(): LockFactory => $factory, null, static fn(): null => null);
+        $worker = $this->worker();
+        (new \ReflectionProperty($worker, 'sharedLocks'))->setValue($worker, $locks);
+        $lock = $locks->acquire('resource');
+        $this->assertNotNull($lock);
+        $pid = pcntl_fork();
+        if ($pid === 0) {
+            posix_kill(posix_getpid(), SIGKILL);
+        }
+        $locks->watch($pid, $lock, microtime(true), 'task');
+        $this->assertFalse($factory->createLock('resource')->acquire());
+
+        $released = Wait::until(function () use ($worker, $factory): bool {
+            $this->invoke($worker, 'handleSigchld');
+
+            return $factory->createLock('resource')->acquire();
+        }, 10);
+
+        $this->assertTrue($released, 'The lock must be released after the task child exits');
+    }
+
+    public function testSharedLockIsHeldUntilJustBeforeTheNextPlannedTime(): void
+    {
+        $planned = new \DateTimeImmutable('+100 seconds');
+        $worker = $this->worker();
+        (new \ReflectionProperty($worker, 'nextRunDates'))->setValue($worker, ['task' => $planned]);
+
+        $until = (new \ReflectionMethod($worker, 'holdSharedLockUntil'))->invoke($worker, new JitterTrigger(new PeriodicalTrigger(10), 5), 'task');
+
+        $this->assertEqualsWithDelta((float) $planned->format('U.u') + 9.9, $until, 0.01);
+        $this->assertNull((new \ReflectionMethod($worker, 'holdSharedLockUntil'))->invoke($worker, new DateTimeTrigger(new \DateTimeImmutable('-1 second')), 'once'));
+    }
+
+    public function testSharedLockIsRefreshedMoreOftenThanItExpires(): void
+    {
+        $this->requireLock();
+        $factory = new LockFactory(new InMemoryStore());
+        $interval = null;
+        $loop = $this->createMock(EventInterface::class);
+        $loop->expects($this->once())->method('repeat')->willReturnCallback(static function (float $every) use (&$interval): int {
+            $interval = $every;
+
+            return 1;
+        });
+        $locks = new SharedTaskLocks(static fn(): LockFactory => $factory, $loop, static fn(): null => null, 90.0);
+        $lock = $locks->acquire('resource');
+        $this->assertNotNull($lock);
+
+        $locks->watch(1, $lock, null, 'task');
+
+        $this->assertLessThanOrEqual(45.0, $interval);
+    }
+
+    public function testADeniedSharedLockFreesThePidFile(): void
+    {
+        $this->requireLock();
+        $factory = new LockFactory(new InMemoryStore());
+        $service = new ServiceMethod('test.shared.denied', '__invoke');
+        $other = $factory->createLock('workerman.task.' . hash('xxh64', $service->toString()));
+        $this->assertTrue($other->acquire());
+        $worker = $this->sharedWorker($service, $factory);
+
+        $this->invoke($worker, 'runCallback', new PeriodicalTrigger(3600), $service, 'task', $this->handler(static fn(): null => null));
+
+        $pidFile = fopen(sprintf('%s/workerman.task.%s.pid', dirname(Worker::$pidFile), hash('xxh64', $service->toString())), 'c');
+        $this->assertIsResource($pidFile);
+        $this->assertTrue(flock($pidFile, LOCK_EX | LOCK_NB), 'The scheduler must not keep the PID file locked');
+        fclose($pidFile);
+    }
+
+    public function testAStoreThatFailsKeepsItsFactoryForAWhile(): void
+    {
+        $this->requireLock();
+        $store = $this->createMock(PersistingStoreInterface::class);
+        $store->method('save')->willThrowException(new \RuntimeException('down'));
+
+        foreach ([[3600.0, 1], [0.0, 2]] as [$rebuildAfter, $expected]) {
+            $built = 0;
+            $locks = new SharedTaskLocks(static function () use (&$built, $store): LockFactory {
+                ++$built;
+
+                return new LockFactory($store);
+            }, null, static fn(): null => null, 60.0, $rebuildAfter);
+            foreach ([1, 2] as $attempt) {
+                try {
+                    $locks->acquire('resource');
+                    $this->fail('The store error must reach the caller, attempt ' . $attempt);
+                } catch (\Symfony\Component\Lock\Exception\LockAcquiringException) {
+                }
+            }
+
+            $this->assertSame($expected, $built);
+        }
+    }
+
+    public function testSchedulersInTwoProcessesShareALockStore(): void
+    {
+        $this->requireLock();
+        if (!extension_loaded('pdo_sqlite')) {
+            self::markTestSkipped('pdo_sqlite is not loaded');
+        }
+        $dsn = 'sqlite:' . $this->tmpDir . '/locks.sqlite';
+        (new PdoStore($dsn))->createTable();
+        $service = new ServiceMethod('test.shared.processes', '__invoke');
+        $marker = $this->tmpDir . '/marker';
+        $handler = $this->handler(static fn(): int|false => file_put_contents($marker, 'x', FILE_APPEND));
+
+        foreach (['a', 'b'] as $host) {
+            $pid = pcntl_fork();
+            if ($pid === 0) {
+                Worker::$pidFile = $this->tmpDir . '/' . $host . '/workerman.pid';
+                $worker = $this->sharedWorker($service, new LockFactory(new PdoStore($dsn)));
+                $this->invoke($worker, 'runCallback', new PeriodicalTrigger(3600), $service, 'task', $handler);
+                $this->reapChildren();
+                posix_kill(posix_getpid(), SIGKILL);
+            }
+            pcntl_waitpid($pid, $status);
+        }
+
+        $this->assertTrue(Wait::until(static fn(): bool => is_file($marker), 10));
+        $this->assertSame('x', file_get_contents($marker));
+    }
+
     public function testTwoSchedulersWithTheSameSharedLockRunATaskOnlyOneTime(): void
     {
+        $this->requireLock();
         $factory = new LockFactory(new InMemoryStore());
         $service = new ServiceMethod('test.shared.once', '__invoke');
         $marker = $this->tmpDir . '/marker';
@@ -210,32 +341,33 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
         $this->assertStringContainsString('Shared lock is not available: store down', $this->log());
     }
 
-    public function testLockIsRefreshedWhileTheTaskRunsAndHeldUntilTheNextRun(): void
+    public function testLockIsHeldAfterTheRunUntilTheReleaseTimer(): void
     {
+        $this->requireLock();
         $factory = new LockFactory(new InMemoryStore());
-        $locks = new SharedTaskLocks(static fn(): LockFactory => $factory, $loop = new Select(), static fn(): null => null, 0.3);
+        $release = null;
+        $loop = $this->createMock(EventInterface::class);
+        $loop->method('delay')->willReturnCallback(static function (float $delay, callable $callback) use (&$release): int {
+            $release = $callback;
+
+            return 1;
+        });
+        $locks = new SharedTaskLocks(static fn(): LockFactory => $factory, $loop, static fn(): null => null);
         $lock = $locks->acquire('resource');
         $this->assertNotNull($lock);
-        $locks->watch(1, $lock, microtime(true) + 1.2, 'task');
-        $taken = [];
-        $loop->delay(0.6, static function () use ($locks, $factory, &$taken): void {
-            $taken['running'] = !$factory->createLock('resource')->acquire();
-            $locks->finished(1);
-        });
-        $loop->delay(0.9, static function () use ($factory, &$taken): void {
-            $taken['in window'] = !$factory->createLock('resource')->acquire();
-        });
-        $loop->delay(2.4, static function () use ($factory, &$taken, $loop): void {
-            $taken['after window'] = !$factory->createLock('resource')->acquire();
-            $loop->stop();
-        });
-        $loop->run();
+        $locks->watch(1, $lock, microtime(true) + 3600, 'task');
 
-        $this->assertSame(['running' => true, 'in window' => true, 'after window' => false], $taken);
+        $locks->finished(1);
+
+        $this->assertFalse($factory->createLock('resource')->acquire());
+        $this->assertNotNull($release);
+        $release();
+        $this->assertTrue($factory->createLock('resource')->acquire());
     }
 
     public function testLostLockIsLoggedOnce(): void
     {
+        $this->requireLock();
         $store = $this->createMock(PersistingStoreInterface::class);
         $calls = 0;
         $store->method('putOffExpiration')->willReturnCallback(static function () use (&$calls): void {
@@ -256,6 +388,13 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
 
         $this->assertCount(1, $messages);
         $this->assertStringContainsString('lost its shared lock', $messages[0]);
+    }
+
+    private function requireLock(): void
+    {
+        if (!class_exists(LockFactory::class)) {
+            self::markTestSkipped('symfony/lock is not installed');
+        }
     }
 
     private function reapChildren(): void
@@ -327,7 +466,7 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
                 ($this->task)();
             }
         };
-        foreach (['test.immediate.loop', 'test.immediate.record', 'test.shared.once', 'test.shared.down'] as $id) {
+        foreach (['test.immediate.loop', 'test.immediate.record', 'test.shared.once', 'test.shared.down', 'test.shared.denied', 'test.shared.processes'] as $id) {
             $locator->set($id, $service);
         }
 

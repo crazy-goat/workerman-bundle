@@ -37,7 +37,7 @@ The attribute has these parameters. All of them are optional.
 | `method` | The method to call. The default is `__invoke`. |
 | `jitter` | A random delay in seconds. See [Jitter](#jitter). |
 | `immediate` | `true` runs an interval task one time right after the start. The default is `false`. See [Run right after the start](#run-right-after-the-start). |
-| `lock` | `shared` runs the task on one replica only. The default is `local`. See [More than one replica](#more-than-one-replica). |
+| `lock` | `shared` runs the task on one replica only. Without it, the task takes the local lock only. See [More than one replica](#more-than-one-replica). |
 
 A task without a `schedule` is skipped. See [Bad or missing schedule](#bad-or-missing-schedule).
 
@@ -185,17 +185,19 @@ How it works:
 
 - The scheduler process takes the lock before the run. It boots a second kernel for this, so the task does not use the same store connection.
 - While the task runs, the scheduler refreshes the lock. The lock lives 60 seconds after the last refresh.
-- After the run, the replica keeps the lock until just before its next planned time (at most 1 second before). So a replica with another start time or a clock that is a little different does not run the task again. For a date, the lock stays 60 seconds.
+- After the run, the replica keeps the lock until just before its next planned time (0.1 seconds before). So a replica with another start time or a clock that is a little different does not run the task again. For a date, the lock stays 60 seconds.
 - A replica that does not get the lock writes `Task "<name>" skipped. Another scheduler holds its shared lock` and waits for its next planned time.
 - With an interval schedule, the replica that holds the lock keeps running the task. The guarantee is about one run per interval, not a run at a fixed second.
 - With `immediate: true`, a new start does not run the task while the lock of the last run is still held.
 
 Limits:
 
-- If the store cannot be reached, the scheduler does not run the task. It writes `Shared lock is not available` to the log and tries again at the next planned time, with a new connection.
+- If the store cannot be reached, the scheduler does not run the task. It writes `Shared lock is not available` to the log and tries again at the next planned time.
 - If the lock is lost during a run (the store lost the key, or the refresh came too late), the scheduler writes `lost its shared lock` to the log. It does not stop the task. Another replica can then start it.
 - If the scheduler stops or reloads while a task runs, nothing refreshes the lock. A task that runs more than 60 seconds longer can then start on another replica.
 - If a replica dies during a run, another replica can run the task after 60 seconds, at its next planned time.
+- If the replica that holds the lock dies between two runs, the other replicas wait until the lock expires, so one planned run can be lost.
+- After a store error, the scheduler makes a new connection at most one time in 60 seconds.
 - The clocks of the replicas must be nearly equal for cron and date schedules.
 - A store call blocks the scheduler. Set short timeouts in the store connection.
 
@@ -209,7 +211,20 @@ workerman:
 
 With `false`, the server starts no scheduler process.
 The value is a boolean. The default is `true`.
-It can come from the environment: `enabled: '%env(bool:WORKERMAN_SCHEDULER)%'`.
+
+To set it for each replica, use an environment variable.
+Give it a default value:
+
+```yaml
+# config/services.yaml
+parameters:
+    env(WORKERMAN_SCHEDULER): '1'
+```
+
+Then write `enabled: '%env(bool:WORKERMAN_SCHEDULER)%'` in `workerman.yaml`.
+A replica without the variable uses the default.
+Without the default, the variable must be set on every replica and in every shell that runs a server command.
+If it is missing, `start`, `stop` and the other server commands fail with `Environment variable not found`.
 The server reads it at `start` and `restart`, and writes an `[INFO]` line to the log when it does not start the scheduler.
 The `bool` processor reads a text that it does not know as `false`.
 The same switch for supervised processes is [`processes.enabled`](supervisor.md#turn-the-processes-off-on-a-replica).

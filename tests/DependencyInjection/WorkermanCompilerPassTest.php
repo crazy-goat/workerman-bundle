@@ -75,7 +75,8 @@ final class WorkermanCompilerPassTest extends TestCase
         yield 'immediate string' => [['schedule' => 60, 'immediate' => 'true'], 'must be a boolean'];
         yield 'immediate with cron' => [['schedule' => '*/5 * * * *', 'immediate' => true], 'only an interval schedule'];
         yield 'immediate with a date' => [['schedule' => '2030-01-01T00:00:00+00:00', 'immediate' => true], 'only an interval schedule'];
-        yield 'unknown lock' => [['schedule' => 60, 'lock' => 'global'], 'must be "local" or "shared"'];
+        yield 'unknown lock' => [['schedule' => 60, 'lock' => 'global'], 'must be "shared" or not set'];
+        yield 'local lock' => [['schedule' => 60, 'lock' => 'local'], 'must be "shared" or not set'];
         yield 'shared lock without factory' => [['schedule' => 60, 'lock' => 'shared'], '"workerman.scheduler.lock_factory" must be set'];
     }
 

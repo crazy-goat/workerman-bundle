@@ -16,6 +16,8 @@ final class SharedTaskLocks
 {
     private ?LockFactory $factory = null;
 
+    private float $factoryBuiltAt = 0.0;
+
     /** @var array<int, array{lock: LockInterface, holdUntil: ?float, task: string, timer: ?int}> */
     private array $running = [];
 
@@ -28,6 +30,7 @@ final class SharedTaskLocks
         private readonly ?EventInterface $loop,
         private readonly \Closure $log,
         private readonly float $ttl = 60.0,
+        private readonly float $rebuildAfter = 60.0,
     ) {
     }
 
@@ -37,12 +40,18 @@ final class SharedTaskLocks
     public function acquire(string $resource): ?LockInterface
     {
         try {
-            $this->factory ??= ($this->createFactory)();
+            if (!$this->factory instanceof LockFactory) {
+                $this->factory = ($this->createFactory)();
+                $this->factoryBuiltAt = microtime(true);
+            }
+
             $lock = $this->factory->createLock($resource, $this->ttl, false);
 
             return $lock->acquire() ? $lock : null;
         } catch (\Throwable $e) {
-            $this->factory = null;
+            if (microtime(true) - $this->factoryBuiltAt >= $this->rebuildAfter) {
+                $this->factory = null;
+            }
 
             throw $e;
         }

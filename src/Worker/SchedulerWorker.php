@@ -21,6 +21,8 @@ final class SchedulerWorker
 {
     private const PROCESS_TITLE = '[Scheduler]';
 
+    private const SHARED_LOCK_MARGIN_SECONDS = 0.1;
+
     private readonly Worker $worker;
 
     /** @var array<string, resource> */
@@ -346,10 +348,7 @@ final class SchedulerWorker
             return null;
         }
 
-        $current = (float) $now->format('U.u');
-        $window = max(0.0, (float) $next->format('U.u') - $current);
-
-        return $current + $window - min(1.0, $window / 10);
+        return (float) $next->format('U.u') - self::SHARED_LOCK_MARGIN_SECONDS;
     }
 
     /**
