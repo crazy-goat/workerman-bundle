@@ -214,6 +214,77 @@ It is 60 seconds for a file and 5 seconds for a missing file.
 A new file can need a few seconds to show up.
 The cache is per worker.
 
+## Compression middleware
+
+`CrazyGoat\WorkermanBundle\Middleware\CompressionMiddleware` compresses response bodies with gzip.
+It is off by default. It needs the PHP extension `ext-zlib`.
+
+If a reverse proxy is in front of the server, let the proxy compress and do not use this middleware.
+The proxy does this work outside of the PHP workers. See [Reverse proxy](reverse-proxy.md#compression).
+Use the middleware when clients connect to the server without such a proxy.
+
+> **Security:** compression can leak secrets (the BREACH attack).
+> Read [Compression and BREACH](security.md#compression-and-breach) before you enable it.
+
+```yaml
+# config/services.yaml
+services:
+  CrazyGoat\WorkermanBundle\Middleware\CompressionMiddleware:
+    arguments:
+      $minSize: 1024
+      $level: 6
+      $types: ['text/html', 'application/json', 'text/css', 'application/javascript']
+```
+
+```yaml
+# config/packages/workerman.yaml
+workerman:
+  servers:
+    - name: 'Symfony webserver'
+      listen: http://127.0.0.1:8080
+      processes: 4
+      middlewares:
+        - CrazyGoat\WorkermanBundle\Middleware\CompressionMiddleware
+```
+
+Put it first in the list. Then it sees the final response of all other layers.
+
+| Argument | Type | Default | What it does |
+|----------|------|---------|--------------|
+| `$minSize` | int | `1024` | Only a body with more bytes than this is compressed. 0 or more. |
+| `$level` | int | `6` | The gzip level, from 1 (fast) to 9 (small). |
+| `$types` | list of strings | `text/html`, `text/plain`, `text/css`, `text/xml`, `text/javascript`, `application/javascript`, `application/json`, `application/xml`, `image/svg+xml` | The media types to compress. Letter case and parameters such as `charset` of the response do not matter. Wildcards are not supported. Your list replaces the default list. |
+
+A wrong argument gives an error that names it, when the server creates the middleware.
+
+A response gets gzip when all of these are true:
+
+- `Accept-Encoding` of the request allows `gzip` or `*`, with a q-value above 0. The q-value of `identity`, if the client sends one, is not higher.
+- The method is not `HEAD`, and the status is not 204, 206 or 304.
+- The media type is in `$types`. A response without a `Content-Type` counts as `text/html`.
+- The body is bigger than `$minSize`.
+- The response has no `Content-Encoding`, `Content-Range`, `Transfer-Encoding` or `Cache-Control: no-transform`.
+
+The middleware never compresses:
+
+- A file response: a static file or a `BinaryFileResponse`. For static files, use [pre-compressed files](#pre-compressed-static-files).
+- A `StreamedResponse` (see the note in [Write a middleware](#write-a-middleware)).
+- `text/event-stream`, also when you add it to `$types`.
+
+A `BinaryFileResponse` that holds its data in an `SplTempFileObject` is not a file response for the middleware.
+It is a normal body, so the rules above apply.
+
+Headers that the middleware changes:
+
+- A compressed response gets `Content-Encoding: gzip` and the `Content-Length` of the compressed body.
+- A response with a listed media type gets `Accept-Encoding` in `Vary`, also when it stays uncompressed. A cache then keeps the two variants apart.
+- A strong `ETag` of a compressed response becomes weak (`W/"..."`).
+  `Response::isNotModified()` of Symfony accepts the weak value. Your own code must compare `If-None-Match` in the weak way too.
+  A 304 answer to a client that has the weak value also has the weak value.
+  `If-Match` needs a strong value, so a weak `ETag` never matches it. If you use the `ETag` with `If-Match` (optimistic locking), send `Cache-Control: no-transform` with such a response.
+
+The compression uses CPU in the worker. A worker handles one request at a time, so a very big body delays the next requests.
+
 ## Move from serve_files and root_dir
 
 The options `serve_files`, `root_dir` and `static_files` of a server are deprecated.

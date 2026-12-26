@@ -62,6 +62,7 @@
         "ext-inotify": "For effective file monitoring",
         "dragonmantank/cron-expression": "For parse cron expressions",
         "ext-zip": "For workerman:build:bin (unpacking the downloaded SFX archive)",
+        "ext-zlib": "For CompressionMiddleware (gzip responses)",
         "symfony/mime": "For MIME type auto-detection in binary file responses"
     },
     "autoload": {

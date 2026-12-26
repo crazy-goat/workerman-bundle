@@ -231,6 +231,7 @@ Rules for the socket file:
 - The directory must exist. The server does not create it. `/run` is empty after a reboot, so let your service manager create the directory (in systemd: `RuntimeDirectory=app`).
 - At start, the server removes an old socket file if no process listens on it.
 - At start, the server stops with an error if the path is not a socket, or if another server listens on it. It writes this error to `log_file`.
+- On Linux, a default ACL on the directory can make the mode narrower than `socket_mode`. The proxy can then fail to connect.
 - A reload keeps the socket. A stop removes the file.
 - After a crash, the file stays. The next start removes it, if no worker is still alive. If only the master stopped, the workers still answer on the socket. Stop them first.
 - `reuse_port` and TLS (`https+unix://`) do not work with a Unix socket. Do TLS at the proxy.
@@ -305,6 +306,26 @@ The server sends a `StreamedResponse` to the proxy in one step, after your code 
 We ran a route that sends one line per second.
 The client got all lines at the same time, also with `proxy_buffering off` in nginx and `flush_interval -1` in Caddy.
 So proxy settings do not make a response live.
+
+## Compression
+
+Let the proxy compress the responses. Then the PHP workers do not use CPU for it.
+Do not add the [compression middleware](middlewares.md#compression-middleware) of the bundle behind such a proxy.
+
+In nginx, add these lines to the `server` block of the config above. nginx always includes `text/html`.
+
+```
+gzip on;
+gzip_types text/plain text/css application/javascript application/json application/xml image/svg+xml;
+```
+
+In Caddy, add this line to the site block:
+
+```
+encode gzip
+```
+
+Compression in the proxy has the same [BREACH](security.md#compression-and-breach) risk.
 
 ## When the server is down
 
