@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Each HTTP response now gets only the headers of its own request. The bundle sends a copy of the response object, so a middleware can return the same object for many requests. Headers that stay on a connection after a request, for example from the native Workerman session, are removed before the next request (#9999)
 - When root starts the server, it now changes the `restart/` state directory of the restart delay only if no other user can redirect that work. In other cases the server runs without the delay and writes a warning to the log. See [supervisor.md](docs/supervisor.md#restart-delay) (#9999)
+- When root starts the server with a Unix socket, it now writes a warning to the log if a user other than root can change a directory in the socket path. See [security.md](docs/security.md#unix-socket-directory) (#9999)
 - `RequestConverter` now rejects a header name that contains a control character with `MalformedRequestException` (HTTP 400), and the method check now rejects a trailing newline. Thanks @rootsiemen (#1117)
 
 ### Added

@@ -221,14 +221,24 @@ jobs:
           printf '%s\n' "$ssl_output"
           backoff_output="$(sudo "$php_bin" vendor/bin/phpunit --no-coverage --filter='testRoot' tests/Worker/RestartBackoffTest.php 2>&1)" || {
             printf '%s\n' "$backoff_output"
+          socket_output="$(sudo "$php_bin" vendor/bin/phpunit --no-coverage --filter='testRoot' tests/Worker/UnixSocketWorkerTest.php 2>&1)" || {
+            printf '%s\n' "$socket_output"
+            exit 1
+          }
+          printf '%s\n' "$socket_output"
             exit 1
           }
           printf '%s\n' "$backoff_output"
+          socket_output="$(sudo "$php_bin" vendor/bin/phpunit --no-coverage --filter='testRoot' tests/Worker/UnixSocketWorkerTest.php 2>&1)" || {
+            printf '%s\n' "$socket_output"
+            exit 1
+          }
+          printf '%s\n' "$socket_output"
           # PHPUnit 10 prints "OK (3 tests, N assertions)" when clean and
           # "Tests: 3, Assertions: 0, Skipped: 3." when the tests skipped
           # (chgrp/chown failed). A skip here means the root leg lost its
           # privileges, which must fail the job rather than pass silently.
-          if grep -Eq 'some tests were skipped|Skipped: [1-9]' <<<"$output$ssl_output$backoff_output"; then
+          if grep -Eq 'some tests were skipped|Skipped: [1-9]' <<<"$output$ssl_output$backoff_output$socket_output"; then
             echo 'Root-only permission tests were skipped; the leg must run as root.' >&2
             exit 1
           fi
@@ -242,6 +252,10 @@ jobs:
           fi
           if ! grep -Eq 'OK \(5 tests|Tests: 5,' <<<"$backoff_output"; then
             echo 'Expected exactly the five root-only restart state tests to run.' >&2
+            exit 1
+          fi
+          if ! grep -Eq 'OK \(2 tests|Tests: 2,' <<<"$socket_output"; then
+            echo 'Expected exactly the two root-only socket directory tests to run.' >&2
             exit 1
           fi
 
