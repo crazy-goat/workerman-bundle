@@ -60,7 +60,10 @@ final class ProfilerE2ETest extends TestCase
             \pcntl_signal($signal, SIG_DFL);
         }
         $this->handledSignals = [];
-        \pcntl_async_signals($this->asyncSignals);
+
+        if (\extension_loaded('pcntl')) {
+            \pcntl_async_signals($this->asyncSignals);
+        }
     }
 
     private function cleanUpOnSignal(): void

@@ -66,10 +66,7 @@ Without the variable:
 - the log panel of the profiler is empty,
 - the error page is plain text, not the Symfony HTML page.
 
-The level of the default Symfony logger (without MonologBundle) depends on how you start the server:
-
-- with `bin/console`, it records only errors,
-- with `public/index.php` in debug mode, it records all levels.
+With `bin/console`, the default Symfony logger (without MonologBundle) records only errors.
 
 Each request has its own `X-Debug-Token` and its own profile.
 The worker saves the profile after it sends the response.
@@ -128,8 +125,7 @@ if ($request->cookies->has('XDEBUG_SESSION')) {
 }
 ```
 
-This method needs `xdebug.start_with_request` with the value `trigger` or `default`.
-With the value `yes`, Xdebug connects when the server starts.
+If `xdebug.start_with_request` has the value `yes`, Xdebug also connects when the server starts.
 Remove the code before you commit.
 
 If the debugger runs on a different host, for example with Docker, set `xdebug.client_host`.
