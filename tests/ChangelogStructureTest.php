@@ -69,6 +69,90 @@ final class ChangelogStructureTest extends TestCase
         self::assertStringContainsString('must appear at most once per version block', $result['err']);
     }
 
+    public function testInternalAsTheLastSubheadingOfAVersionPasses(): void
+    {
+        $this->writeChangelog(<<<'MARKDOWN'
+            # Changelog
+
+            ## [Unreleased]
+
+            ### Security
+
+            - Fix (#900)
+
+            ### Internal
+
+            - Faster CI (#901)
+
+            ## [0.26.0] - 2026-08-15
+
+            ### Fixed
+
+            - Something (#899)
+
+            MARKDOWN);
+
+        $result = $this->runScript([], ['--root=' . $this->sandbox]);
+
+        self::assertSame(0, $result['code'], $result['err']);
+    }
+
+    public function testASubheadingAfterInternalFails(): void
+    {
+        $this->writeChangelog(<<<'MARKDOWN'
+            # Changelog
+
+            ## [Unreleased]
+
+            ### Internal
+
+            - Faster CI (#901)
+
+            ### Fixed
+
+            - Fix (#900)
+
+            ## [0.26.0] - 2026-08-15
+
+            ### Fixed
+
+            - Something (#899)
+
+            MARKDOWN);
+
+        $result = $this->runChecked();
+
+        self::assertStringContainsString('"## [Unreleased]" has a subheading after "### Internal"', $result['err']);
+    }
+
+    public function testADuplicateInternalSubheadingFails(): void
+    {
+        $this->writeChangelog(<<<'MARKDOWN'
+            # Changelog
+
+            ## [Unreleased]
+
+            ### Internal
+
+            - Faster CI (#901)
+
+            ### Internal
+
+            - New lint rule (#902)
+
+            ## [0.26.0] - 2026-08-15
+
+            ### Fixed
+
+            - Something (#899)
+
+            MARKDOWN);
+
+        $result = $this->runChecked();
+
+        self::assertStringContainsString('"## [Unreleased]" has 2 "### Internal" subheadings', $result['err']);
+    }
+
     public function testOutOfOrderVersionHeadingsFail(): void
     {
         $this->writeChangelog(<<<'MARKDOWN'

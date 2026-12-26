@@ -20,12 +20,14 @@ This directory contains documentation for the WorkermanBundle.
 - [events.md](events.md) — HTTP worker, task and process events, built-in listeners, an error listener example
 - [opentelemetry.md](opentelemetry.md) — Send the last OpenTelemetry spans before a process ends
 - [extending.md](extending.md) — Tags, response strategies and where to find the other extension points
+- [exceptions.md](exceptions.md) — Every exception type, when it is thrown and what you do
 - [deployment.md](deployment.md) — systemd unit, deploy script, user and group, OPcache, config cache owner, Docker, Kubernetes, logs and stop time
 - [reverse-proxy.md](reverse-proxy.md) — nginx and Caddy, trusted proxies, trusted hosts, HTTPS and HTTP/2, limits and keep-alive
 - [logging-monitoring.md](logging-monitoring.md) — where logs go, Monolog, log rotation, the status command, health checks
 - [access-log.md](access-log.md) — one log line for each request
 - [health-check.md](health-check.md) — the built-in health check endpoint for probes
-- [build-packaging.md](build-packaging.md) — PHAR and standalone binary packaging
+- [migration-from-php-fpm.md](migration-from-php-fpm.md) — what changes when an application moves from php-fpm
+- [build-packaging.md](build-packaging.md) — PHAR and standalone binary packaging and the runtime environment
 - [security.md](security.md) — Security hardening and trusted hosts
 - [troubleshooting.md](troubleshooting.md) — Long-running worker pitfalls and mitigations
 
