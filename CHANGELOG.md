@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A large file is no longer cut when the client uses HTTP/1.0 or sends `Connection: close`, or when the worker drains. The server closes the connection after the last byte. A range of 2 MB or more no longer leaves the connection marked as busy (#1112)
+- A `204` or `304` response of the application no longer gets a `Content-Length: 0` and the default `Content-Type` (#1279)
+- `CompressionMiddleware` now finds an entity tag with a comma in `If-None-Match` (#1279)
+
 ## [0.36.0] - 2026-12-26
 
 ### Added

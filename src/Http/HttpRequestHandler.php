@@ -118,13 +118,14 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
             return;
         }
 
-        $response = $this->withoutBodyForHead(clone $response, $request);
+        $response = $this->withoutBodyForHead($this->withoutContentForStatus(clone $response), $request);
         $response->withProtocolVersion($request->protocolVersion());
         if ($this->shouldCloseConnection($request)) {
             $response->header('Connection', 'close');
         }
 
         $connection->send(Http::encode($response, $connection), true);
+        FileStream::track($connection);
         $this->accessLog?->record($response);
 
         if ($connection->context instanceof \stdClass
@@ -132,6 +133,26 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         ) {
             $connection->context->pendingCleanup->release($connection, $this->logger ?? new NullLogger());
         }
+    }
+
+    private function withoutContentForStatus(WorkermanResponse $response): WorkermanResponse
+    {
+        $status = $response->getStatusCode();
+        if ($status !== 204 && $status !== 304) {
+            return $response;
+        }
+
+        $headers = $response->getHeaders();
+        if ($status === 204) {
+            $headers = array_filter(
+                $headers,
+                static fn(int|string $name): bool => strcasecmp((string) $name, 'Content-Length') !== 0,
+                \ARRAY_FILTER_USE_KEY,
+            );
+        }
+        $length = $status === 304 && $response instanceof HeadResponse ? $response->contentLength : 0;
+
+        return (new HeadResponse($status, $headers, $length))->withStatus($status, $response->getReasonPhrase());
     }
 
     private function withoutBodyForHead(WorkermanResponse $response, Request $request): WorkermanResponse
@@ -230,7 +251,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         }
 
         if ($this->shouldCloseConnection($request)) {
-            $connection->close();
+            FileStream::closeAfter($connection);
         }
 
         if (!Handover::isDraining() && $this->rebootStrategy->shouldReboot()) {

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Fixtures;
 
+use CrazyGoat\WorkermanBundle\Handover\Handover;
+use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
 use CrazyGoat\WorkermanBundle\WorkermanBundle;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
@@ -71,6 +73,33 @@ final class PipelineKernel extends Kernel
         });
     }
 
+    public function download(Request $request): \Symfony\Component\HttpFoundation\BinaryFileResponse
+    {
+        return new BinaryFileResponse($this->runtimeDir . '/public/big.bin', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['Content-Type' => 'text/plain']);
+    }
+
+    public function sendfile(): Response
+    {
+        return new Response('', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['X-Sendfile' => $this->runtimeDir . '/public/big.bin']);
+    }
+
+    public function drain(): Response
+    {
+        (new \ReflectionProperty(Handover::class, 'draining'))->setValue(null, true);
+
+        return new Response('draining');
+    }
+
+    public function handles(): Response
+    {
+        $open = 0;
+        foreach (\get_resources('stream') as $stream) {
+            $open += \str_ends_with(\stream_get_meta_data($stream)['uri'] ?? '', '/public/big.bin') ? 1 : 0;
+        }
+
+        return new Response((string) $open);
+    }
+
     public function memory(): Response
     {
         return new Response((string) \memory_get_usage());
@@ -88,9 +117,13 @@ final class PipelineKernel extends Kernel
 
         $timeout = (int) (\getenv('WMB_PIPELINE_TIMEOUT') ?: 30);
 
+        $container->services()->set('test.static_files', StaticFilesMiddleware::class)->args([$this->runtimeDir . '/public'])->public();
+        $server['middlewares'] = ['test.static_files'];
+
         $container->extension('workerman', [
+            'x_sendfile' => ['enabled' => true, 'roots' => [$this->runtimeDir . '/public']],
             'connection_timeout' => $timeout,
-            'keepalive_timeout' => $timeout,
+            'keepalive_timeout' => \getenv('WMB_PIPELINE_KEEPALIVE') === false ? $timeout : (int) \getenv('WMB_PIPELINE_KEEPALIVE'),
             'max_package_size' => (int) (\getenv('WMB_PIPELINE_MAX_PACKAGE') ?: 10_485_760),
             'pid_file' => $this->runtimeDir . '/workerman.pid',
             'log_file' => $this->runtimeDir . '/workerman.log',
@@ -101,7 +134,7 @@ final class PipelineKernel extends Kernel
 
     private function configureRoutes(RoutingConfigurator $routes): void
     {
-        foreach (['text', 'file', 'stream', 'memory'] as $name) {
+        foreach (['text', 'file', 'stream', 'memory', 'download', 'sendfile', 'drain', 'handles'] as $name) {
             $routes->add($name, '/' . $name)->controller('kernel::' . $name);
         }
     }

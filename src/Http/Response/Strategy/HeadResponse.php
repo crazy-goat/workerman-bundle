@@ -14,7 +14,7 @@ final class HeadResponse extends WorkermanResponse
     public function __construct(
         int $status,
         array $headers,
-        private readonly int $contentLength,
+        public readonly int $contentLength,
     ) {
         parent::__construct($status, $headers);
     }
@@ -22,6 +22,10 @@ final class HeadResponse extends WorkermanResponse
     public function __toString(): string
     {
         $wire = parent::__toString();
+
+        if ($this->status === 204 || $this->status === 304) {
+            return $this->withoutDefaultContentHeaders($wire);
+        }
 
         $replaced = preg_replace(
             '/\r\nContent-Length: \d+\r\n\r\n$/',
@@ -37,5 +41,17 @@ final class HeadResponse extends WorkermanResponse
         }
 
         return $replaced ?? $wire;
+    }
+
+    private function withoutDefaultContentHeaders(string $wire): string
+    {
+        $length = $this->status === 304 && $this->contentLength > 0 ? "Content-Length: {$this->contentLength}\r\n" : '';
+        $wire = preg_replace('/\r\nContent-Length: \d+\r\n(?=(?:Connection: keep-alive\r\n)?\r\n$)/', "\r\n{$length}", $wire) ?? $wire;
+
+        if (isset($this->headers['Content-Type'])) {
+            return $wire;
+        }
+
+        return str_replace("\r\nContent-Type: text/html;charset=utf-8\r\n", "\r\n", $wire);
     }
 }

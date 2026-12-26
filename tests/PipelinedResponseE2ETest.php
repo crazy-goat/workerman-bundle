@@ -33,7 +33,7 @@ final class PipelinedResponseE2ETest extends TestCase
 
         $this->cleanUpOnSignal();
         $this->dir = \sys_get_temp_dir() . '/wmb-pipeline-' . \bin2hex(\random_bytes(4));
-        \mkdir($this->dir, 0700);
+        \mkdir($this->dir . '/public', 0700, true);
     }
 
     protected function tearDown(): void
@@ -141,6 +141,139 @@ final class PipelinedResponseE2ETest extends TestCase
         self::assertSame('', $buffer, 'The last response is cut');
         self::assertGreaterThan(0, $responses);
         self::assertLessThan(60, $responses);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string, list<string>}>
+     */
+    public static function closingDownloads(): iterable
+    {
+        yield 'Connection: close' => ['http', '/download', '1.1', ['Connection: close']];
+        yield 'HTTP/1.0' => ['http', '/download', '1.0', []];
+        yield 'static file, Connection: close' => ['http', '/big.bin', '1.1', ['Connection: close']];
+        yield 'static file, HTTP/1.0' => ['http', '/big.bin', '1.0', []];
+        yield 'x_sendfile' => ['http', '/sendfile', '1.1', ['Connection: close']];
+        yield 'large range' => ['http', '/download', '1.1', ['Connection: close', 'Range: bytes=1000-9000999']];
+        yield 'large range, HTTP/1.0' => ['http', '/download', '1.0', ['Range: bytes=1000-9000999']];
+        yield 'over TLS' => ['https', '/download', '1.1', ['Connection: close']];
+    }
+
+    /**
+     * @param list<string> $headers
+     */
+    #[DataProvider('closingDownloads')]
+    public function testALargeFileIsCompleteBeforeTheConnectionCloses(string $scheme, string $path, string $version, array $headers): void
+    {
+        $content = $this->bigFile(50 * self::MIB);
+        if (str_contains(implode('', $headers), 'Range: ')) {
+            $content = substr($content, 1000, 9_000_000);
+        }
+        $this->start($scheme);
+        $client = $this->connect();
+
+        fwrite($client, implode("\r\n", ["GET {$path} HTTP/{$version}", 'Host: localhost', ...$headers]) . "\r\n\r\n");
+        usleep(500_000);
+        $received = (string) stream_get_contents($client);
+
+        self::assertTrue(feof($client), 'The server did not close the connection');
+        $body = substr($received, (int) strpos($received, "\r\n\r\n") + 4);
+        self::assertSame(strlen($content), strlen($body));
+        self::assertSame(hash('sha256', $content), hash('sha256', $body));
+    }
+
+    public function testADrainingWorkerSendsTheWholeFileAndThenCloses(): void
+    {
+        $content = $this->bigFile(50 * self::MIB);
+        $this->start('http');
+        $client = $this->connect();
+        fwrite($client, "GET /drain HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        self::assertStringContainsString("Connection: close\r\n", (string) stream_get_contents($client));
+
+        $client = $this->connect();
+        fwrite($client, "GET /download HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        usleep(500_000);
+        $received = (string) stream_get_contents($client);
+
+        self::assertTrue(feof($client), 'The server did not close the connection');
+        self::assertSame(hash('sha256', $content), hash('sha256', substr($received, (int) strpos($received, "\r\n\r\n") + 4)));
+    }
+
+    public function testALargeRangeDoesNotKeepALaterCloseOpen(): void
+    {
+        $this->bigFile(8 * self::MIB);
+        $this->start('http');
+        $client = $this->connect();
+        fwrite($client, "GET /download HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-3999999\r\n\r\n");
+        usleep(300_000);
+        $received = '';
+        while (strlen($received) < 4_000_000 || strlen($received) - strpos($received, "\r\n\r\n") - 4 < 4_000_000) {
+            $this->readMore($client, $received);
+        }
+
+        fwrite($client, sprintf("GET /text?id=1&size=%d HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", 8 * self::MIB));
+        usleep(500_000);
+        $received = (string) stream_get_contents($client);
+
+        self::assertSame(8 * self::MIB, strlen($received) - strpos($received, "\r\n\r\n") - 4);
+        self::assertTrue(feof($client), 'The server did not close the connection');
+    }
+
+    /**
+     * @return iterable<string, array{bool, array<string, string>}>
+     */
+    public static function abandonedDownloads(): iterable
+    {
+        yield 'the client disconnects' => [true, []];
+        yield 'the client stops reading' => [false, []];
+        yield 'the client stops reading, no keep-alive timeout' => [false, ['WMB_PIPELINE_KEEPALIVE' => '0']];
+    }
+
+    /**
+     * @param array<string, string> $environment
+     */
+    #[DataProvider('abandonedDownloads')]
+    public function testAnAbandonedClosingDownloadIsEndedAndItsFileIsClosed(bool $disconnect, array $environment): void
+    {
+        $this->bigFile(50 * self::MIB);
+        $this->start('http', ['WMB_PIPELINE_TIMEOUT' => '2', ...$environment]);
+        $client = $this->connect();
+        fwrite($client, "GET /download HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        usleep(500_000);
+        self::assertStringStartsWith('1', $this->get('/handles'));
+
+        if ($disconnect) {
+            fclose($client);
+        }
+
+        self::assertTrue(Wait::until(fn(): bool => $this->get('/handles') === '0', 15), 'The file stayed open');
+        if (!$disconnect) {
+            $received = (string) stream_get_contents($client);
+            self::assertTrue(feof($client), 'The server did not close the connection');
+            self::assertLessThan(50 * self::MIB, strlen($received));
+        }
+    }
+
+    private function bigFile(int $size): string
+    {
+        $content = '';
+        for ($i = 0; strlen($content) < $size; ++$i) {
+            $content .= hash('sha512', (string) $i, true);
+        }
+        $content = substr($content, 0, $size);
+        file_put_contents($this->dir . '/public/big.bin', $content);
+
+        return $content;
+    }
+
+    private function get(string $path): string
+    {
+        $client = $this->connect();
+        fwrite($client, "GET {$path} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        $buffer = '';
+        $body = $this->readResponse($client, $buffer);
+        fclose($client);
+
+        return $body;
     }
 
     private function paddedRequest(int $size): string

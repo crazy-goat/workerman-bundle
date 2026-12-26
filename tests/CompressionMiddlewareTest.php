@@ -237,6 +237,9 @@ final class CompressionMiddlewareTest extends TestCase
         yield 'compressed variant in a list' => ['"x", W/"abc"', '"abc"', 'W/"abc"'];
         yield 'client holds the plain variant' => ['"abc"', '"abc"', '"abc"'];
         yield 'weak etag' => ['W/"abc"', 'W/"abc"', 'W/"abc"'];
+        yield 'tag with a comma' => ['W/"a,b"', '"a,b"', 'W/"a,b"'];
+        yield 'tag with a comma in a list' => ['"x,y", W/"a,b"', '"a,b"', 'W/"a,b"'];
+        yield 'part of a tag with a comma' => ['"x,W/"', '"a"', '"a"'];
     }
 
     #[DataProvider('notModifiedProvider')]
