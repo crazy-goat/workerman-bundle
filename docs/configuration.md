@@ -28,7 +28,8 @@ bin/console config:dump-reference workerman
 | `status_timeout` | int, seconds | `5` | The maximum time to wait for the status file after the `status` command sends a signal. |
 | `event_loop` | `auto`, `select` or `event` | `auto` | The event loop of all processes of the server. See [Event loop](#event-loop). |
 | `pid_file` | string, not empty | `%kernel.project_dir%/var/run/workerman.pid` | The file that holds the PID of the master process. |
-| `log_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.log` | The Workerman log file. It must be a file path that Workerman can append to and stat: `/dev/stdout`, `/dev/stderr`, `/dev/fd/1`, `/dev/fd/2`, `/dev/tty`, `/proc/self/fd/N` and `php://...` are rejected. Run the server in the foreground to send logs to stdout. |
+| `log_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.log` | The Workerman log file. It must be a file path that Workerman can append to and stat: `/dev/stdout`, `/dev/stderr`, `/dev/fd/1`, `/dev/fd/2`, `/dev/tty`, `/proc/self/fd/N` and `php://...` are rejected. Run the server in the foreground to send logs to stdout. Workerman cuts the file when it is bigger than `log_file_max_size`. |
+| `log_file_max_size` | int or null, bytes, minimum 0 | `null` | The size limit of `log_file`. `null` leaves the value of Workerman (`10485760`, 10 MB) or of your application. `0` never cuts the file. See [Log file size](#log-file-size). |
 | `stdout_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.stdout.log` | The file that gets all output (`echo`, `var_dump`) when the server runs as a daemon. |
 | `max_package_size` | int, bytes | `10485760` (10 MB) | The maximum size of one request. A server can replace it with its own `body_size_cap`, which can be lower or higher. See [security.md](security.md#body_size_cap-per-server). |
 | `max_send_buffer_size` | int or null, bytes, minimum 1048576 | `null` | The number of bytes that a connection can keep to send later. `null` leaves the value of Workerman (1 MB) or of your application. See [http-server.md](http-server.md#send-buffer). |
@@ -36,6 +37,33 @@ bin/console config:dump-reference workerman
 | `keepalive_timeout` | int, seconds, minimum 0 | `30` | The maximum time an idle keep-alive connection stays open. `0` turns it off. |
 | `response_chunk_size` | int, bytes, minimum 1 | `8192` | The chunk size of streamed responses. Values below 8192 are raised to 8192; 0 and negative values are rejected. See [http-server.md](http-server.md#files-and-streamed-responses). |
 | `trusted_hosts` | list of strings | `[]` | Regular expressions for allowed `Host` headers. Write them without delimiters, for example `^example\.com$`. A request with another `Host` gets a 400 error. An empty list accepts all hosts. |
+
+## Log file size
+
+Workerman checks the size of `log_file` after each line that it writes there.
+When the file is bigger than the limit, Workerman keeps the second half of the file and deletes the older lines.
+It makes no backup.
+It writes the kept lines to `<log_file>.tmp`, and then renames that file to `log_file`.
+Thus the log gets a new file, with the owner of the process that wrote the line.
+A `tail -f` stops to show new lines, and a symbolic link becomes a regular file.
+
+```yaml
+workerman:
+  log_file_max_size: 0
+```
+
+With `0`, the file grows with no limit.
+Use `logrotate`, or another tool, to rotate the file.
+Workerman opens the file again for each line, so the tool does not need to send a signal.
+
+The value can come from `%env(int:NAME)%`.
+It must be `0` or more.
+With another value, `start` and `restart` stop with an error, and a server that runs continues to run.
+The server reads the value at `start` and `restart`.
+A `reload` does not change the limit.
+The `stop`, `status` and `reload` commands of the front controller also write to the log, and use the value that they read.
+
+The limit applies only to `log_file`, not to `stdout_file`.
 
 ## Event loop
 

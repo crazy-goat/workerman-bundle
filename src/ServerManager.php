@@ -14,6 +14,7 @@ use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
+use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use CrazyGoat\WorkermanBundle\Worker\SslContext;
@@ -133,6 +134,7 @@ final readonly class ServerManager
         }
 
         EventLoop::fromConfig($config['event_loop'] ?? null)->workermanClass();
+        LogFileMaxSize::fromConfig($config['log_file_max_size'] ?? null);
         WorkerAccount::assertUsable($config['user'] ?? null, $config['group'] ?? null);
 
         foreach (\is_array($config['servers'] ?? null) ? $config['servers'] : [] as $server) {
