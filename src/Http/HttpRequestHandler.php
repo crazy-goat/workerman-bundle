@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Http;
 
 use CrazyGoat\WorkermanBundle\Exception\ClientInputExceptionInterface;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\FileCleanupState;
+use CrazyGoat\WorkermanBundle\Integration\SentryRequestScope;
 use CrazyGoat\WorkermanBundle\Middleware\DoctrineConnectionMiddleware;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
@@ -34,6 +35,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         private RebootStrategyInterface            $rebootStrategy,
         private readonly ?LoggerInterface          $logger = null,
         private readonly ?DoctrineConnectionMiddleware $doctrine = null,
+        private readonly ?SentryRequestScope       $sentry = null,
     ) {
     }
 
@@ -189,6 +191,25 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
     public function __invoke(TcpConnection $connection, Request $request): void
     {
+        $this->sentry?->begin();
+
+        try {
+            $this->handle($connection, $request);
+        } finally {
+            $this->sentry?->end();
+        }
+
+        if ($this->shouldCloseConnection($request)) {
+            $connection->close();
+        }
+
+        if ($this->rebootStrategy->shouldReboot()) {
+            Utils::reload();
+        }
+    }
+
+    private function handle(TcpConnection $connection, Request $request): void
+    {
         $connection->headers = [];
         $controllerCall = fn(Request $input): Http\Response => ($this->controller)($input, $connection);
         $pipeline = $this->getPipeline();
@@ -213,13 +234,5 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         }
 
         $this->doTerminate();
-
-        if ($this->shouldCloseConnection($request)) {
-            $connection->close();
-        }
-
-        if ($this->rebootStrategy->shouldReboot()) {
-            Utils::reload();
-        }
     }
 }

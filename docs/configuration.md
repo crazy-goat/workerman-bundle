@@ -174,7 +174,7 @@ So your listeners with a lower priority run after it.
 
 ## integrations
 
-The integration is on by default. The bundle adds it only when its library bundle is in your application.
+Both integrations are on by default. The bundle adds one only when its library bundle is in your application.
 Without it, the option does nothing.
 
 ```yaml
@@ -183,12 +183,14 @@ workerman:
         doctrine:
             enabled: true
             check_interval: 30
+        sentry: true
 ```
 
 | Key | Type | Default | What it does |
 |-----|------|---------|--------------|
 | `integrations.doctrine.enabled` | bool | `true` | Turns the [Doctrine](#doctrine) integration on. `doctrine: false` is the short form to turn it off. |
 | `integrations.doctrine.check_interval` | int, seconds, minimum 0 | `30` | How old the last check of the connections must be before the next one. `0` checks before each request. |
+| `integrations.sentry` | bool | `true` | Turns the [Sentry](#sentry) integration on. |
 
 ### Doctrine
 
@@ -221,6 +223,23 @@ The middleware and the rollback are for HTTP requests only:
 - **Messenger consumers** ([messenger.md](messenger.md)) reset the entity managers after each message (DoctrineBundle does this). Messenger has the bus middlewares `doctrine_ping_connection`, `doctrine_close_connection` and `doctrine_transaction` for the connections.
 - **Scheduler tasks** run in a new child process each time. Nothing stays for the next run.
 - **Supervised processes** run one method for a long time. Check or close the connection in your method.
+
+### Sentry
+
+Needs `sentry/sentry-symfony`.
+
+Version 5.12 or newer already starts a new Sentry context for each request at `kernel.request` and ends it after `kernel.terminate`.
+So the user, the tags and the breadcrumbs of a controller do not reach the next request.
+
+The bundle adds what is outside that window:
+
+- It pushes a new scope before the request and pops it after the last step of the request. This covers your Workerman middlewares, static files and the log lines that are written after the Sentry context ended, for example for an error in `kernel.terminate`.
+- When an HTTP worker stops or reloads, it flushes the Sentry client.
+
+With `sentry/sentry` 5, the Sentry context of the controller starts empty: data that a Workerman middleware sets on the scope is not in the events of the controller.
+Set data for all events on the global scope.
+
+For Messenger consumers, `sentry-symfony` has its own option `sentry.messenger`. For scheduler tasks and supervised processes, the bundle adds nothing.
 
 ## messenger
 

@@ -174,6 +174,10 @@ final readonly class ConfigurationTreeBuilder
                                 ->end()
                             ->end()
                         ->end()
+                    ->booleanNode('sentry')
+                        ->info('Needs sentry/sentry-symfony. Gives each HTTP request its own Sentry scope and flushes the client when a worker stops.')
+                        ->defaultTrue()
+                        ->end()
                 ->end()
             ->end();
     }

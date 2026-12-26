@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\DependencyInjection\IntegrationsPass;
+use CrazyGoat\WorkermanBundle\Event\WorkerStoppingEvent;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
@@ -15,21 +17,37 @@ final class IntegrationsPassTest extends TestCase
         $container = $this->process(true, []);
 
         $this->assertFalse($container->has('workerman.doctrine_connection_middleware'));
+        $this->assertFalse($container->has('workerman.sentry_request_scope'));
         $this->assertSame([], $container->getDefinition('workerman.http_request_handler')->getArguments());
     }
 
     public function testTheInstalledBundlesAreWiredToTheHandler(): void
     {
-        $container = $this->process(true, ['doctrine']);
+        $container = $this->process(true, ['doctrine', 'sentry.client', 'Sentry\State\HubInterface']);
 
         $handler = $container->getDefinition('workerman.http_request_handler');
         $this->assertSame('workerman.doctrine_connection_middleware', (string) $handler->getArgument('$doctrine'));
+        $this->assertSame('workerman.sentry_request_scope', (string) $handler->getArgument('$sentry'));
         $this->assertTrue($container->getDefinition('workerman.doctrine_connection_middleware')->hasTag('kernel.reset'));
+        $this->assertSame(
+            WorkerStoppingEvent::class,
+            $container->getDefinition('workerman.sentry_request_scope')->getTag('kernel.event_listener')[0]['event'],
+        );
     }
 
-    public function testTheOptionTurnsDoctrineOff(): void
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function services(): iterable
     {
-        $this->assertFalse($this->process(false, ['doctrine'])->has('workerman.doctrine_connection_middleware'));
+        yield 'doctrine' => ['workerman.doctrine_connection_middleware'];
+        yield 'sentry' => ['workerman.sentry_request_scope'];
+    }
+
+    #[DataProvider('services')]
+    public function testTheOptionsTurnTheIntegrationsOff(string $service): void
+    {
+        $this->assertFalse($this->process(false, ['doctrine', 'sentry.client'])->has($service));
     }
 
     /**
@@ -40,6 +58,7 @@ final class IntegrationsPassTest extends TestCase
         $container = new ContainerBuilder();
         $container->setParameter('workerman.integrations', [
             'doctrine' => ['enabled' => $enabled, 'check_interval' => 30],
+            'sentry' => $enabled,
         ]);
         $container->register('workerman.http_request_handler', \stdClass::class);
         foreach ($installed as $id) {

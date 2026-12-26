@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
+use CrazyGoat\WorkermanBundle\Event\WorkerStoppingEvent;
+use CrazyGoat\WorkermanBundle\Integration\SentryRequestScope;
 use CrazyGoat\WorkermanBundle\Middleware\DoctrineConnectionMiddleware;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -21,11 +23,15 @@ final class IntegrationsPass implements CompilerPassInterface
             return;
         }
 
-        /** @var array{doctrine: array{enabled: bool, check_interval: int}} $config */
+        /** @var array{doctrine: array{enabled: bool, check_interval: int}, sentry: bool} $config */
         $config = $container->getParameter('workerman.integrations');
 
         if ($config['doctrine']['enabled'] && $container->has('doctrine')) {
             $this->addDoctrine($container, $config['doctrine']['check_interval']);
+        }
+
+        if ($config['sentry'] && $container->has('sentry.client')) {
+            $this->addSentry($container);
         }
     }
 
@@ -42,5 +48,18 @@ final class IntegrationsPass implements CompilerPassInterface
 
         $container->getDefinition('workerman.http_request_handler')
             ->setArgument('$doctrine', new Reference('workerman.doctrine_connection_middleware'));
+    }
+
+    private function addSentry(ContainerBuilder $container): void
+    {
+        $sentry = $container->has('Sentry\SentryBundle\Sentry') ? 'Sentry\SentryBundle\Sentry' : 'Sentry\State\HubInterface';
+
+        $container
+            ->register('workerman.sentry_request_scope', SentryRequestScope::class)
+            ->setArguments([new Reference($sentry, ContainerInterface::NULL_ON_INVALID_REFERENCE)])
+            ->addTag('kernel.event_listener', ['event' => WorkerStoppingEvent::class, 'method' => 'flush', 'priority' => -1024]);
+
+        $container->getDefinition('workerman.http_request_handler')
+            ->setArgument('$sentry', new Reference('workerman.sentry_request_scope'));
     }
 }
