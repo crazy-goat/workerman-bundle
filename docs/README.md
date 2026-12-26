@@ -15,6 +15,7 @@ This directory contains documentation for the WorkermanBundle.
 - [development.md](development.md) — `dev` config, Symfony profiler and toolbar, Xdebug
 - [reload-strategies.md](reload-strategies.md) — When a worker is replaced: exception, max_requests, memory, file_monitor, always and your own
 - [scheduler.md](scheduler.md) — `#[AsTask]`, the `workerman.task` tag, schedule formats, fixed-rate runs, jitter, locks and errors
+- [messenger.md](messenger.md) — Symfony Messenger consumers and Symfony Scheduler from config
 - [supervisor.md](supervisor.md) — `#[AsProcess]`, the `workerman.process` tag, restarts and errors
 - [events.md](events.md) — Task and process events, built-in listeners, an error listener example
 - [extending.md](extending.md) — Tags, response strategies and where to find the other extension points
