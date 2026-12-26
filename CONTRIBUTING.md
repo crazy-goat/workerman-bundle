@@ -306,7 +306,7 @@ to `master`, on a weekly schedule (Monday 05:23 UTC), and on demand via `workflo
 - **tests**: PHPUnit across the supported PHP (8.2-8.5) and Symfony (6.4-8.1) matrix; the
   PHP 8.2 / Symfony 6.4 leg also enforces the line-coverage threshold (80%, defined in
   `composer.json` -> `coverage:check`)
-- **tests-root-permissions**: the root-only `ConfigLoader` permission tests under `sudo`
+- **tests-root-permissions**: the root-only `ConfigLoader` and `SslContext` permission tests under `sudo`
 - **benchmark**: PHPBench, advisory (does not block merge)
 - **ci-ok**: the aggregator and the only required check; on a failing scheduled run it opens
   a "Scheduled CI run failed" issue (or comments on the existing one)
