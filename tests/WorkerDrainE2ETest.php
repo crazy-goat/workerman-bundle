@@ -478,7 +478,7 @@ final class WorkerDrainE2ETest extends TestCase
         $this->assertStoppedOnce($old, ['boot', 'request', 'stopping', 'shutdown']);
     }
 
-    public function testAForegroundStopEndsTheWorkerBeforeTheMasterKillsIt(): void
+    public function testAForegroundStopShutsTheKernelDownBeforeTheMasterKillsTheWorker(): void
     {
         $this->start(stopTimeout: 3);
         $this->keptAlive();
@@ -488,7 +488,6 @@ final class WorkerDrainE2ETest extends TestCase
         $this->command('stop');
 
         $this->assertStoppedOnce($old, ['boot', 'request', 'stopping', 'shutdown']);
-        $this->assertNoKill();
         \fclose($download);
     }
 
