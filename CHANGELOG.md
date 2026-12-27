@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Breaking**: a scheduler or a supervised process that cannot boot the application now waits longer before each new try, also with `restart.delay: 0`. With `restart.delay` above `0`, the delay applies to the scheduler too. See [UPGRADE.md](UPGRADE.md#a-scheduler-or-a-process-that-cannot-boot-waits-before-the-next-start) (#1354) (#1303)
+- A cron or date task no longer runs two times when its timer fires a little early (#1302)
+- A Messenger consumer that cannot save its restart state now waits 5 seconds after a failed run (#1354)
+- The error messages of Messenger consumers and scheduled tasks in the Workerman log hide passwords (#1354)
+
 ## [0.37.0] - 2026-12-27
 
 ### Changed
@@ -45,10 +52,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The scheduler log names a wrong cron expression or a missing `dragonmantank/cron-expression`, not `Invalid interval` (#1332)
 - A graceful stop or reload no longer waits for idle keep-alive connections. A busy client gets `Connection: close` and moves to another worker. See [UPGRADE.md](UPGRADE.md#a-graceful-stop-or-reload-closes-idle-connections) (#1267)
 - A reload with `reuse_port: true` on Linux now answers the connections that wait in the queue of the old worker, also for `max_requests` and the other reload strategies. See [UPGRADE.md](UPGRADE.md#a-reload-with-reuse_port-answers-the-queued-connections) (#1322)
-- **Breaking**: a scheduler or a supervised process that cannot boot the application now waits longer before each new try, also with `restart.delay: 0`. With `restart.delay` above `0`, the delay applies to the scheduler too. See [UPGRADE.md](UPGRADE.md#a-scheduler-or-a-process-that-cannot-boot-waits-before-the-next-start) (#1354) (#1303)
-- A cron or date task no longer runs two times when its timer fires a little early (#1302)
-- A Messenger consumer that cannot save its restart state now waits 5 seconds after a failed run (#1354)
-- The error messages of Messenger consumers and scheduled tasks in the Workerman log hide passwords (#1354)
 
 ### Security
 

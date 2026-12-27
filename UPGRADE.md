@@ -47,6 +47,8 @@ A supervised process that cannot boot now throws `WorkerStartException`, not the
 Its message names the class of that exception and hides passwords.
 See [Restart delay](docs/supervisor.md#restart-delay).
 
+---
+
 ## Upgrading to 0.37
 
 The changes about `.env` files and the cache of a build apply to a PHAR or BIN file only. Build the file again to get them.
