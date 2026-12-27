@@ -320,6 +320,28 @@ final class RuntimeFilesStartTest extends TestCase
         $this->assertWorkerWrote($this->logs . '/workerman.log', $this->waitForAnotherWorker($first));
     }
 
+    public function testRootWarnsOnceWhenTheLogDirectoryIsMissing(): void
+    {
+        $this->needRoot();
+        $this->user = 'nobody';
+        $this->logs = $this->dir . '/var/log';
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+        $worker = $this->waitForAnotherWorker('');
+        $master = (int) file_get_contents($this->run . '/workerman.pid');
+        rename($this->logs, $this->logs . '.old');
+
+        for ($reload = 0; $reload < 2; ++$reload) {
+            posix_kill($master, \SIGUSR1);
+            $worker = $this->waitForAnotherWorker($worker);
+        }
+
+        self::assertDirectoryDoesNotExist($this->logs);
+        self::assertSame(1, substr_count((string) file_get_contents($this->run . '/stdout.log'), 'Cannot write to the log file'), $this->log());
+        [$code, $output] = $this->console(['stop']);
+        self::assertSame(0, $code, $output);
+    }
+
     public function testRootWarnsWhenTheWorkersCannotWriteTheLog(): void
     {
         $this->needRoot();

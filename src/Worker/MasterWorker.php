@@ -134,6 +134,10 @@ class MasterWorker extends Worker
             return true;
         });
 
+        if ($written !== true && !is_dir(\dirname(static::$logFile))) {
+            WorkerLogFile::report(static::$logFile, 'its directory does not exist');
+        }
+
         if ($written !== true && !static::$daemonize) {
             static::safeEcho(trim((string) $msg) . "\n", $decorated);
         }
@@ -807,9 +811,11 @@ class MasterWorker extends Worker
 
         return RootFile::access($configured . $suffix, static function (string $path) use (&$file, $configured, $action, $suffix): mixed {
             $file = substr($path, 0, strlen($path) - strlen($suffix));
+            set_error_handler(static fn(): bool => false);
             try {
                 return $action();
             } finally {
+                restore_error_handler();
                 $file = $configured;
             }
         });

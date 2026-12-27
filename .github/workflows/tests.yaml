@@ -240,7 +240,7 @@ jobs:
           run_root_tests 11 --filter='testRoot' tests/Worker/WorkerAccountTest.php
           run_root_tests 1 --filter='testRoot' tests/Worker/WorkerGroupOnlyStartTest.php
           run_root_tests 13 --filter='testRoot' tests/Worker/RootFileTest.php
-          run_root_tests 20 --filter='testRoot' tests/Worker/RuntimeFilesStartTest.php
+          run_root_tests 21 --filter='testRoot' tests/Worker/RuntimeFilesStartTest.php
           run_root_tests 1 --filter='testRoot' tests/ServerManagerTest.php
           run_root_tests 3 --filter='testRoot' tests/Handover/HandoverFilesTest.php
           run_root_tests 6 --filter='testRoot' tests/ZeroDowntimeRestartE2ETest.php

@@ -128,20 +128,67 @@ final class ServerCommandsE2ETest extends TestCase
     {
         \mkdir($this->dir . '/logs');
         $this->env['WMB_START_LOG'] = $this->dir . '/logs/workerman.log';
-        self::assertSame(0, $this->runScript(self::APP, ['start', '-d'])[0]);
-        self::assertTrue(Wait::until(fn(): bool => $this->request() !== null, 10), $this->log());
+        $this->startDaemonThroughTheFrontController();
         $master = (int) \file_get_contents($this->dir . '/workerman.pid');
-        $first = $this->request();
         \rename($this->dir . '/logs', $this->dir . '/logs.old');
         \symlink($this->dir . '/nowhere/logs', $this->dir . '/logs');
 
-        \posix_kill($master, \SIGUSR1);
+        $this->reloadAndWait($master);
 
-        self::assertTrue(Wait::until(fn(): bool => !\in_array($this->request(), [null, $first], true), 10));
-        self::assertTrue(\posix_kill($master, 0));
         [$code, $output, $errors] = $this->runScript($script, $arguments);
         self::assertSame(0, $code, $output . $errors);
         $this->assertNoServerProcess();
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function unwritableReports(): iterable
+    {
+        yield 'status' => ['status', 'workerman.status'];
+        yield 'connections' => ['connections', 'workerman.status.connection'];
+    }
+
+    /**
+     * @see https://github.com/crazy-goat/workerman-bundle/issues/1368
+     */
+    #[DataProvider('unwritableReports')]
+    public function testAReportFileThatCannotBeWrittenDoesNotEndTheMaster(string $action, string $report): void
+    {
+        $this->startDaemonThroughTheFrontController();
+        $master = (int) \file_get_contents($this->dir . '/workerman.pid');
+        \mkdir($this->dir . '/' . $report);
+
+        $this->runScript(self::CONSOLE, ['workerman:server', $action]);
+
+        $this->reloadAndWait($master);
+        self::assertStringContainsString($report, (string) \file_get_contents($this->dir . '/stdout.log'));
+        [$code, $output, $errors] = $this->runScript(self::APP, ['stop']);
+        self::assertSame(0, $code, $output . $errors);
+        $this->assertNoServerProcess();
+    }
+
+    /**
+     * @see https://github.com/crazy-goat/workerman-bundle/issues/1368
+     */
+    public function testAMissingLogDirectoryGivesOneWarningUntilAWriteWorksAgain(): void
+    {
+        \mkdir($this->dir . '/logs');
+        $this->env['WMB_START_LOG'] = $this->dir . '/logs/workerman.log';
+        $this->startDaemonThroughTheFrontController();
+        $master = (int) \file_get_contents($this->dir . '/workerman.pid');
+        $warnings = fn(): int => \substr_count((string) \file_get_contents($this->dir . '/stdout.log'), 'Cannot write to the log file');
+
+        foreach ([1, 2] as $loss) {
+            \rename($this->dir . '/logs', $this->dir . '/logs.old');
+            $this->reloadAndWait($master);
+            $this->reloadAndWait($master);
+
+            self::assertSame($loss, $warnings());
+
+            \rename($this->dir . '/logs.old', $this->dir . '/logs');
+            $this->reloadAndWait($master);
+        }
     }
 
     /**
@@ -362,6 +409,23 @@ final class ServerCommandsE2ETest extends TestCase
 
         self::assertSame(0, $code, $output . $errors);
         self::assertTrue(Wait::until(fn(): bool => $this->request() !== null, 10), $output . $errors);
+    }
+
+    private function startDaemonThroughTheFrontController(): void
+    {
+        [$code, $output, $errors] = $this->runScript(self::APP, ['start', '-d']);
+
+        self::assertSame(0, $code, $output . $errors);
+        self::assertTrue(Wait::until(fn(): bool => $this->request() !== null, 10), $output . $errors);
+    }
+
+    private function reloadAndWait(int $master): void
+    {
+        $previous = $this->request();
+        \posix_kill($master, \SIGUSR1);
+
+        self::assertTrue(Wait::until(fn(): bool => !\in_array($this->request(), [null, $previous], true), 10), 'The master did not reload its worker');
+        self::assertTrue(\posix_kill($master, 0));
     }
 
     private function log(): string
