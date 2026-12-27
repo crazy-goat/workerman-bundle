@@ -266,6 +266,8 @@ Workerman reads the file by name later, when it sends the response.
 The server does not detect a change between the check and this read.
 Do not let users or programs that you do not trust create symlinks in the root.
 
+The root directory must not be empty or `/`.
+
 ### Security Considerations
 
 - **Keep `$rootDirectory` separate**: use a public directory only for public files, for example `%kernel.project_dir%/public`. Never use the project root, or a directory with `.env`, source code or VCS data.
