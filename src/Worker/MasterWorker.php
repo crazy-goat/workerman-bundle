@@ -17,17 +17,12 @@ use Workerman\Worker;
 
 class MasterWorker extends Worker
 {
-    private const OPEN_STDERR = '/dev/fd/2';
-
     private const SIGNAL_CHECK_SECONDS = 1.0;
 
     private const FOREGROUND_SIGINT_DELAY = 1;
 
     /** @internal */
     public ?bool $hardExit = null;
-
-    /** @var list<resource> */
-    private static array $stdioStreams = [];
 
     private static bool $gracefulSigterm = false;
 
@@ -537,17 +532,14 @@ class MasterWorker extends Worker
     {
         self::closeStartChannel(self::$masterPid === \getmypid() ? StartReport::STARTED : null);
 
-        foreach (self::$stdioStreams as $stream) {
-            if (is_resource($stream)) {
-                @fclose($stream);
-            }
-        }
-        self::$stdioStreams = [];
+        StandardStreams::close();
 
         $configured = static::$stdoutFile;
         $open = static function () use ($configured): bool {
             parent::resetStd();
-            self::openStandardStreams(static::$stdoutFile === $configured);
+            if (self::$daemonize && DIRECTORY_SEPARATOR === '/') {
+                StandardStreams::open(self::$stdoutFile, self::$outputStream, static::$stdoutFile === $configured);
+            }
             if (self::$daemonize) {
                 RootFile::shareWithWorkers(static::$stdoutFile);
             }
@@ -567,42 +559,11 @@ class MasterWorker extends Worker
         }
     }
 
-    private static function openStandardStreams(bool $errorLogByPath): void
-    {
-        if (!self::$daemonize || DIRECTORY_SEPARATOR !== '/') {
-            return;
-        }
-
-        if (!is_resource(self::$outputStream)) {
-            $sink = @fopen('/dev/null', 'w');
-            if ($sink !== false) {
-                self::$stdioStreams[] = $sink;
-            }
-        }
-
-        $stream = @fopen(self::$stdoutFile, 'a');
-        $stderrTarget = self::$stdoutFile;
-        if ($stream === false) {
-            $stream = @fopen('/dev/null', 'w');
-            $stderrTarget = '/dev/null';
-        }
-
-        if ($stream !== false) {
-            self::$stdioStreams[] = $stream;
-        }
-
-        if (ini_get('error_log') === '') {
-            @ini_set('error_log', $errorLogByPath || $stderrTarget === '/dev/null' ? $stderrTarget : self::OPEN_STDERR);
-        }
-    }
-
     public function setUserAndGroup(): void
     {
         parent::setUserAndGroup();
 
-        if (ini_get('error_log') === self::OPEN_STDERR && \posix_geteuid() !== 0) {
-            @ini_set('error_log', self::$stdoutFile);
-        }
+        StandardStreams::followUser(self::$stdoutFile);
     }
 
     protected static function init(): void
