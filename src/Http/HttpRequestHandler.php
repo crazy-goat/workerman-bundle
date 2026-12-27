@@ -198,7 +198,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
     private function shouldCloseConnection(Request $request): bool
     {
-        return Handover::isDraining() || ConnectionIntent::shouldClose($request);
+        return ConnectionIntent::shouldClose($request);
     }
 
     private function isClientError(\Throwable $e): bool

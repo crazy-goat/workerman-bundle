@@ -67,12 +67,17 @@ final class Handover
         return self::$draining;
     }
 
+    public static function startDraining(): void
+    {
+        self::$draining = true;
+    }
+
     /**
      * @param Worker[] $workers
      */
     public static function drain(array $workers): void
     {
-        self::$draining = true;
+        self::startDraining();
         foreach ($workers as $worker) {
             $socket = $worker->getMainSocket();
             $until = microtime(true) + self::DRAIN_SECONDS;
