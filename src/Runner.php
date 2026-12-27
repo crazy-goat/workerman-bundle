@@ -65,11 +65,6 @@ readonly class Runner implements RunnerInterface
         $configLoader = $this->loadConfig();
 
         $config = $configLoader->getWorkermanConfig();
-        if ($this->firstMissingStaticRoot($config) !== null && $this->kernelFactory->isDebug()) {
-            $this->warmUpCache($configLoader, true);
-            $configLoader = $this->createConfigLoader();
-            $config = $configLoader->getWorkermanConfig();
-        }
 
         if ($this->overrides instanceof RunOverrides) {
             $config = $this->overrides->applyTo($config);
@@ -115,7 +110,7 @@ readonly class Runner implements RunnerInterface
     {
         $configLoader = $this->createConfigLoader();
 
-        $this->warmUpCache($configLoader);
+        $this->warmUpCache($configLoader, $this->kernelFactory->isDebug() && $this->isStartOrRestart());
 
         if ($configLoader->hasTrackedEnvChanged()) {
             $this->rewarmCacheAfterEnvDrift($configLoader);
@@ -353,7 +348,7 @@ readonly class Runner implements RunnerInterface
      */
     private function checkStaticRoots(#[\SensitiveParameter] array $config): void
     {
-        $missing = $this->firstMissingStaticRoot($config);
+        $missing = $this->isStartOrRestart() ? MasterWorker::firstMissingPath($this->staticRoots($config)) : null;
         if ($missing !== null) {
             throw new InvalidStaticRootException(\sprintf(
                 'The root directory "%s" of the static files middleware does not exist.%s',
@@ -386,14 +381,6 @@ readonly class Runner implements RunnerInterface
                 ));
             }
         }
-    }
-
-    /**
-     * @param mixed[] $config
-     */
-    private function firstMissingStaticRoot(array $config): ?string
-    {
-        return $this->isStartOrRestart() ? MasterWorker::firstMissingPath($this->staticRoots($config)) : null;
     }
 
     /**

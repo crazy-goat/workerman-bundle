@@ -172,14 +172,16 @@ final class KernelFactoryTest extends TestCase
         self::assertSame('/app', $factory->getProjectDir());
     }
 
-    public function testGetCacheDirInNormalMode(): void
+    public function testGetCacheDirFollowsTheKernel(): void
     {
+        $_SERVER['WORKERMAN_RUNTIME_DIR'] = '/runtime';
+
         $kernel = $this->createMock(KernelInterface::class);
-        $kernel->method('getEnvironment')->willReturn('test');
         $kernel->method('getProjectDir')->willReturn('/app');
+        $kernel->method('getCacheDir')->willReturn('/app/var/custom_cache/test');
 
         $factory = new KernelFactory(static fn(): \PHPUnit\Framework\MockObject\MockObject => $kernel, []);
-        self::assertSame('/app/var/cache/test', $factory->getCacheDir());
+        self::assertSame('/app/var/custom_cache/test', $factory->getCacheDir());
     }
 
     public function testGetLogDirInNormalMode(): void
@@ -198,30 +200,6 @@ final class KernelFactoryTest extends TestCase
 
         $factory = new KernelFactory(static fn(): \PHPUnit\Framework\MockObject\MockObject => $kernel, []);
         self::assertSame('/app', $factory->getRuntimeDir());
-    }
-
-    public function testGetCacheDirWithCustomRuntimeDir(): void
-    {
-        $_SERVER['WORKERMAN_RUNTIME_DIR'] = '/runtime';
-
-        $kernel = $this->createMock(KernelInterface::class);
-        $kernel->method('getEnvironment')->willReturn('prod');
-        $kernel->method('getProjectDir')->willReturn('/app');
-
-        $factory = new KernelFactory(static fn(): \PHPUnit\Framework\MockObject\MockObject => $kernel, []);
-        self::assertSame('/runtime/var/cache/prod', $factory->getCacheDir());
-    }
-
-    public function testGetCacheDirWithEmptyRuntimeDirFallsBack(): void
-    {
-        $_SERVER['WORKERMAN_RUNTIME_DIR'] = '';
-
-        $kernel = $this->createMock(KernelInterface::class);
-        $kernel->method('getEnvironment')->willReturn('test');
-        $kernel->method('getProjectDir')->willReturn('/app');
-
-        $factory = new KernelFactory(static fn(): \PHPUnit\Framework\MockObject\MockObject => $kernel, []);
-        self::assertSame('/app/var/cache/test', $factory->getCacheDir());
     }
 
     public function testGetLogDirWithCustomRuntimeDir(): void

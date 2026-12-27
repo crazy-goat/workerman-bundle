@@ -1735,7 +1735,7 @@ final class RunnerTest extends TestCase
         try {
             $kernel = $this->createMock(KernelInterface::class);
             $kernel->method('getProjectDir')->willReturn('/tmp/project');
-            $kernel->method('getCacheDir')->willReturn('/tmp/project/var/cache');
+            $kernel->method('getCacheDir')->willReturn('/tmp/project/var/custom_cache/test');
             $kernel->method('getEnvironment')->willReturn('test');
             $kernel->method('isDebug')->willReturn(false);
 
@@ -1744,7 +1744,7 @@ final class RunnerTest extends TestCase
 
             $cacheDir = $this->invokeRunnerMethod($runner, 'getCacheDir');
 
-            $this->assertSame('/tmp/project/var/cache/test', $cacheDir);
+            $this->assertSame('/tmp/project/var/custom_cache/test', $cacheDir);
         } finally {
             $_SERVER['APP_CACHE_DIR'] = $savedEnv;
         }
