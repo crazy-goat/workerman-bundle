@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
+use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
 use Workerman\Connection\TcpConnection;
@@ -150,6 +151,7 @@ final class ExecutionTimeLimit
             $this->log($request, $worker, $this->trace(\array_slice(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, self::TRACE_DEPTH + 2), 1)));
             $this->answer($connection, $request);
             $this->flush($worker);
+            OutputCapture::report();
         } finally {
             ProcessTerminator::terminate(0);
         }

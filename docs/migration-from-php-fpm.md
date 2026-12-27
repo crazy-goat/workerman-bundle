@@ -76,10 +76,10 @@ $response->headers->set('X-App', 'shop');
 $response->headers->setCookie(Cookie::create('theme', 'dark'));
 ```
 
-- `echo` and `print` do not send data to the client. The text goes to the terminal, or to `stdout_file` in daemon mode. Inside the callback of a `StreamedResponse`, `echo` works.
+- `echo` and `print` do not send data to the client. The server logs the text (see [output of the application](http-server.md#output-of-the-application)). Inside the callback of a `StreamedResponse`, `echo` works.
 - `header()`, `setcookie()` and `http_response_code()` do not change the response.
-- After the first output of a worker, PHP says that the headers are sent. A native Symfony session then fails to start, and the request gets a `500`.
 - A warning that PHP prints is output too. Set `display_errors = 0` in the CLI `php.ini` in production.
+- Text that goes to the standard output in spite of this makes PHP say that the headers are sent. See [the limits](http-server.md#limits).
 
 The function `fastcgi_finish_request()` does not exist.
 The bundle sends the response first and then runs `kernel.terminate`.
@@ -114,7 +114,6 @@ $session->set('cart', $cart);
 
 Do not use `session_start()` or `$_SESSION` yourself.
 PHP sends no session cookie from a worker, so the next request does not find the data.
-Do not write output, or a new session can fail (see [output](#output-headers-and-cookies)).
 See [Sessions in a long-running worker](troubleshooting.md#sessions-in-a-long-running-worker).
 
 ## File uploads

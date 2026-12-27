@@ -79,6 +79,19 @@ The user who starts the server must be able to write the cache directory.
 A kernel that cannot boot stops the start with an error.
 Before, the server could start with the old configuration.
 
+### Output of an HTTP worker goes to the log
+
+Before, text from `echo`, `var_dump()` or a PHP warning on the screen went to the terminal, or to `stdout_file` in daemon mode.
+Now an HTTP worker catches this text.
+
+- The worker writes one `[WARN]` line for each request with text to `log_file`, with at most 2000 bytes of the text.
+- In the foreground, this line also goes to the terminal.
+- In debug mode in the foreground, the terminal gets the text as it is, and `log_file` does not get it.
+- The workers keep two output buffers open, so `ob_get_level()` is 2 higher than before.
+
+**Migration:** if a tool reads this text from `stdout_file`, write it to `php://stderr` or use a logger.
+See [http-server.md](docs/http-server.md#output-of-the-application) ([#1331](https://github.com/crazy-goat/workerman-bundle/issues/1331)).
+
 ### `exclude_patterns` that fail now stop the build
 
 `workerman:build:phar` now stops with an error that names the pattern and the path when PCRE cannot finish a match. Before, the build continued and put the file into the PHAR.
