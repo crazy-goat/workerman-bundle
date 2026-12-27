@@ -255,7 +255,11 @@ Rules for the socket file:
 - At start, the server stops with an error if the path is not a socket, or if another server listens on it.
   It writes this error to `log_file` and to STDERR, and `start` exits with code 1. See [A start that fails](commands.md#a-start-that-fails).
 - On Linux, a default ACL on the directory can make the mode narrower than `socket_mode`. The proxy can then fail to connect.
-- A reload keeps the socket. A stop removes the file.
+- A reload keeps the socket. A stop removes the file, but not a file that another server made at the same path after the start.
+- Two servers with the same path are a configuration error. When they start at the same time, one of them stops with an error.
+  For this, the server locks the directory of the socket (`flock`) for a short time. It waits at most 5 seconds for the lock.
+- On macOS, a socket with a full connection queue refuses a new connection, like a socket that nobody uses.
+  A second server can then remove the file of the first one. Do not start two servers with the same path.
 - After a crash, the file stays. The next start removes it, if no worker is still alive. If only the master stopped, the workers still answer on the socket. Stop them first.
 - `reuse_port` and TLS (`https+unix://`) do not work with a Unix socket. Do TLS at the proxy.
 - In a PHAR or a binary, the path must be outside of the archive. A path under `%kernel.project_dir%` moves to the [runtime directory](build-packaging.md).

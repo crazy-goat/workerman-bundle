@@ -367,6 +367,12 @@ class MasterWorker extends Worker
             self::$pidFile = '';
         }
 
+        foreach (self::$workers as $worker) {
+            if ($worker instanceof UnixSocketWorker) {
+                $worker->keepSocketOfAnotherServer();
+            }
+        }
+
         parent::exitAndClearAll();
     }
 

@@ -36,6 +36,8 @@ final class RuntimeFilesStartTest extends TestCase
 
     private string $logs = '';
 
+    private string $listen = '';
+
     private ?int $logMax = null;
 
     public static function tearDownAfterClass(): void
@@ -59,6 +61,7 @@ final class RuntimeFilesStartTest extends TestCase
         chmod($this->dir, 0755);
         $this->run = $this->dir . '/run';
         $this->logs = '';
+        $this->listen = '';
 
         $probe = stream_socket_server('tcp://127.0.0.1:0');
         self::assertIsResource($probe);
@@ -333,6 +336,26 @@ final class RuntimeFilesStartTest extends TestCase
         self::assertStringContainsString('[WARN] The workers cannot write to "' . $this->logs . '/workerman.log"', (string) file_get_contents($this->logs . '/workerman.log'));
     }
 
+    public function testStopKeepsTheSocketFileOfAnotherServer(): void
+    {
+        mkdir($this->run, 0700);
+        $socket = $this->run . '/app.sock';
+        $this->listen = 'http+unix://' . $socket;
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+        self::assertSame('socket', filetype($socket));
+        unlink($socket);
+        $other = stream_socket_server('unix://' . $socket);
+        self::assertIsResource($other);
+
+        [$code, $output] = $this->console(['stop']);
+
+        self::assertSame(0, $code, $output);
+        clearstatcache();
+        self::assertFileExists($socket);
+        fclose($other);
+    }
+
     private function assertWorkerWrote(string $log, string $worker): void
     {
         self::assertTrue(
@@ -410,7 +433,7 @@ final class RuntimeFilesStartTest extends TestCase
             [1 => ['file', $output, 'a'], 2 => ['file', $output, 'a']],
             $pipes,
             null,
-            [...getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_FILES_DIR' => $this->run, 'WMB_FILES_USER' => $this->user, 'WMB_FILES_PORT' => (string) $this->port, 'WMB_FILES_PID' => $this->pidFile, 'WMB_FILES_EXTRA' => $this->extra, 'WMB_FILES_LOGS' => $this->logs, ...($this->logMax === null ? [] : ['WMB_FILES_LOG_MAX' => (string) $this->logMax])],
+            [...getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_FILES_DIR' => $this->run, 'WMB_FILES_USER' => $this->user, 'WMB_FILES_PORT' => (string) $this->port, 'WMB_FILES_PID' => $this->pidFile, 'WMB_FILES_EXTRA' => $this->extra, 'WMB_FILES_LOGS' => $this->logs, 'WMB_FILES_LISTEN' => $this->listen, ...($this->logMax === null ? [] : ['WMB_FILES_LOG_MAX' => (string) $this->logMax])],
         );
         self::assertIsResource($process);
         $code = -1;
