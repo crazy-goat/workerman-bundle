@@ -13,6 +13,7 @@ use CrazyGoat\WorkermanBundle\Exception\WorkermanExceptionInterface;
 use CrazyGoat\WorkermanBundle\Exception\ZeroDowntimeRestartException;
 use CrazyGoat\WorkermanBundle\RunOverrides;
 use CrazyGoat\WorkermanBundle\ServerManager;
+use Symfony\Bundle\FrameworkBundle\Console\Application as FrameworkConsole;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -175,7 +176,7 @@ final class WorkermanCommand extends Command
     {
         $io->text('Workerman is starting...');
 
-        return $this->serverManager->start($daemon, $graceful, $overrides);
+        return $this->serverManager->start($daemon, $graceful, $overrides, $this->getFrameworkConsole());
     }
 
     private function handleStop(SymfonyStyle $io, bool $graceful): int
@@ -197,13 +198,20 @@ final class WorkermanCommand extends Command
             $io->text(\sprintf('Workerman is %s...', $graceful ? 'gracefully restarting' : 'restarting'));
         }
 
-        $result = $this->serverManager->restart($daemon, $graceful, $overrides);
+        $result = $this->serverManager->restart($daemon, $graceful, $overrides, $this->getFrameworkConsole());
 
         if ($result === Command::SUCCESS) {
             $io->text('Workerman restarted.');
         }
 
         return $result;
+    }
+
+    private function getFrameworkConsole(): ?FrameworkConsole
+    {
+        $application = $this->getApplication();
+
+        return $application instanceof FrameworkConsole ? $application : null;
     }
 
     /**

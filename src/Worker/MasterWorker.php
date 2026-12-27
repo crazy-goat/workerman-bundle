@@ -81,6 +81,11 @@ class MasterWorker extends Worker
         return null;
     }
 
+    public static function useStartFile(string $startFile): void
+    {
+        self::$startFile = $startFile;
+    }
+
     public function run(): void
     {
         ProcessTerminator::terminateAfterShutdown($this->hardExit);

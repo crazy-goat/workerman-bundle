@@ -209,7 +209,6 @@ More limits:
 - If `.env.local.php` exists (`composer dump-env`), Symfony reads it and not the `.env` files. A change in a `.env` file then has no effect. Make `.env.local.php` again or remove it.
 - A start without the bundle runtime does not know your runtime options. Then the workers do not use `dotenv_extra_paths`, `test_envs` or a custom `env_var_name`. With Symfony 6.4, they also do not know a custom `dotenv_path`. Set `APP_RUNTIME` (see [configuration](configuration.md#environment-variables)), or restart the server.
 - A custom `dotenv_path` or an extra file is not in the default `source_dir`. Add it to your list.
-- After a start with `bin/console`, a value that the main process already used can stay old. See [Development](development.md#changes-that-a-reload-does-not-load).
 - If a `.env` file has a syntax error, the worker keeps all the old values. It writes the file and the line to the log, not the content.
 
 ## always
