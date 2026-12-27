@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bin/check-upgrade-exceptions.php` no longer reads type names from the exception hierarchy tree (#1235)
 - A failed test of the runtime files no longer leaves a running server (#1339)
 - The timeout tests of `ServerWorkerTest` leave no open connection (#1239)
+- The file permission tests are skipped when PHPUnit runs as `root` (#1247)
 
 ## [0.37.0] - 2026-12-27
 

@@ -119,6 +119,10 @@ final class ServerWorkerTest extends TestCase
 
     public function testUnreadableCertThrowsException(): void
     {
+        if (\function_exists('posix_getuid') && \posix_getuid() === 0) {
+            $this->markTestSkipped('Permission test cannot work as root');
+        }
+
         $certFile = $this->tempDir . '/unreadable_cert.pem';
         touch($certFile);
         chmod($certFile, 0000);
@@ -143,6 +147,10 @@ final class ServerWorkerTest extends TestCase
 
     public function testUnreadableKeyThrowsException(): void
     {
+        if (\function_exists('posix_getuid') && \posix_getuid() === 0) {
+            $this->markTestSkipped('Permission test cannot work as root');
+        }
+
         $certFile = $this->tempDir . '/cert.pem';
         touch($certFile);
         $keyFile = $this->tempDir . '/unreadable_key.pem';
