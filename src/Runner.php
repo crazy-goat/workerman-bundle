@@ -695,6 +695,8 @@ readonly class Runner implements RunnerInterface
                 user: $config['user'],
                 group: $config['group'],
                 schedulerConfig: $schedulerConfig,
+                restartConfig: $restartConfig,
+                restartStateDir: $runtimeDir,
             );
         }
 

@@ -205,8 +205,17 @@ Do not set `$worker->onWorkerReload`: the bundle uses it to reset the restart de
 ## Restart delay
 
 The restart delay stops a broken process from starting again many times a second.
-It works for supervised processes and for HTTP workers that exit fast,
+It works for supervised processes, the scheduler and HTTP workers that exit fast,
 for example when the kernel boot fails.
+
+A worker that cannot boot the application waits also with `delay: 0`.
+This applies to HTTP workers, supervised processes, the scheduler and Messenger consumers.
+The first wait is 1 second, and it doubles up to `max_delay`.
+The log then has a line such as `[ERROR] Process "Queue consumer" cannot start, the worker tries again later.`
+The line of the scheduler names `Worker "scheduler"`.
+With `delay: 0`, a successful boot resets the counter. So a method that ends later starts again at once, as before.
+With `delay` above `0`, each fast exit counts, also an exit of the scheduler after its boot.
+A task that fails runs in its own child process, so it does not delay the scheduler.
 
 ```yaml
 # config/packages/workerman.yaml
@@ -225,6 +234,9 @@ The master creates `restart/` before it forks the workers.
 It gives the directory to the configured `user` and `group`.
 So the workers can write it after they drop their privileges.
 
+The master does this when the server has an HTTP server, a Messenger consumer or a restart delay above `0`.
+In other cases a worker creates `restart/` when it can.
+
 When root starts the server, root uses the `restart/` directory only if no other user can redirect it:
 
 - In a PID directory that only root can change, root creates `restart/` and gives it to `user`/`group`.
@@ -238,6 +250,7 @@ The delay works only if the workers can use `restart/`:
 - Workers of root need a `restart/` that root owns and that no other user can write.
 
 In all other cases the server runs without the restart delay.
+A worker that cannot boot then waits a fixed time of 5 seconds before it exits.
 `start` and `restart` write a `[WARN]` line to the log that says why.
 This also applies when a user other than root cannot write `restart/`.
 

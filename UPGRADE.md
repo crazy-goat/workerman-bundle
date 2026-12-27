@@ -26,6 +26,27 @@ forward-looking view; past migrations live in the sections below.
 
 ## Upgrading to 0.38
 
+### A scheduler or a process that cannot boot waits before the next start
+
+Before, the scheduler started again about one time each second when the kernel could not boot.
+A supervised process did the same with `restart.delay: 0`.
+Now the first wait is 1 second, and it doubles up to `restart.max_delay`.
+A reload ends the wait.
+
+A server with no HTTP server, no Messenger consumer and no restart delay does not create the `restart/` directory at the start.
+A worker then creates it. When it cannot, each wait is a fixed 5 seconds.
+
+With `restart.delay` above `0`, the delay now applies to the scheduler too.
+A scheduler that ends sooner than `restart.healthy_after` seconds after its start then waits before the next start.
+
+The master still writes `exit with status 64000` for each failed start, but less often.
+Change an alert that counts these lines in a period.
+The log now also has an `[ERROR] ... cannot start` line with the reason.
+
+A supervised process that cannot boot now throws `WorkerStartException`, not the exception of the application.
+Its message names the class of that exception and hides passwords.
+See [Restart delay](docs/supervisor.md#restart-delay).
+
 ### A plain stop or reload finishes what already arrived
 
 Before, a plain `stop`, `reload` or a reload strategy closed each connection at once.

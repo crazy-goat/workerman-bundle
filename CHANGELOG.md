@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking**: a scheduler or a supervised process that cannot boot the application now waits longer before each new try, also with `restart.delay: 0`. With `restart.delay` above `0`, the delay applies to the scheduler too. See [UPGRADE.md](UPGRADE.md#a-scheduler-or-a-process-that-cannot-boot-waits-before-the-next-start) (#1354) (#1303)
+- A cron or date task no longer runs two times when its timer fires a little early (#1302)
+- A Messenger consumer that cannot save its restart state now waits 5 seconds after a failed run (#1354)
+- The error messages of Messenger consumers and scheduled tasks in the Workerman log hide passwords (#1354)
 - **Breaking**: a plain `stop` or `reload` and a reload strategy no longer cut a running file download. The worker finishes it, for at most `stop_timeout`. A request that ends too late for `max_execution_time`, and pipelined input above `max_package_size`, no longer cut it either. See [UPGRADE.md](UPGRADE.md#a-plain-stop-or-reload-finishes-what-already-arrived) (#1345)
 - A plain `stop` or `reload` answers a request that already arrived but that the worker has not read, also without `reuse_port` (#1358)
 - **Breaking**: a response with `Connection: close` and a health check no longer reset the connection when input is unread. Over TLS the server sends `close_notify`. See [UPGRADE.md](UPGRADE.md#the-server-ends-its-side-first-before-it-closes-a-connection) (#1344)

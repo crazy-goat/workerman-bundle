@@ -30,8 +30,7 @@ final readonly class MessengerWorker
             return;
         }
 
-        $delay = $restartConfig['delay'] ?? 0;
-        $backoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig, max(1, is_numeric($delay) ? (int) $delay : 0));
+        $backoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig);
         $stateKey = sprintf('messenger:%d:%s', $consumer->index, $consumer->name());
 
         $worker = new MasterWorker();
@@ -42,7 +41,7 @@ final readonly class MessengerWorker
         $worker->onWorkerStart = static function (Worker $worker) use ($kernelFactory, $consumer, $backoff, $stateKey): never {
             WorkerAccount::assertApplied($worker);
             $slot = sprintf('%s:%d', $stateKey, $worker->id);
-            $backoff->beforeStart($slot, 'Messenger consumer', $consumer->name(), static fn(string $message) => $worker->log($message));
+            $saved = $backoff->beforeStart($slot, 'Messenger consumer', $consumer->name(), static fn(string $message) => $worker->log($message));
 
             $runner = new Consumer();
             $runner->handleSignals();
@@ -59,7 +58,7 @@ final readonly class MessengerWorker
                 }
             } catch (\Throwable $e) {
                 $healthy = false;
-                $worker->log(sprintf('%s failed: [%s] %s in %s:%d', $worker->name, $e::class, $e->getMessage(), $e->getFile(), $e->getLine()));
+                $worker->log(sprintf('%s failed: [%s] %s in %s:%d', $worker->name, $e::class, StartReport::hidePasswords($e->getMessage()), $e->getFile(), $e->getLine()));
             }
 
             $healthy = $healthy || $runner->isStopRequested();
@@ -70,7 +69,7 @@ final readonly class MessengerWorker
             $spans?->shutdown();
 
             if (!$healthy) {
-                sleep(1);
+                $saved ? sleep(1) : $backoff->waitWithoutState();
             }
             ProcessTerminator::terminate($healthy ? 0 : 1);
         };
