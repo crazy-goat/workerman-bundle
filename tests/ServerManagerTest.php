@@ -640,6 +640,27 @@ final class ServerManagerTest extends TestCase
 
     #[RequiresPhpExtension('pcntl')]
     #[RequiresPhpExtension('posix')]
+    public function testRestartWithAStatusFileAsPidFileKeepsTheRunningServer(): void
+    {
+        $this->pidFile = $this->tmpDir . '/app.status';
+        $this->configLoader->setWorkermanConfig(['pid_file' => $this->pidFile, 'stop_timeout' => 0]);
+        $pid = $this->forkMasterLikeChild();
+        file_put_contents($this->pidFile, (string) $pid);
+
+        try {
+            $this->manager->restart();
+            $this->fail('The restart must be refused.');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('The "pid_file" option cannot end with ".status"', $e->getMessage());
+            $this->assertStringContainsString('The running server was not stopped.', $e->getMessage());
+            $this->assertTrue($this->isAlive($pid));
+        } finally {
+            $this->killChildBlocking($pid);
+        }
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
     public function testPrepareWorkerStartKeepsDaemonModeWhenGracefulIsAlsoSet(): void
     {
         $fixture = __DIR__ . '/Fixtures/prepare_worker_start_test.php';

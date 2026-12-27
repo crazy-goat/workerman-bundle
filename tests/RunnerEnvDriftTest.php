@@ -46,6 +46,14 @@ final class RunnerEnvDriftTest extends TestCase
         $this->assertSame('http://127.0.0.1:18080', $this->runFixture('fail-rewarm'));
     }
 
+    public function testStartPathReadsTheCacheOfAKernelThatIgnoresAppCacheDir(): void
+    {
+        $this->assertSame(
+            "http://127.0.0.1:18080\nhttp://127.0.0.1:18081",
+            $this->runFixture('foreign-app-cache-dir'),
+        );
+    }
+
     private function runFixture(string $mode = 'success'): string
     {
         $process = proc_open(
