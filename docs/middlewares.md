@@ -271,6 +271,8 @@ A client cannot read the path from the `ETag`, but it can compute the hash of a 
 A file with new content, but with the same size and the same change time, keeps its `ETag`.
 
 The middleware does not support `Range` or `If-Range`. It sends the whole file.
+So its answers have no `Accept-Ranges` header.
+A `BinaryFileResponse` of your application does support `Range`, also with [`x_sendfile`](configuration.md#x_sendfile).
 
 The middleware remembers the result of the path lookup for a short time.
 The time is 60 seconds for a file and 5 seconds for a missing file.

@@ -93,6 +93,37 @@ final class ResponseHeadersE2ETest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function staticRangeRequests(): iterable
+    {
+        foreach (['GET', 'HEAD'] as $method) {
+            yield $method => [$method, ''];
+            yield $method . ' with a range' => [$method, "Range: bytes=0-3\r\n"];
+            yield $method . ' with a range and an old If-Range' => [$method, "Range: bytes=0-3\r\nIf-Range: \"old\"\r\n"];
+        }
+    }
+
+    /**
+     * @see https://github.com/crazy-goat/workerman-bundle/issues/1346
+     */
+    #[DataProvider('staticRangeRequests')]
+    public function testAStaticFileDoesNotAnnounceRanges(string $method, string $headers): void
+    {
+        $client = $this->connect();
+
+        $head = $this->head($client, $method, '/readme.txt', $headers . "Connection: close\r\n");
+
+        self::assertStringStartsWith('HTTP/1.1 200 ', $head);
+        self::assertStringNotContainsStringIgnoringCase('Accept-Ranges', $head);
+        self::assertStringNotContainsStringIgnoringCase('Content-Range', $head);
+        preg_match('/^Content-Length: (\d+)\r$/m', $head, $match);
+        $length = (int) ($match[1] ?? 0);
+        self::assertGreaterThan(4, $length);
+        self::assertSame($method === 'HEAD' ? 0 : $length, strlen((string) stream_get_contents($client)));
+    }
+
+    /**
      * @return iterable<string, array{string, string, string}>
      */
     public static function closingResponses(): iterable

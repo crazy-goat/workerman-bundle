@@ -117,7 +117,7 @@ final readonly class CompressionMiddleware implements MiddlewareInterface
     private function isFile(Response $response): bool
     {
         return $response->file !== null
-            || ($response instanceof HeadResponse && $this->headerValues($response, 'Accept-Ranges') !== []);
+            || ($response instanceof HeadResponse && ($response->ofFile || $this->headerValues($response, 'Accept-Ranges') !== []));
     }
 
     private function hasListedType(Response $response): bool
