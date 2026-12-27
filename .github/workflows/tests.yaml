@@ -283,6 +283,7 @@ jobs:
           run_root_tests 33 --filter='testRoot' tests/Worker/RestartBackoffTest.php
           run_root_tests 1 --filter='testRoot' tests/ServerCommandsPermissionE2ETest.php
           run_root_tests 1 --filter='testRoot' tests/RouteCacheStartE2ETest.php
+          run_root_tests 6 --filter='testRoot' tests/Worker/RouteCacheCheckTest.php
           run_root_tests 1 --filter='testRoot' tests/Util/DirectoryTrustTest.php
           run_root_tests 2 --filter='testRoot' tests/Worker/UnixSocketWorkerTest.php
           run_root_tests 11 --filter='testRoot' tests/Worker/WorkerAccountTest.php

@@ -41,12 +41,14 @@ final class WorkerAccount
         }
     }
 
-    public static function canWrite(mixed $user, mixed $group, string $directory): bool
+    /**
+     * @param \Closure(): bool $check
+     */
+    public static function satisfies(mixed $user, mixed $group, \Closure $check): bool
     {
         $ids = self::resolve(self::name($user), self::name($group));
 
-        return $ids === null || $ids['uid'] === 0
-            || self::probe($ids, static fn(): bool => posix_access($directory, \POSIX_W_OK | \POSIX_X_OK));
+        return $ids === null || $ids['uid'] === 0 || self::probe($ids, $check);
     }
 
     public static function assertApplied(Worker $worker): void

@@ -96,7 +96,7 @@ readonly class Runner implements RunnerInterface
 
         if ($this->isStartOrRestart()) {
             WorkerAccount::assertUsable($config['user'] ?? null, $config['group'] ?? null);
-            RouteCacheCheck::assertUsable($config);
+            RouteCacheCheck::assertUsable($config, $this->kernelFactory->isDebug());
         }
         $consumers = $this->messengerConsumers($config);
         $this->checkStaticRoots($config);
@@ -153,7 +153,7 @@ readonly class Runner implements RunnerInterface
         $this->messengerConsumers($config);
         $this->checkStaticRoots($config);
         $this->checkXSendfileRoots($config);
-        RouteCacheCheck::assertUsable($config);
+        RouteCacheCheck::assertUsable($config, $this->kernelFactory->isDebug());
     }
 
     /**

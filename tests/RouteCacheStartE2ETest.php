@@ -29,7 +29,7 @@ final class RouteCacheStartE2ETest extends TestCase
             [$code, $output] = $this->console($dir, $env, 'workerman:server', 'start', '-d');
             self::assertSame(1, $code, $output);
             $flat = (string) \preg_replace('/\s+/', '', $output);
-            self::assertStringContainsString('thecachedirectory"' . $dir . '/cache/test"hasnoroutecache', $flat);
+            self::assertStringContainsString('cannotwritethecachedirectory"' . $dir . '/cache/test"', $flat);
             self::assertStringContainsString('cache:warmup', $flat);
             self::assertFileDoesNotExist($dir . '/workerman.pid');
 

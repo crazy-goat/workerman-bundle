@@ -226,6 +226,7 @@ In that case, do not give `var/cache` to the runtime user.
 Warm up the full cache as `root` with `cache:warmup` before the start.
 The start of the server does not make the route cache, and the `user` cannot add it later.
 In that state each request would get status 500, so `start` and `restart` stop with an error that names the cache directory.
+With debug on, they also stop when the route cache is out of date.
 
 ## Restart without downtime
 
