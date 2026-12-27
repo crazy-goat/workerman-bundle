@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Exception\InvalidListenAddressException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 use CrazyGoat\WorkermanBundle\Exception\WorkerStartException;
@@ -563,6 +564,35 @@ final class ServerWorkerTest extends TestCase
     {
         yield 'ws' => ['ws://0.0.0.0:8080'];
         yield 'wss' => ['wss://0.0.0.0:8443'];
+    }
+
+    #[DataProvider('provideInvalidListenAddresses')]
+    public function testInvalidListenAddressIsRejected(string $listen): void
+    {
+        $this->expectException(InvalidListenAddressException::class);
+        $this->expectExceptionMessage(sprintf('Invalid listen address "%s" for server "web"', $listen));
+
+        new ServerWorker(
+            $this->createKernelFactory(),
+            null,
+            null,
+            [
+                'name' => 'web',
+                'listen' => $listen,
+            ],
+        );
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function provideInvalidListenAddresses(): iterable
+    {
+        yield 'text port' => ['http://127.0.0.1:abc'];
+        yield 'port over the maximum' => ['http://127.0.0.1:70000'];
+        yield 'no port' => ['http://127.0.0.1'];
+        yield 'empty port' => ['http://127.0.0.1:'];
+        yield 'empty host' => ['http://:8080'];
+        yield 'wildcard host' => ['http://*:8080'];
+        yield 'ipv6 without brackets' => ['http://::1:9000'];
     }
 
     public function testRestartBackoffRunsBeforeKernelBoot(): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Worker;
 
+use CrazyGoat\WorkermanBundle\Exception\InvalidListenAddressException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -87,6 +88,50 @@ final class ListenSchemeTest extends TestCase
         yield 'ws with hostname' => ['ws://chat.example.com:8080'];
         yield 'wss with port' => ['wss://0.0.0.0:8443'];
         yield 'wss with hostname' => ['wss://chat.example.com:443'];
+    }
+
+    #[DataProvider('provideValidAddresses')]
+    public function testAssertValidAddressAccepts(string $listen): void
+    {
+        ListenScheme::fromListen($listen)->assertValidAddress($listen, 'web');
+
+        $this->addToAssertionCount(1);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function provideValidAddresses(): iterable
+    {
+        yield 'port zero' => ['http://127.0.0.1:0'];
+        yield 'trailing slash' => ['http://127.0.0.1:8080/'];
+        yield 'ipv6 zone' => ['http://[::1%lo0]:8080'];
+        yield 'ipv6' => ['http://[::1]:9000'];
+        yield 'hostname' => ['https://example.com:8443'];
+        yield 'unix socket' => ['http+unix:///run/app/app.sock'];
+    }
+
+    #[DataProvider('provideInvalidAddresses')]
+    public function testAssertValidAddressRejects(string $listen): void
+    {
+        $this->expectException(InvalidListenAddressException::class);
+        $this->expectExceptionMessage(sprintf(
+            'Invalid listen address "%s" for server "web". Use a host and a port from 0 to 65535, for example http://127.0.0.1:8080.',
+            $listen,
+        ));
+
+        ListenScheme::fromListen($listen)->assertValidAddress($listen, 'web');
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function provideInvalidAddresses(): iterable
+    {
+        yield 'text port' => ['http://127.0.0.1:abc'];
+        yield 'port over the maximum' => ['http://127.0.0.1:70000'];
+        yield 'no port' => ['http://127.0.0.1'];
+        yield 'empty port' => ['http://127.0.0.1:'];
+        yield 'empty host' => ['http://:8080'];
+        yield 'wildcard host' => ['http://*:8080'];
+        yield 'ipv6 without brackets' => ['http://::1:9000'];
+        yield 'invalid ipv6' => ['http://[:::]:8080'];
     }
 
     #[DataProvider('providePrefixExpectations')]

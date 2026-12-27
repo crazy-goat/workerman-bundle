@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
+use Workerman\Timer;
 
 #[CoversClass(\CrazyGoat\WorkermanBundle\Reboot\Strategy\AlwaysRebootStrategy::class)]
 #[CoversClass(\CrazyGoat\WorkermanBundle\Reboot\Strategy\ExceptionRebootStrategy::class)]
@@ -22,6 +23,11 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
 #[CoversClass(\CrazyGoat\WorkermanBundle\Reboot\Strategy\StackRebootStrategy::class)]
 final class RebootStrategyTest extends TestCase
 {
+    protected function tearDown(): void
+    {
+        Timer::delAll();
+    }
+
     public function testMaxJobsRebootStrategyReturnsFalseUntilLimit(): void
     {
         $strategy = new MaxJobsRebootStrategy(3, 0);
