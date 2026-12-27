@@ -2356,6 +2356,26 @@ final class StaticFilesMiddlewareTest extends TestCase
         }
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function emptyRootProvider(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'slash' => ['/'];
+        yield 'slashes' => ['//'];
+        yield 'whitespace only' => ['   '];
+    }
+
+    #[DataProvider('emptyRootProvider')]
+    public function testEmptyRootDirectoryIsRefused(string $root): void
+    {
+        $this->expectException(StaticFileMiddlewareException::class);
+        $this->expectExceptionMessage('must not be empty or "/"');
+
+        new StaticFilesMiddleware($root);
+    }
+
     public function testPrecompressedVariantNeedsOnlyThePlainExtensionInTheAllowlist(): void
     {
         file_put_contents($this->rootDirectory . '/app.js', 'plain');

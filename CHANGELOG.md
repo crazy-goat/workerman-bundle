@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `bin/check-upgrade-exceptions.php` no longer reads type names from the exception hierarchy tree (#1235)
 
+### Security
+
+- **Breaking**: an empty static files root, or `/`, is now refused. An empty root served the files of the working directory. See [UPGRADE.md](UPGRADE.md#an-empty-static-files-root-or-is-refused) (#1242)
+
 ## [0.37.0] - 2026-12-27
 
 ### Changed

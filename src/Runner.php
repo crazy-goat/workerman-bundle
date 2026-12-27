@@ -213,7 +213,7 @@ readonly class Runner implements RunnerInterface
         assert(is_int($gracefulStopTimeout));
 
         MasterWorker::configureGracefulSigterm($gracefulSigterm, $gracefulStopTimeout);
-        MasterWorker::configureStaticRoots($this->staticRoots($config));
+        MasterWorker::configureStaticRoots(StaticRoots::fromConfig($config));
         MasterWorker::configureHandover($config);
     }
 
@@ -351,7 +351,19 @@ readonly class Runner implements RunnerInterface
      */
     private function checkStaticRoots(#[\SensitiveParameter] array $config): void
     {
-        $missing = $this->isStartOrRestart() ? MasterWorker::firstMissingPath($this->staticRoots($config)) : null;
+        if (!$this->isStartOrRestart()) {
+            return;
+        }
+
+        $roots = StaticRoots::fromConfig($config);
+        if (StaticRoots::hasEmptyRoot($roots)) {
+            throw new InvalidStaticRootException(\sprintf(
+                'The root directory of the static files middleware must not be empty or "/". Check "root_dir" and "$rootDirectory".%s',
+                $this->kernelFactory->isDebug() ? '' : ' If you changed the path, run "cache:clear".',
+            ));
+        }
+
+        $missing = MasterWorker::firstMissingPath($roots);
         if ($missing !== null) {
             throw new InvalidStaticRootException(\sprintf(
                 'The root directory "%s" of the static files middleware does not exist.%s',
@@ -384,25 +396,6 @@ readonly class Runner implements RunnerInterface
                 ));
             }
         }
-    }
-
-    /**
-     * @param mixed[] $config
-     * @return list<string>
-     */
-    private function staticRoots(array $config): array
-    {
-        $roots = \is_array($config['static_roots'] ?? null) ? $config['static_roots'] : [];
-        foreach (\is_array($config['servers'] ?? null) ? $config['servers'] : [] as $server) {
-            if (\is_array($server) && ($server['serve_files'] ?? false) && \is_string($server['root_dir'] ?? null)) {
-                $roots[] = \rtrim($server['root_dir'], '/');
-            }
-        }
-
-        return \array_values(\array_filter(
-            $roots,
-            static fn(mixed $root): bool => \is_string($root) && $root !== '' && !\str_starts_with($root, 'phar://'),
-        ));
     }
 
     /**
