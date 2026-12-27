@@ -8,6 +8,7 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
+use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\ResponseConverter;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\DefaultResponseStrategy;
@@ -56,6 +57,7 @@ final class ServerWorkerTest extends TestCase
 
     protected function tearDown(): void
     {
+        OutputCapture::stop();
         Timer::delAll();
 
         if (is_dir($this->tempDir)) {

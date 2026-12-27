@@ -11,6 +11,7 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidCacheDirectoryException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheWarmupTimeoutException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
 use CrazyGoat\WorkermanBundle\Exception\WorkermanExceptionInterface;
+use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Runner;
@@ -49,6 +50,7 @@ final class RunnerTest extends TestCase
 
     protected function tearDown(): void
     {
+        OutputCapture::stop();
         Worker::$logFile = $this->savedLogFile;
 
         if ($this->hadGrpcEnv) {
@@ -1733,7 +1735,7 @@ final class RunnerTest extends TestCase
         try {
             $kernel = $this->createMock(KernelInterface::class);
             $kernel->method('getProjectDir')->willReturn('/tmp/project');
-            $kernel->method('getCacheDir')->willReturn('/tmp/project/var/cache');
+            $kernel->method('getCacheDir')->willReturn('/tmp/project/var/custom_cache/test');
             $kernel->method('getEnvironment')->willReturn('test');
             $kernel->method('isDebug')->willReturn(false);
 
@@ -1742,7 +1744,7 @@ final class RunnerTest extends TestCase
 
             $cacheDir = $this->invokeRunnerMethod($runner, 'getCacheDir');
 
-            $this->assertSame('/tmp/project/var/cache/test', $cacheDir);
+            $this->assertSame('/tmp/project/var/custom_cache/test', $cacheDir);
         } finally {
             $_SERVER['APP_CACHE_DIR'] = $savedEnv;
         }

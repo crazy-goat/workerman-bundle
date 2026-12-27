@@ -26,7 +26,7 @@ forward-looking view; past migrations live in the sections below.
 
 ## Upgrading to 0.37
 
-The changes about `.env` files and the cache apply to a PHAR or BIN file only. Build the file again to get them.
+The changes about `.env` files and the cache of a build apply to a PHAR or BIN file only. Build the file again to get them.
 
 ### `.env` files next to a PHAR or BIN file are read
 
@@ -62,6 +62,35 @@ Now all commands use the runtime directory.
 
 Set the same value for the server and for each command, also during the upgrade.
 A command with a value that the server does not have does not find the server.
+
+### The config cache is in the cache directory of the kernel
+
+This change does not apply to a PHAR or BIN file.
+Before, `start` read the config cache from `<runtime dir>/var/cache/<environment>`.
+Now it reads it from `getCacheDir()` of your kernel, where the warm-up writes it.
+`APP_CACHE_DIR` stays the first choice.
+You see a difference only when your kernel overrides `getCacheDir()`, or when you set `WORKERMAN_RUNTIME_DIR`.
+You can delete an old `<runtime dir>/var/cache/<environment>/workerman` directory.
+
+### In debug mode, each start boots the kernel to build the config cache
+
+In debug mode, `start` and `restart` now build the config cache again each time, so they take longer.
+The user who starts the server must be able to write the cache directory.
+A kernel that cannot boot stops the start with an error.
+Before, the server could start with the old configuration.
+
+### Output of an HTTP worker goes to the log
+
+Before, text from `echo`, `var_dump()` or a PHP warning on the screen went to the terminal, or to `stdout_file` in daemon mode.
+Now an HTTP worker catches this text.
+
+- The worker writes one `[WARN]` line for each request with text to `log_file`, with at most 2000 bytes of the text.
+- In the foreground, this line also goes to the terminal.
+- In debug mode in the foreground, the terminal gets the text as it is, and `log_file` does not get it.
+- The workers keep two output buffers open, so `ob_get_level()` is 2 higher than before.
+
+**Migration:** if a tool reads this text from `stdout_file`, write it to `php://stderr` or use a logger.
+See [http-server.md](docs/http-server.md#output-of-the-application) ([#1331](https://github.com/crazy-goat/workerman-bundle/issues/1331)).
 
 ### `exclude_patterns` that fail now stop the build
 
