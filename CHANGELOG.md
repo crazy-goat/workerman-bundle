@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A scheduled task runs again after a change of `user` when an old task file of the earlier user stays. The scheduler removes the file, or writes one line that names it (#1337)
 - Workers now write to `log_file` when `root` starts the server with a `user`. A log directory that the server creates belongs to that user. In other cases the group of that user can write the file, and `start` warns when the workers still cannot write. See [security.md](docs/security.md#root-start-and-runtime-files) (#1261)
 - A stop no longer removes a Unix socket file that another server made, and two servers that start at the same time on one path no longer both run (#1260)
+- The `status` command now shows a line with `[busy]` for a process that does not answer, for example a process that blocks in its method. It waits for each process, at most `status_timeout` (#1296)
 
 ### Security
 

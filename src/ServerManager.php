@@ -22,6 +22,7 @@ use CrazyGoat\WorkermanBundle\Handover\ZeroDowntimeRestart;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Status\StatusCollector;
 use CrazyGoat\WorkermanBundle\Status\StatusReport;
+use CrazyGoat\WorkermanBundle\Status\StatusText;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
@@ -306,14 +307,13 @@ final readonly class ServerManager
             return null;
         }
 
+        StatusText::awaitAnswers($statusFile, $masterPid, $this->statusFileReader->getStatusTimeout());
         $content = RootFile::access($statusFile, $this->consumeFile(...));
         if (!\is_string($content) || $content === '') {
             return null;
         }
 
-        $lines = \explode("\n", $content);
-        unset($lines[0]);
-        $output = \implode("\n", $lines);
+        $output = StatusText::format($content, $masterPid);
 
         return $output !== '' ? $output : null;
     }

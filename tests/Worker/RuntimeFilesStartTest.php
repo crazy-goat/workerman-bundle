@@ -356,6 +356,32 @@ final class RuntimeFilesStartTest extends TestCase
         fclose($other);
     }
 
+    public function testStatusHasALineForAProcessThatBlocksInItsMethod(): void
+    {
+        mkdir($this->run, 0700);
+        $this->extra = 'busy';
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+        $worker = $this->waitForAnotherWorker('');
+        self::assertTrue(Wait::until(fn(): bool => (int) @file_get_contents($this->run . '/busy.pid') > 0, 10), $this->log());
+        $busy = (int) file_get_contents($this->run . '/busy.pid');
+
+        [$code, $output] = $this->console(['workerman:server', 'status'], 'runtime_files_console.php');
+
+        self::assertSame(0, $code, $output);
+        self::assertMatchesRegularExpression('/^' . $worker . '\t[\d.]+M /m', $output);
+        self::assertMatchesRegularExpression('/^' . $busy . '\tN\/A +none +\[Process\] +N\/A .*\[busy\]/m', $output);
+
+        [$code, $output] = $this->console(['reload']);
+        self::assertSame(0, $code, $output);
+        $this->waitForAnotherWorker($worker);
+        self::assertTrue(Wait::until(fn(): bool => (int) file_get_contents($this->run . '/busy.pid') !== $busy, 30), $this->log());
+        $busy = (int) file_get_contents($this->run . '/busy.pid');
+        [$code, $output] = $this->console(['stop']);
+        self::assertSame(0, $code, $output);
+        self::assertTrue(Wait::until(static fn(): bool => !posix_kill($busy, 0), 10));
+    }
+
     private function assertWorkerWrote(string $log, string $worker): void
     {
         self::assertTrue(
@@ -423,13 +449,13 @@ final class RuntimeFilesStartTest extends TestCase
      * @param list<string> $arguments
      * @return array{int, string}
      */
-    private function console(array $arguments): array
+    private function console(array $arguments, string $script = 'runtime_files_app.php'): array
     {
         $root = $this->project();
         $output = $this->dir . '/command.log';
         file_put_contents($output, '');
         $process = proc_open(
-            [\PHP_BINARY, $root . '/tests/Fixtures/runtime_files_app.php', ...$arguments],
+            [\PHP_BINARY, $root . '/tests/Fixtures/' . $script, ...$arguments],
             [1 => ['file', $output, 'a'], 2 => ['file', $output, 'a']],
             $pipes,
             null,

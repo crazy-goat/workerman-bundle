@@ -59,6 +59,10 @@ final class RuntimeFilesKernel extends Kernel
             'servers' => [['name' => 'files', 'listen' => getenv('WMB_FILES_LISTEN') ?: 'http://127.0.0.1:' . getenv('WMB_FILES_PORT'), 'processes' => 1, 'reuse_port' => getenv('WMB_FILES_EXTRA') === 'reuse_port']],
         ]);
         $container->services()->set('logger', NullLogger::class);
+        if (getenv('WMB_FILES_EXTRA') === 'busy') {
+            $container->services()->set(RuntimeFilesBusyProcess::class)->args([$this->filesDir])
+                ->tag('workerman.process');
+        }
         if (getenv('WMB_FILES_EXTRA') === 'task') {
             $container->services()->set(RuntimeFilesTask::class)->args([$this->filesDir])
                 ->tag('workerman.task', ['schedule' => '1 second']);

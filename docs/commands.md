@@ -196,6 +196,9 @@ See [Configuration](configuration.md#top-level-keys).
 The `status` action asks the master process to write a status file.
 Then it prints the content.
 It waits as long as the `status_timeout` setting (5 seconds by default).
+It stops to wait when each process gave its data.
+A process that runs user code, for example a [process](supervisor.md) that blocks in its method, gives no data.
+The command then waits the full `status_timeout` and prints a line with `N/A` and `[busy]` for that process.
 If no data arrives in time, it prints the warning `No status data available.`
 
 #### Status as JSON
