@@ -28,6 +28,15 @@ final readonly class TelemetryFlusher
         return $flusher instanceof self ? $flusher : null;
     }
 
+    public function discardInherited(): void
+    {
+        try {
+            $this->sentry?->discardBuffered();
+        } catch (\Throwable $e) {
+            $this->log('Sentry: cannot drop the records of the parent process', $e);
+        }
+    }
+
     public function forceFlush(): void
     {
         $this->send(static fn(TracerProviderInterface $provider): bool => $provider->forceFlush());

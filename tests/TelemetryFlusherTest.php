@@ -163,6 +163,40 @@ final class TelemetryFlusherTest extends TestCase
         \pcntl_signal(\SIGALRM, \SIG_DFL);
     }
 
+    public function testRecordsOfTheParentAreDroppedWithoutASend(): void
+    {
+        $sent = [];
+        $transport = $this->createMock(TransportInterface::class);
+        $transport->method('send')->willReturnCallback(static function (Event $event) use (&$sent): Result {
+            foreach ($event->getLogs() as $log) {
+                $sent[] = $log->getBody();
+            }
+            foreach ($event->getMetrics() as $metric) {
+                $sent[] = $metric->getName();
+            }
+            if ($event->getLogs() === [] && $event->getMetrics() === []) {
+                $sent[] = $event->getType() . ' ' . \implode(',', $event->getTags());
+            }
+
+            return new Result(ResultStatus::success(), $event);
+        });
+        $transport->method('close')->willReturn(new Result(ResultStatus::success()));
+        \Sentry\init(['default_integrations' => false, 'enable_logs' => true, 'send_client_reports' => true, 'transport' => $transport]);
+        \Sentry\SentrySdk::getIsolationScope()->setTag('kept', 'yes');
+        \Sentry\logger()->info('parent log');
+        \Sentry\metrics()->count('parent metric', 1);
+        $flusher = new TelemetryFlusher(5, new SentryRequestScope(), false);
+
+        $flusher->discardInherited();
+        self::assertSame([], $sent);
+        \Sentry\logger()->info('child log');
+        \Sentry\metrics()->count('child metric', 1);
+        $flusher->shutdown();
+        \Sentry\captureMessage('child event');
+
+        self::assertSame(['child log', 'child metric', 'event yes'], $sent);
+    }
+
     public function testSendOnStopKeepsTheCallbackOfTheProcess(): void
     {
         $exporter = new InMemoryExporter();

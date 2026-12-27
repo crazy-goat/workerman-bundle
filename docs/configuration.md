@@ -315,7 +315,7 @@ The bundle adds what is outside that window:
 
 A supervised process whose method does not return is killed at stop. It sends nothing then.
 A task runs in a copy of the scheduler process.
-So Sentry can get a log of the scheduler two or more times.
+It drops the logs and metrics that the scheduler has not sent, so only the scheduler sends them.
 
 With `sentry/sentry` 5, the Sentry context of the controller starts empty.
 Data that a Workerman middleware sets on the scope is not in the events of the controller.

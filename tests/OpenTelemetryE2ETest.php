@@ -61,6 +61,10 @@ final class OpenTelemetryE2ETest extends TestCase
 
         $this->waitForSentryLogs('consumer', 'async', 'request');
         self::assertContains("boot $scheduler", $this->lines('sentry', 'boot '), 'The scheduler sends its Sentry logs when it stops');
+        foreach ([...$this->lines('sentry', 'task '), ...$this->lines('sentry', 'failing ')] as $line) {
+            $child = \substr($line, (int) \strrpos($line, ' ') + 1);
+            self::assertNotContains("boot $child", $this->lines('sentry', 'boot '), 'A task child sends a Sentry log of the scheduler');
+        }
 
         $all = $this->spans('');
         self::assertSame($all, \array_values(\array_unique($all)), 'No process sends a span two times');

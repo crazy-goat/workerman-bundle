@@ -586,6 +586,8 @@ final class SchedulerWorker
 
     private function handleChild(string $pidFile, ServiceMethod $service, string $taskName, TaskHandler $handler): void
     {
+        $this->telemetry?->discardInherited();
+
         $fp = $this->openChildPidFile($pidFile);
         if ($fp === null) {
             $this->terminateTaskChild(0);
