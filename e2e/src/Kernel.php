@@ -37,7 +37,6 @@ class Kernel extends BaseKernel
             ]);
 
             $container->loadFromExtension('workerman', [
-                'runtime_dir' => '%kernel.project_dir%/var',
                 'servers' => [
                     [
                         'name' => 'Integration test server',

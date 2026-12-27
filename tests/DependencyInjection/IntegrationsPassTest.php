@@ -5,8 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\DependencyInjection\IntegrationsPass;
-use CrazyGoat\WorkermanBundle\Event\WorkerStoppingEvent;
-use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
+use CrazyGoat\WorkermanBundle\Integration\TelemetryFlusher;
 use CrazyGoat\WorkermanBundle\WorkermanBundle;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -41,22 +40,30 @@ final class IntegrationsPassTest extends TestCase
         $this->assertSame('workerman.sentry_request_scope', (string) $handler->getArgument('$sentry'));
         $this->assertTrue($container->getDefinition('workerman.doctrine_connection_middleware')->hasTag('kernel.reset'));
         $this->assertSame(
-            WorkerStoppingEvent::class,
-            $container->getDefinition('workerman.sentry_request_scope')->getTag('kernel.event_listener')[0]['event'],
+            'workerman.sentry_request_scope',
+            (string) $container->getDefinition('workerman.telemetry')->getArgument(1),
         );
+    }
+
+    public function testSentryAloneAddsTheFlusherWithoutOpenTelemetry(): void
+    {
+        $flusher = $this->process(true, ['sentry.client'], 'OpenTelemetry\\SDK\\Trace\\NotInstalled')->getDefinition('workerman.telemetry');
+
+        $this->assertTrue($flusher->isPublic());
+        $this->assertFalse($flusher->getArgument(2));
     }
 
     public function testOpenTelemetryAddsAPublicServiceWhenTheSdkIsInstalled(): void
     {
-        $this->assertTrue($this->process(true, [])->getDefinition('workerman.opentelemetry')->isPublic());
+        $this->assertTrue($this->process(true, [])->getDefinition('workerman.telemetry')->isPublic());
     }
 
     public function testWithoutTheOpenTelemetrySdkNothingIsAdded(): void
     {
         $container = $this->process(true, [], 'OpenTelemetry\\SDK\\Trace\\NotInstalled');
 
-        $this->assertFalse($container->has('workerman.opentelemetry'));
-        $this->assertNull(OpenTelemetryFlusher::fromContainer($container));
+        $this->assertFalse($container->has('workerman.telemetry'));
+        $this->assertNull(TelemetryFlusher::fromContainer($container));
     }
 
     /**
@@ -66,7 +73,7 @@ final class IntegrationsPassTest extends TestCase
     {
         yield 'doctrine' => ['workerman.doctrine_connection_middleware'];
         yield 'sentry' => ['workerman.sentry_request_scope'];
-        yield 'opentelemetry' => ['workerman.opentelemetry'];
+        yield 'telemetry' => ['workerman.telemetry'];
     }
 
     #[DataProvider('services')]

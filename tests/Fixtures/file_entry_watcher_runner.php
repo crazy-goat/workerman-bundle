@@ -22,14 +22,14 @@ touch($dir . '/.env', time() - 10);
 
 $pid = pcntl_fork();
 if ($pid === 0) {
-    pcntl_alarm(60);
+    pcntl_alarm(170);
     Worker::$logFile = $dir . '/workerman.log';
     Worker::$outputStream = STDERR;
     Worker::$globalEvent = new Select();
     $sources = [$dir . '/src/', $dir . '/.env', $dir . '/.env.local', $dir . '/settings.txt'];
     $worker = new Worker();
     $watcher = $type === 'polling'
-        ? new PollingMonitorWatcher($worker, $sources, ['*.php'], 1)
+        ? new PollingMonitorWatcher($worker, $sources, ['*.php'], 1, 2)
         : FileMonitorWatcher::create($worker, $sources, ['*.php']);
     $watcher->start();
     touch($dir . '/ready');
@@ -79,6 +79,50 @@ $steps = [
         file_put_contents($dir . '/src/b.php', '<?php');
         touch($dir . '/src/b.php', time() + 20);
     }],
+    'removal of a file in a watched directory' => [true, static fn(): bool => unlink($dir . '/src/a.php')],
+    'a file with an old time moved into a watched directory' => [true, static function () use ($dir): void {
+        file_put_contents($dir . '/old.php', '<?php');
+        touch($dir . '/old.php', time() - 3600);
+        rename($dir . '/old.php', $dir . '/src/old.php');
+    }],
+    'a directory with old files moved into a watched directory' => [true, static function () use ($dir): void {
+        mkdir($dir . '/package');
+        file_put_contents($dir . '/package/c.php', '<?php');
+        touch($dir . '/package/c.php', time() - 3600);
+        rename($dir . '/package', $dir . '/src/package');
+    }],
+    'a directory moved out of a watched directory' => [true, static fn(): bool => rename($dir . '/src/package', $dir . '/package')],
+    'a directory without a matching file moved in' => [false, static function () use ($dir): void {
+        mkdir($dir . '/assets');
+        file_put_contents($dir . '/assets/notes.txt', 'x');
+        rename($dir . '/assets', $dir . '/src/assets');
+    }],
+    'a directory without a matching file moved out' => [false, static fn(): bool => rename($dir . '/src/assets', $dir . '/assets')],
+    'removal of a watched directory' => [true, static function () use ($dir): void {
+        array_map(unlink(...), glob($dir . '/src/*.php') ?: []);
+        rmdir($dir . '/src');
+    }],
+    'a watched directory that is created again' => [true, static function () use ($dir): void {
+        mkdir($dir . '/src');
+        file_put_contents($dir . '/src/c.php', '<?php');
+        touch($dir . '/src/c.php', time() - 3600);
+    }],
+    'a file in a directory that was created again' => [true, static function () use ($dir): void {
+        file_put_contents($dir . '/src/d.php', '<?php');
+        touch($dir . '/src/d.php', time() + 40);
+    }],
+    'a watched directory that is moved away' => [true, static fn(): bool => rename($dir . '/src', $dir . '/src.old')],
+    'another directory moved in its place' => [true, static function () use ($dir): void {
+        mkdir($dir . '/next');
+        file_put_contents($dir . '/next/f.php', '<?php');
+        touch($dir . '/next/f.php', time() - 3600);
+        rename($dir . '/next', $dir . '/src');
+    }],
+    'a file in the directory that was moved in its place' => [true, static function () use ($dir): void {
+        file_put_contents($dir . '/src/e.php', '<?php');
+        touch($dir . '/src/e.php', time() + 60);
+    }],
+    'nothing changed' => [false, static fn(): null => null],
 ];
 
 $failure = $waitFor(static fn(): bool => is_file($dir . '/ready'), 10) ? null : 'the watcher did not start';
@@ -91,11 +135,17 @@ foreach ($steps as $name => [$expected, $change]) {
     $change();
     $reloaded = $waitFor(static function () use (&$reloads, $before): bool {
         return $reloads > $before;
-    }, $expected ? 10 : 1.5);
+    }, $expected ? 15 : 3.5);
 
     if ($reloaded !== $expected) {
         $failure = ($expected ? 'no reload after ' : 'unwanted reload after ') . $name;
     }
+
+    do {
+        $settled = $reloads;
+    } while ($expected && $waitFor(static function () use (&$reloads, $settled): bool {
+        return $reloads > $settled;
+    }, 2.5));
 }
 
 posix_kill($pid, SIGKILL);

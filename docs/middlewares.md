@@ -164,7 +164,7 @@ The constructor has four arguments:
 
 | Argument | Type | Default | What it does |
 |----------|------|---------|--------------|
-| `$rootDirectory` | string | required | The directory with the public files. It must exist. Read [The check of the root directory](#the-check-of-the-root-directory). |
+| `$rootDirectory` | string | required | The directory with the public files. It must exist. It must not be empty or `/`. Read [The check of the root directory](#the-check-of-the-root-directory). |
 | `$allowedExtensions` | list of strings | `[]` | Only files with these extensions are served. An empty list allows all extensions, except the blocked files. |
 | `$followSymlinks` | bool | `false` | When `false`, a file that you reach through a symbolic link is not served. |
 | `$precompressed` | list of strings | `[]` | Pre-compressed encodings to serve when the client advertises them via `Accept-Encoding`, in preference order. Supported values are `br` and `gzip`; unknown values are ignored. An empty list serves the plain file for every request. |
@@ -174,6 +174,7 @@ The constructor has four arguments:
 The server does a check of the root directory before it starts or reloads the workers.
 It does this check for this middleware and for the `root_dir` of a server with `serve_files`.
 
+- If a directory is empty or `/`, `start` and `restart` show one error message and stop with a non-zero exit code.
 - If a directory is missing, `start` and `restart` show one error message and stop with a non-zero exit code.
 - If a directory is missing, a reload does not replace the workers. The old workers continue, and the log shows why. This also applies to a reload from the file monitor.
 - If a factory builds the middleware, the server does not check its root directory.
@@ -188,7 +189,8 @@ If the directory is missing, its new worker cannot start. Create the directory a
 
 Build tools (Vite, Webpack) can write `app.js.br` and `app.js.gz` next to `app.js`.
 With `$precompressed`, the middleware sends the compressed file instead of the plain file.
-It does this when the client accepts the encoding:
+It does this when the client accepts the encoding.
+`Accept-Encoding: *` accepts each encoding that the header does not name:
 
 ```yaml
 # config/services.yaml

@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
-use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
+use CrazyGoat\WorkermanBundle\Integration\SentryRequestScope;
+use CrazyGoat\WorkermanBundle\Integration\TelemetryFlusher;
 use OpenTelemetry\API\Common\Time\Clock;
 use OpenTelemetry\API\Globals;
 use OpenTelemetry\API\Instrumentation\Configurator;
@@ -15,13 +16,17 @@ use OpenTelemetry\SDK\Trace\SpanProcessor\BatchSpanProcessor;
 use OpenTelemetry\SDK\Trace\TracerProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
+use Sentry\Event;
+use Sentry\Transport\Result;
+use Sentry\Transport\ResultStatus;
+use Sentry\Transport\TransportInterface;
 use Workerman\Worker;
 
 /**
  * @see https://github.com/crazy-goat/workerman-bundle/issues/1014
  */
 #[RequiresPhpExtension('pcntl')]
-final class OpenTelemetryFlusherTest extends TestCase
+final class TelemetryFlusherTest extends TestCase
 {
     private string $log = '';
 
@@ -54,7 +59,7 @@ final class OpenTelemetryFlusherTest extends TestCase
         $this->endSpan();
         self::assertCount(0, $exporter->getSpans());
 
-        $flusher = new OpenTelemetryFlusher(5);
+        $flusher = new TelemetryFlusher(5);
         $flusher->forceFlush();
         $flusher->forceFlush();
         self::assertCount(1, $exporter->getSpans());
@@ -72,7 +77,7 @@ final class OpenTelemetryFlusherTest extends TestCase
         $this->register($exporter);
         $this->endSpan();
 
-        $flusher = new OpenTelemetryFlusher(5);
+        $flusher = new TelemetryFlusher(5);
         $flusher->shutdown();
         $this->endSpan();
         $flusher->shutdown();
@@ -95,7 +100,7 @@ final class OpenTelemetryFlusherTest extends TestCase
         \pcntl_signal(\SIGALRM, $handler);
         \pcntl_alarm(100);
 
-        (new OpenTelemetryFlusher(5))->shutdown($marker);
+        (new TelemetryFlusher(5))->shutdown($marker);
 
         self::assertSame([\SIG_DFL, true], $seen);
         self::assertFileDoesNotExist($marker);
@@ -112,8 +117,8 @@ final class OpenTelemetryFlusherTest extends TestCase
         \pcntl_signal(\SIGALRM, $handler);
         \pcntl_alarm(100);
 
-        (new OpenTelemetryFlusher(5))->forceFlush();
-        (new OpenTelemetryFlusher(5))->shutdown($marker);
+        (new TelemetryFlusher(5))->forceFlush();
+        (new TelemetryFlusher(5))->shutdown($marker);
 
         self::assertFileDoesNotExist($marker);
         self::assertSame($handler, \pcntl_signal_get_handler(\SIGALRM));
@@ -128,11 +133,68 @@ final class OpenTelemetryFlusherTest extends TestCase
         $exporter->method('forceFlush')->willThrowException(new \RuntimeException('secret span data'));
         $this->register($exporter);
 
-        (new OpenTelemetryFlusher(5))->forceFlush();
+        (new TelemetryFlusher(5))->forceFlush();
 
         $log = (string) \file_get_contents($this->log);
         self::assertStringContainsString('OpenTelemetry: cannot send the last spans: RuntimeException', $log);
         self::assertStringNotContainsString('secret', $log);
+    }
+
+    public function testTheSentryLogsAreSentWithTheAlarmAlsoWithoutOpenTelemetry(): void
+    {
+        $handlers = [];
+        $transport = $this->createMock(TransportInterface::class);
+        $transport->method('send')->willReturnCallback(static function (Event $event) use (&$handlers): Result {
+            $handlers[] = \pcntl_signal_get_handler(\SIGALRM);
+
+            return new Result(ResultStatus::success(), $event);
+        });
+        $transport->method('close')->willReturn(new Result(ResultStatus::success()));
+        \Sentry\init(['default_integrations' => false, 'enable_logs' => true, 'transport' => $transport]);
+        \Sentry\logger()->info('buffered');
+        $handler = static function (): void {
+        };
+        \pcntl_signal(\SIGALRM, $handler);
+
+        (new TelemetryFlusher(5, new SentryRequestScope(), false))->shutdown();
+
+        self::assertSame([\SIG_DFL], $handlers);
+        self::assertSame($handler, \pcntl_signal_get_handler(\SIGALRM));
+        \pcntl_signal(\SIGALRM, \SIG_DFL);
+    }
+
+    public function testRecordsOfTheParentAreDroppedWithoutASend(): void
+    {
+        $sent = [];
+        $transport = $this->createMock(TransportInterface::class);
+        $transport->method('send')->willReturnCallback(static function (Event $event) use (&$sent): Result {
+            foreach ($event->getLogs() as $log) {
+                $sent[] = $log->getBody();
+            }
+            foreach ($event->getMetrics() as $metric) {
+                $sent[] = $metric->getName();
+            }
+            if ($event->getLogs() === [] && $event->getMetrics() === []) {
+                $sent[] = $event->getType() . ' ' . \implode(',', $event->getTags());
+            }
+
+            return new Result(ResultStatus::success(), $event);
+        });
+        $transport->method('close')->willReturn(new Result(ResultStatus::success()));
+        \Sentry\init(['default_integrations' => false, 'enable_logs' => true, 'send_client_reports' => true, 'transport' => $transport]);
+        \Sentry\SentrySdk::getIsolationScope()->setTag('kept', 'yes');
+        \Sentry\logger()->info('parent log');
+        \Sentry\metrics()->count('parent metric', 1);
+        $flusher = new TelemetryFlusher(5, new SentryRequestScope(), false);
+
+        $flusher->discardInherited();
+        self::assertSame([], $sent);
+        \Sentry\logger()->info('child log');
+        \Sentry\metrics()->count('child metric', 1);
+        $flusher->shutdown();
+        \Sentry\captureMessage('child event');
+
+        self::assertSame(['child log', 'child metric', 'event yes'], $sent);
     }
 
     public function testSendOnStopKeepsTheCallbackOfTheProcess(): void
@@ -146,7 +208,7 @@ final class OpenTelemetryFlusherTest extends TestCase
             ++$calls;
         };
 
-        (new OpenTelemetryFlusher(5))->sendOnStop($worker);
+        (new TelemetryFlusher(5))->sendOnStop($worker);
         self::assertIsCallable($worker->onWorkerStop);
         ($worker->onWorkerStop)($worker);
 

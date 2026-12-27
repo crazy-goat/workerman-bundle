@@ -16,11 +16,176 @@ forward-looking view; past migrations live in the sections below.
 | 0.9.3 | `serve_files` / `root_dir` server options and the `static_files` node | `StaticFilesMiddleware`, registered as a service and listed under `middlewares` (see [docs/security.md#static-files-protection](docs/security.md#static-files-protection)) | 1.0 |
 | 0.17.0 | `Utils::reboot()` | `Utils::reload()` | 1.0 |
 | 0.23.0 | `Request::withHeader()` | `Request::setHeader()` | 1.0 |
+| 0.38.0 | `runtime_dir` config option (it has no effect) | `WORKERMAN_RUNTIME_DIR` environment variable | 1.0 |
 
 > When migrating `serve_files`/`root_dir` to `StaticFilesMiddleware`, note
 > that the `static_files.allowed_extensions` allowlist no longer applies —
 > the middleware reads its allowlist from the `$allowedExtensions` constructor
 > argument instead.
+
+---
+
+## Upgrading to 0.38
+
+### A scheduler or a process that cannot boot waits before the next start
+
+Before, the scheduler started again about one time each second when the kernel could not boot.
+A supervised process did the same with `restart.delay: 0`.
+Now the first wait is 1 second, and it doubles up to `restart.max_delay`.
+A reload ends the wait.
+
+A server with no HTTP server, no Messenger consumer and no restart delay does not create the `restart/` directory at the start.
+A worker then creates it. When it cannot, each wait is a fixed 5 seconds.
+
+With `restart.delay` above `0`, the delay now applies to the scheduler too.
+A scheduler that ends sooner than `restart.healthy_after` seconds after its start then waits before the next start.
+
+The master still writes `exit with status 64000` for each failed start, but less often.
+Change an alert that counts these lines in a period.
+The log now also has an `[ERROR] ... cannot start` line with the reason.
+
+A supervised process that cannot boot now throws `WorkerStartException`, not the exception of the application.
+Its message names the class of that exception and hides passwords.
+See [Restart delay](docs/supervisor.md#restart-delay).
+
+### An empty static files root or `/` is refused
+
+`start` and `restart` now stop with a non-zero exit code when the root directory is empty or `/`.
+This applies to `root_dir` with `serve_files: true` and to `$rootDirectory` of a `StaticFilesMiddleware`.
+The constructor throws `StaticFileMiddlewareException`.
+
+Before, an empty root and `root_dir: '/'` served the files of the working directory, usually the project directory.
+A `$rootDirectory` of `/` in a service served no file.
+
+**Migration:** set the root to a directory with public files only, for example `%kernel.project_dir%/public`.
+If you do not serve files, remove the middleware or `serve_files`.
+If the root comes from an `%env()%` value, make sure that the variable is not empty.
+The check before the start does not read such a value, so the new workers cannot start.
+
+### `--include-tests` adds only the `tests/` directory
+
+Before, `workerman:build:phar --include-tests` also packed `.env*`, `var/`, `build/`, `docs/`, `.git/`,
+`.github/`, the configuration files of PHPUnit, PHP-CS-Fixer, PHPStan and Rector, and `*.phar` and `*.bin`
+files of the project root.
+Now these paths stay out, as without the option.
+
+If your archive needs a file from one of these paths, move the file.
+Put a `.env` file [into the runtime directory](docs/build-packaging.md#runtime-environment).
+An archive that you built with this option can hold secrets. Build it again and delete the old file.
+
+### A `pid_file` cannot end with `.status` or `.server-status`
+
+The status file of a server is next to the PID file, with one of these suffixes.
+So a `pid_file` with such a suffix can be the status file of another server, and one overwrites the other.
+
+`start` and `restart` now stop with an error. Change `pid_file`, for example to a name that ends with `.pid`.
+Stop the server before you change the value: `stop` with the new value does not find the old server.
+
+### `runtime_dir` is deprecated
+
+The `runtime_dir` option never had an effect. The bundle builds the paths of the cache and of the logs
+before it reads the configuration.
+The option is now deprecated, and 1.0 removes it. Delete it from your configuration.
+
+To move the runtime files, set the `WORKERMAN_RUNTIME_DIR` environment variable.
+Use the same value for the server and for each command.
+To move only one file, set `pid_file`, `log_file` or `stdout_file`.
+
+### A plain stop or reload finishes what already arrived
+
+Before, a plain `stop`, `reload` or a reload strategy closed each connection at once.
+A file download was cut, and a request that the worker had not read got no answer.
+Now the worker finishes them, for at most `stop_timeout` (default 2 seconds).
+
+- A plain stop or reload can now take up to `stop_timeout` when a client reads slowly.
+  Set the stop time of your platform to at least `stop_timeout` plus 3 seconds.
+- A request that the worker answers during a stop has `Connection: close`. A health check in it gets `503`.
+
+See [a plain stop or reload](docs/deployment.md#a-plain-stop-or-reload).
+
+### `WorkerStoppingEvent` comes after the last request
+
+Before, a worker sent `WorkerStoppingEvent` and shut the kernel down when the stop started.
+A request that came later booted the kernel again, and the worker did not shut that kernel down.
+Now both happen after the last request of the stop, also at a graceful stop or reload.
+With nothing to finish, they happen at once.
+
+A listener that must act when the stop starts does not get this moment.
+When the worker finishes requests until the limit, the listeners have about 0.5 seconds.
+
+### The server ends its side first before it closes a connection
+
+After each response with `Connection: close`, and after a health check, the server now ends its side of the connection.
+It closes the connection when the client closes its side, at most 1 second later.
+Before, unread input could reset the connection.
+
+A client that does not close its side keeps the connection open for this second.
+The connection counts for `max_connections` during this time.
+
+### Log file permissions on a root start
+
+This applies when `root` starts the server with a `user`.
+A log directory that the server creates now belongs to the `user`, so the `user` can change and delete the log.
+A log file of `root:root` gets the group of the `user` and group write access.
+A log file with another group does not change.
+If `start` writes a `[WARN]` line about the log, give the `user` write access to it.
+
+### `status` waits for each process
+
+`workerman:server status` now waits until each process gave its data, at most `status_timeout`.
+With a busy process it takes the full time and prints a `[busy]` line.
+If a script or a health check has a shorter timeout, use a longer one.
+
+### The front controller refuses `restart -d --zero-downtime`
+
+Before, `php public/index.php restart -d --zero-downtime` did a normal restart of a running server, with downtime.
+Now it prints one line on STDERR, exits with code 1 and does not change the server.
+Run `bin/console workerman:server restart -d --zero-downtime`, or remove the option.
+
+### A command of another user says that the permission is missing
+
+When a user cannot signal the master process, each server command now exits with code 1.
+It prints `Permission denied` on STDERR or in the console error output.
+Before, `bin/console` said that the master process was not alive.
+Through `public/index.php`, `stop`, `reload`, `status` and `connections` could exit with code 0.
+`ServerManager` methods, `isRunning()` also, now throw `ServerPermissionException` in this case.
+
+### A refused start through `public/index.php` gives one line and exit code 1
+
+Before, a refused check of `start`, `restart` or a server command threw an exception.
+`public/index.php` then printed a trace and exited with code 255.
+Now it prints the message on one line on STDERR and exits with code 1.
+Change a script that expects code 255.
+
+`ServerManager::restart()` keeps its exception types.
+It now throws them before it stops the old server, with `The running server was not stopped.` at the end of the message.
+A stream path in `log_file` now gives `UnusableRuntimePathException`, which is a `\RuntimeException`.
+
+### A certificate that OpenSSL refuses stops the start
+
+`start` and `restart` now give `local_cert`, `local_pk`, the passphrase and `ciphers` to OpenSSL before the server starts.
+When OpenSSL refuses them, the command stops with a non-zero exit code.
+`restart` then keeps the old server.
+
+Before, the server started, but each TLS handshake failed.
+An example is an RSA key with 1024 bits at security level 2.
+
+**Migration:** use a certificate that your OpenSSL accepts.
+To keep the old certificate, lower the security level, for example `ciphers: 'DEFAULT@SECLEVEL=0'`.
+This makes TLS weaker.
+
+### A `StreamedResponse` does not send discarded output
+
+Before, the client also got output that your callback discarded with `ob_clean()`, `ob_end_clean()` or `ob_get_clean()`.
+Now it gets only the output that you keep.
+
+When the callback throws, the client no longer gets the part of the body that was still in the buffer.
+The body is broken in both cases.
+
+The warning `The stream callback threw after the response was cut.` no longer has the exception object in `context.exception`.
+It has `exception_class`, `exception_message`, `file` and `line`.
+
+**Migration:** to send output, do not discard it. Use `ob_flush()` before you clean a buffer.
 
 ---
 
@@ -947,12 +1112,14 @@ WorkermanExceptionInterface
 │   │   ├── UnixSocketException
 │   │   ├── ProxyProtocolException
 │   │   ├── ZeroDowntimeRestartException
+│   │   ├── ServerPermissionException
 │   │   └── WorkerStartException
 │   ├── KernelException
 │   │   ├── KernelCreationException
 │   │   ├── InvalidCacheDirectoryException
 │   │   ├── CacheWarmupException
 │   │   ├── InvalidStaticRootException
+│   │   ├── ConfigurationNotLoadedException
 │   │   └── UnusableRuntimePathException
 │   └── UnsupportedListenSchemeException
 ├── SfxExtractionException (extends \RuntimeException)

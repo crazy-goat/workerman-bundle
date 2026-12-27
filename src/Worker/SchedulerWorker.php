@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
-use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
+use CrazyGoat\WorkermanBundle\Integration\TelemetryFlusher;
 use CrazyGoat\WorkermanBundle\KernelFactory;
+use CrazyGoat\WorkermanBundle\Scheduler\ForeignTaskFile;
 use CrazyGoat\WorkermanBundle\Scheduler\SharedTaskLocks;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\JitterTrigger;
@@ -26,6 +27,10 @@ final class SchedulerWorker
 
     private const SHARED_LOCK_MARGIN_SECONDS = 0.1;
 
+    private const EARLY_TIMER_SECONDS = 60;
+
+    private const RESTART_STATE_KEY = 'scheduler';
+
     private readonly Worker $worker;
 
     /** @var array<string, resource> */
@@ -42,34 +47,56 @@ final class SchedulerWorker
 
     private ?SharedTaskLocks $sharedLocks = null;
 
-    private ?OpenTelemetryFlusher $spans = null;
+    private ?TelemetryFlusher $telemetry = null;
 
     private ?string $runtimeDir = null;
 
     /** @var array<string, true> */
     private array $heldAtPreviousPath = [];
 
+    /** @var array<string, string> */
+    private array $foreignTaskFiles = [];
+
     /**
      * @param mixed[] $schedulerConfig
+     * @param mixed[] $restartConfig
      */
-    public function __construct(KernelFactory $kernelFactory, ?string $user, ?string $group, array $schedulerConfig)
-    {
+    public function __construct(
+        KernelFactory $kernelFactory,
+        ?string $user,
+        ?string $group,
+        array $schedulerConfig,
+        array $restartConfig = [],
+        string $restartStateDir = '',
+    ) {
+        $backoff = RestartBackoff::fromConfig($restartStateDir, $restartConfig);
         $this->worker = new MasterWorker();
         $this->worker->name = self::PROCESS_TITLE;
         $this->worker->user = $user ?? '';
         $this->worker->group = $group ?? '';
         $this->worker->count = 1;
         $this->worker->reloadable = true;
-        $this->worker->onWorkerStart = function () use ($kernelFactory, $schedulerConfig): void {
+        $this->worker->onWorkerStart = function () use ($kernelFactory, $schedulerConfig, $backoff): void {
             WorkerAccount::assertApplied($this->worker);
-            $this->worker->log($this->worker->name . ' started');
 
             $this->installSigchldHandler();
 
-            $kernel = $kernelFactory->bootKernel();
-            $handler = $kernel->getContainer()->get('workerman.task_handler');
-            assert($handler instanceof TaskHandler);
-            $this->spans = OpenTelemetryFlusher::fromContainer($kernel->getContainer());
+            $worker = $this->worker;
+            [$kernel, $handler] = $backoff->guardStart(
+                $worker,
+                self::RESTART_STATE_KEY,
+                'Worker',
+                'scheduler',
+                function () use ($kernelFactory, $worker): array {
+                    $worker->log($worker->name . ' started');
+                    $kernel = $kernelFactory->bootKernel();
+                    $handler = $kernel->getContainer()->get('workerman.task_handler');
+                    assert($handler instanceof TaskHandler);
+                    $this->telemetry = TelemetryFlusher::fromContainer($kernel->getContainer());
+
+                    return [$kernel, $handler];
+                },
+            );
 
             $this->sharedLocks = new SharedTaskLocks(
                 static function () use ($kernel): LockFactory {
@@ -87,9 +114,10 @@ final class SchedulerWorker
             $this->scheduleTasks($schedulerConfig, $handler);
         };
         $this->worker->onWorkerStop = function (): void {
-            $this->spans?->shutdown();
+            $this->telemetry?->shutdown();
         };
-        $this->worker->onWorkerReload = function (): void {
+        $this->worker->onWorkerReload = function () use ($backoff): void {
+            $backoff->forget(self::RESTART_STATE_KEY);
             self::forgetImmediateRuns($this->runtimeDir());
         };
     }
@@ -238,7 +266,7 @@ final class SchedulerWorker
                 }
                 if ($signal === \SIGALRM && @unlink($this->spansMarker($pid))) {
                     $this->worker->log(
-                        sprintf('%s [warning] Child process %d: sending the OpenTelemetry spans took longer than stop_timeout, so the process was stopped', $this->worker->name, $pid),
+                        sprintf('%s [warning] Child process %d: sending the telemetry data took longer than stop_timeout, so the process was stopped', $this->worker->name, $pid),
                     );
 
                     continue;
@@ -270,7 +298,7 @@ final class SchedulerWorker
         self::$sigkillNormalCompletion = $value;
     }
 
-    private function scheduleCallback(TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler, ?\DateTimeImmutable $now = null): void
+    private function scheduleCallback(TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler, ?\DateTimeImmutable $now = null, bool $started = false): void
     {
         static $tickCallbacks = [];
 
@@ -293,18 +321,21 @@ final class SchedulerWorker
                     $nextRunDate = $scheduleTrigger->getNextRunDate($nextRunDate);
                 }
             }
-            if (!($nextRunDate instanceof \DateTimeImmutable)) {
-                return;
-            }
-            $this->nextRunDates[$key] = $nextRunDate;
-            foreach ($jitterTriggers as $jitterTrigger) {
-                $nextRunDate = $jitterTrigger->applyJitter($nextRunDate);
-            }
         } else {
-            $nextRunDate = $trigger->getNextRunDate($currentDate);
-            if (!($nextRunDate instanceof \DateTimeImmutable)) {
-                return;
+            $first = !isset($this->nextRunDates[$key]);
+            if ($first) {
+                $recorded = $this->readTime($this->getPlannedRunPath($service));
+                $this->nextRunDates[$key] = $recorded === false ? $currentDate : $recorded->setTimezone($currentDate->getTimezone());
             }
+            $base = $started || $first ? $this->endOfStartedRun($key, $currentDate) : $currentDate;
+            $nextRunDate = $scheduleTrigger->getNextRunDate($base);
+        }
+        if (!($nextRunDate instanceof \DateTimeImmutable)) {
+            return;
+        }
+        $this->nextRunDates[$key] = $nextRunDate;
+        foreach ($jitterTriggers as $jitterTrigger) {
+            $nextRunDate = $jitterTrigger->applyJitter($nextRunDate);
         }
 
         $interval = (float) $nextRunDate->format('U.u') - (float) $currentDate->format('U.u');
@@ -317,11 +348,16 @@ final class SchedulerWorker
         $this->worker::$globalEvent?->delay(max(0.001, $interval), $tickCallbacks[$key][0], $tickCallbacks[$key][1]);
     }
 
+    private function endOfStartedRun(string $key, \DateTimeImmutable $now): \DateTimeImmutable
+    {
+        $planned = $this->nextRunDates[$key] ?? $now;
+
+        return $planned > $now && $planned->getTimestamp() - $now->getTimestamp() < self::EARLY_TIMER_SECONDS ? $planned : $now;
+    }
+
     private function firstImmediateRunDate(PeriodicalTrigger $trigger, ServiceMethod $service, \DateTimeImmutable $now): \DateTimeImmutable
     {
-        $path = $this->getImmediateRunPath($service);
-        $recorded = is_file($path) && !is_link($path) ? @file_get_contents($path) : false;
-        $lastRun = $recorded === false ? false : \DateTimeImmutable::createFromFormat('U.u', $recorded);
+        $lastRun = $this->readTime($this->getImmediateRunPath($service));
         if ($lastRun === false) {
             return $now;
         }
@@ -331,13 +367,24 @@ final class SchedulerWorker
         return $due instanceof \DateTimeImmutable && $due > $now ? $due : $now;
     }
 
-    private function recordImmediateRun(ServiceMethod $service): void
+    private function readTime(string $path): \DateTimeImmutable|false
     {
-        $path = $this->getImmediateRunPath($service);
+        $recorded = is_file($path) && !is_link($path) ? @file_get_contents($path) : false;
+
+        return $recorded === false ? false : \DateTimeImmutable::createFromFormat('U.u', $recorded);
+    }
+
+    private function writeTime(string $path, \DateTimeImmutable $time): void
+    {
         $temporary = sprintf('%s.%s.tmp', $path, bin2hex(random_bytes(6)));
-        if (@file_put_contents($temporary, (new \DateTimeImmutable())->format('U.u')) === false || !@rename($temporary, $path)) {
+        if (@file_put_contents($temporary, $time->format('U.u')) === false || !@rename($temporary, $path)) {
             @unlink($temporary);
         }
+    }
+
+    private function getPlannedRunPath(ServiceMethod $service): string
+    {
+        return sprintf('%s/workerman.task.%s.planned', $this->runtimeDir(), hash('xxh64', $service->toString()));
     }
 
     private function getImmediateRunPath(ServiceMethod $service): string
@@ -386,7 +433,7 @@ final class SchedulerWorker
         }
 
         if (isset($this->immediateTasks[$key])) {
-            $this->recordImmediateRun($service);
+            $this->writeTime($this->getImmediateRunPath($service), new \DateTimeImmutable());
         }
 
         $pid = \pcntl_fork();
@@ -433,7 +480,7 @@ final class SchedulerWorker
         $now = new \DateTimeImmutable();
         $next = $trigger instanceof PeriodicalTrigger
             ? $trigger->getNextRunDate($this->nextRunDates[$key] ?? $now)
-            : $trigger->getNextRunDate($now->modify('+1 second'));
+            : $trigger->getNextRunDate($this->endOfStartedRun($key, $now));
         if (!$next instanceof \DateTimeImmutable) {
             return null;
         }
@@ -455,6 +502,10 @@ final class SchedulerWorker
             return null;
         }
 
+        if ($this->isBlockedByForeignFile($pidFile, $taskName)) {
+            return null;
+        }
+
         $fp = $this->tryOpenPidFile($pidFile, $taskName);
         if ($fp === null) {
             return null;
@@ -469,6 +520,23 @@ final class SchedulerWorker
         $this->pidFileHandles[$pidFile] = $fp;
 
         return $fp;
+    }
+
+    private function isBlockedByForeignFile(string $pidFile, string $taskName): bool
+    {
+        $problem = ForeignTaskFile::remove($pidFile);
+        if ($problem === null) {
+            unset($this->foreignTaskFiles[$pidFile]);
+
+            return false;
+        }
+
+        if (($this->foreignTaskFiles[$pidFile] ?? null) !== $problem) {
+            $this->foreignTaskFiles[$pidFile] = $problem;
+            $this->worker->log(sprintf('%s [warning] Task "%s" does not start: %s', $this->worker->name, $taskName, $problem));
+        }
+
+        return true;
     }
 
     /**
@@ -534,11 +602,17 @@ final class SchedulerWorker
     private function handleParent(TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler): void
     {
         $this->worker->log(sprintf('%s Task "%s" called', $this->worker->name, $taskName));
-        $this->scheduleCallback($trigger, $service, $taskName, $handler);
+        $planned = $this->nextRunDates[$service->toString()] ?? null;
+        if ($planned > new \DateTimeImmutable()) {
+            $this->writeTime($this->getPlannedRunPath($service), $planned);
+        }
+        $this->scheduleCallback($trigger, $service, $taskName, $handler, started: true);
     }
 
     private function handleChild(string $pidFile, ServiceMethod $service, string $taskName, TaskHandler $handler): void
     {
+        $this->telemetry?->discardInherited();
+
         $fp = $this->openChildPidFile($pidFile);
         if ($fp === null) {
             $this->terminateTaskChild(0);
@@ -562,7 +636,7 @@ final class SchedulerWorker
                     '%s Task "%s" failed with a fatal error: %s in %s:%d',
                     $this->worker->name,
                     $taskName,
-                    $error['message'],
+                    StartReport::hidePasswords($error['message']),
                     $error['file'],
                     $error['line'],
                 ));
@@ -580,10 +654,10 @@ final class SchedulerWorker
                 $this->worker->name,
                 $taskName,
                 $e::class,
-                $e->getMessage(),
+                StartReport::hidePasswords($e->getMessage()),
                 $e->getFile(),
                 $e->getLine(),
-                $e->getTraceAsString(),
+                StartReport::hidePasswordsInTrace($e->getTraceAsString()),
             ));
             $childExitCode = 1;
         } finally {
@@ -612,9 +686,9 @@ final class SchedulerWorker
             @fflush(STDERR);
         }
 
-        $spans = $this->spans;
-        $this->spans = null;
-        $spans?->shutdown($this->spansMarker(posix_getpid()));
+        $telemetry = $this->telemetry;
+        $this->telemetry = null;
+        $telemetry?->shutdown($this->spansMarker(posix_getpid()));
 
         if (function_exists('pcntl_exec') && DIRECTORY_SEPARATOR === '/') {
             @pcntl_exec(PHP_BINARY, ['-n', '-r', sprintf('exit(%d);', $childExitCode)]);

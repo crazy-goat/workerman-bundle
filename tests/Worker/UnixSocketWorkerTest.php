@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
+use CrazyGoat\WorkermanBundle\Util\Wait;
 use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -74,6 +75,81 @@ final class UnixSocketWorkerTest extends TestCase
         $this->listen(['socket_user' => $user['name'], 'socket_group' => $group]);
 
         self::assertSame($group, \filegroup($this->dir . '/s'));
+    }
+
+    public function testListenWaitsForAServerThatStartsAtTheSameTime(): void
+    {
+        $directory = \fopen($this->dir, 'r');
+        self::assertIsResource($directory);
+        self::assertTrue(\flock($directory, \LOCK_EX));
+        $pid = \pcntl_fork();
+        self::assertNotSame(-1, $pid);
+        if ($pid === 0) {
+            try {
+                \fclose($directory);
+                \file_put_contents($this->dir . '/ready', '');
+                $this->listen([]);
+                \file_put_contents($this->dir . '/result', 'listens');
+            } catch (\Throwable $e) {
+                \file_put_contents($this->dir . '/result', $e->getMessage());
+            } finally {
+                \posix_kill(\posix_getpid(), \SIGKILL);
+            }
+        }
+
+        try {
+            self::assertTrue(Wait::until(fn(): bool => \file_exists($this->dir . '/ready'), 10));
+            self::assertFalse(Wait::until(fn(): bool => \file_exists($this->dir . '/s'), 1), 'The server did not wait for the lock');
+            $first = \stream_socket_server('unix://' . $this->dir . '/s');
+            self::assertIsResource($first);
+            \flock($directory, \LOCK_UN);
+            self::assertTrue(Wait::until(function (): bool {
+                \clearstatcache();
+
+                return \file_exists($this->dir . '/result') && \filesize($this->dir . '/result') > 0;
+            }, 10));
+            self::assertStringContainsString('Another server listens', (string) \file_get_contents($this->dir . '/result'));
+        } finally {
+            \fclose($directory);
+            \pcntl_waitpid($pid, $status);
+        }
+    }
+
+    public function testALockOfAnotherProcessDoesNotBlockTheStart(): void
+    {
+        $directory = \fopen($this->dir, 'r');
+        self::assertIsResource($directory);
+        self::assertTrue(\flock($directory, \LOCK_EX));
+        $worker = new UnixSocketWorker($this->dir . '/s', ['name' => 'web']);
+        (new \ReflectionProperty(UnixSocketWorker::class, 'lockSeconds'))->setValue($worker, 0);
+
+        $logFile = Worker::$logFile;
+        Worker::$logFile = $this->dir . '/log';
+
+        try {
+            $worker->listen(false);
+
+            self::assertSame('socket', \filetype($this->dir . '/s'));
+            self::assertStringContainsString('starts without the lock', (string) \file_get_contents($this->dir . '/log'));
+        } finally {
+            Worker::$logFile = $logFile;
+            \fclose($directory);
+        }
+    }
+
+    public function testASecondListenKeepsTheSocketForTheRemovalAtStop(): void
+    {
+        $worker = new UnixSocketWorker($this->dir . '/s', ['name' => 'web']);
+        $socket = \stream_socket_server('unix://' . $this->dir . '/s');
+        self::assertIsResource($socket);
+        (new \ReflectionProperty(Worker::class, 'mainSocket'))->setValue($worker, $socket);
+        (new \ReflectionProperty(Worker::class, 'pauseAccept'))->setValue($worker, true);
+        $worker->transport = 'unix';
+
+        $worker->listen(false);
+        $worker->keepSocketOfAnotherServer();
+
+        self::assertSame('unix', $worker->transport);
     }
 
     public function testSymlinkTargetIsNotTouchedWhenPermissionsAreApplied(): void

@@ -106,19 +106,26 @@ final class WorkerLifecycleE2ETest extends TestCase
      */
     #[TestWith([['stop', '-g']])]
     #[TestWith([['reload', '-g']])]
-    public function testOpenConnectionIsAnsweredAfterTheStoppingEvent(array $command): void
+    public function testARequestThatEndsAfterTheStopRunsBeforeTheStoppingEvent(array $command): void
     {
         $this->start();
         $connection = $this->connect();
         $first = $this->send($connection);
+        \fwrite($connection, "GET /pid HTTP/1.1\r\n");
+        $witness = $this->connect();
+        $this->send($witness);
 
         $this->pending = $this->open($command);
-        self::assertTrue(Wait::until(fn(): bool => \in_array("shutdown $first", $this->events(), true), 10));
+        self::assertSame('', (string) \fread($witness, 8192), 'The stop must close the idle connection');
+        self::assertNotContains("shutdown $first", $this->events());
 
-        self::assertSame($first, $this->send($connection), 'The kernel boots again for a late request');
+        \fwrite($connection, "Host: x\r\n\r\n");
+        self::assertStringEndsWith("\r\n\r\n$first", (string) \fread($connection, 8192));
+        \fclose($connection);
+
+        self::assertTrue(Wait::until(fn(): bool => \in_array("shutdown $first", $this->events(), true), 10));
         self::assertCount(1, \array_keys($this->events(), "started lifecycle 0 $first", true));
         self::assertCount(1, \array_keys($this->events(), "built $first", true));
-        \fclose($connection);
     }
 
     private function start(): void
