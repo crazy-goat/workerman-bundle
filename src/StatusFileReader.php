@@ -22,16 +22,24 @@ final readonly class StatusFileReader
         }, $timeout);
     }
 
+    /**
+     * @internal
+     */
+    public static function pathFor(string $pidFile): string
+    {
+        if ($pidFile === '') {
+            return '';
+        }
+
+        return str_ends_with($pidFile, '.pid') ? substr($pidFile, 0, -4) . '.status' : $pidFile . '.server-status';
+    }
+
     public function getStatusFilePath(): string
     {
         $config = $this->configLoader->getWorkermanConfig();
         $pidFile = $config['pid_file'] ?? '';
 
-        if (!\is_string($pidFile)) {
-            return '';
-        }
-
-        return preg_replace('/\.pid$/', '.status', $pidFile) ?? $pidFile;
+        return \is_string($pidFile) ? self::pathFor($pidFile) : '';
     }
 
     public function getStatusTimeout(): int

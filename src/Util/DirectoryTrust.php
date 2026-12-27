@@ -14,17 +14,17 @@ final class DirectoryTrust
     /**
      * @param array<int|string, int> $stat
      */
-    public static function onlyRootWrites(array $stat): bool
+    public static function onlyRootWrites(array $stat, bool $trustRootGroup = true): bool
     {
         return $stat['uid'] === 0
             && ($stat['mode'] & 0002) === 0
-            && (($stat['mode'] & 0020) === 0 || $stat['gid'] === 0);
+            && (($stat['mode'] & 0020) === 0 || ($trustRootGroup && $stat['gid'] === 0));
     }
 
     /**
      * @return array{path: string, changeable: ?string, foreignLink: ?string}
      */
-    public static function walk(string $path): array
+    public static function walk(string $path, bool $trustRootGroup = true): array
     {
         clearstatcache(true);
         $pending = explode('/', $path);
@@ -65,7 +65,7 @@ final class DirectoryTrust
 
             $current = $next;
             $sticky = $stat['uid'] === 0 && ($stat['mode'] & 01000) !== 0;
-            if (!$sticky && !self::onlyRootWrites($stat)) {
+            if (!$sticky && !self::onlyRootWrites($stat, $trustRootGroup)) {
                 $changeable ??= $current;
             }
         }

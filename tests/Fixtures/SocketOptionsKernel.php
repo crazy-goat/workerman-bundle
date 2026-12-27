@@ -95,6 +95,10 @@ final class SocketOptionsKernel extends Kernel
             $config['max_send_buffer_size'] = '%env(int:WMB_SOCKET_SEND_BUFFER)%';
         }
 
+        if (\getenv('WMB_SOCKET_LOG_MAX') !== false) {
+            $config['log_file_max_size'] = '%env(int:WMB_SOCKET_LOG_MAX)%';
+        }
+
         $container->extension('workerman', $config);
     }
 

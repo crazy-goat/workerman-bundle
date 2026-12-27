@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
+use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
@@ -23,8 +24,13 @@ final readonly class ConfigurationTreeBuilder
         $children = $root->children();
 
         $this->configureTopLevelPrimitiveNodes($children);
+        $this->configureWarmNode($children);
+        $this->configureIntegrationsNode($children);
         $this->configureRestartNode($children);
+        $this->configureSchedulerNode($children);
+        $this->configureProcessesNode($children);
         $this->configureServersNode($children);
+        $this->configureMessengerNode($children);
         $this->configureReloadStrategyNode($children);
         $this->configureXSendfileNode($children);
         $this->configureBuildNode($children);
@@ -93,6 +99,15 @@ final readonly class ConfigurationTreeBuilder
                     ->thenInvalid('The "log_file" option cannot be a stream path. Run the server in the foreground to send logs to stdout, or use a regular file. See https://github.com/crazy-goat/workerman-bundle/issues/985.')
                 ->end()
                 ->end()
+            ->integerNode('log_file_max_size')
+                ->info('Max size of the log file in bytes (Worker::$logFileMaxSize). A bigger file loses its older half. 0 never cuts the file: use logrotate then. Default: null, the value of Workerman (10485760) or of your application.')
+                ->min(0)
+                ->defaultNull()
+                ->beforeNormalization()
+                    ->ifNull()
+                    ->thenUnset()
+                    ->end()
+                ->end()
             ->scalarNode('stdout_file')
                 ->info('File to write all output (echo var_dump, etc.) to when server is running as daemon')
                 ->cannotBeEmpty()
@@ -131,6 +146,78 @@ final readonly class ConfigurationTreeBuilder
                 ->prototype('scalar')->end()
                 ->defaultValue([])
                 ->end();
+    }
+
+    private function configureSchedulerNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('scheduler')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->booleanNode('enabled')
+                        ->info('Set to false on a replica that must not run scheduled tasks. Read at start and restart.')
+                        ->defaultTrue()
+                        ->end()
+                    ->scalarNode('lock_factory')
+                        ->info('Service ID of a Symfony LockFactory with a store that all replicas share, for tasks with lock: "shared" (needs symfony/lock).')
+                        ->defaultNull()
+                        ->end()
+                    ->end()
+                ->end();
+    }
+
+    private function configureProcessesNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('processes')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->booleanNode('enabled')
+                        ->info('Set to false on a replica that must not run supervised processes. Read at start and restart.')
+                        ->defaultTrue()
+                        ->end()
+                    ->end()
+                ->end();
+    }
+
+    private function configureWarmNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('warm')
+                ->info('IDs of services that each HTTP worker builds when it starts, before the first request. Private services work too.')
+                ->prototype('scalar')->cannotBeEmpty()->end()
+                ->defaultValue([])
+                ->end();
+    }
+
+    private function configureIntegrationsNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('integrations')
+                ->info('Optional per-request handling for libraries. Each one is added only when its bundle is installed.')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->arrayNode('doctrine')
+                        ->info('Needs doctrine/doctrine-bundle. Rolls back transactions that a request left open and closes dead DBAL connections.')
+                        ->canBeDisabled()
+                        ->children()
+                            ->integerNode('check_interval')
+                                ->info('Check an open connection with one query before a request when the last check is this many seconds old. 0 checks before each request.')
+                                ->min(0)
+                                ->defaultValue(30)
+                                ->end()
+                            ->end()
+                        ->end()
+                    ->booleanNode('sentry')
+                        ->info('Needs sentry/sentry-symfony. Gives each HTTP request its own Sentry scope and flushes the client when a worker stops.')
+                        ->defaultTrue()
+                        ->end()
+                    ->booleanNode('opentelemetry')
+                        ->info('Needs open-telemetry/sdk. Sends the spans of the global tracer provider before a worker or a task process ends.')
+                        ->defaultTrue()
+                        ->end()
+                ->end()
+            ->end();
     }
 
     private function configureXSendfileNode(NodeBuilder $node): void
@@ -188,6 +275,69 @@ final readonly class ConfigurationTreeBuilder
                         ->min(0)
                         ->defaultValue(30)
                         ->end()
+                ->end()
+            ->end();
+    }
+
+    private function configureMessengerNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('messenger')
+                ->info('Symfony Messenger consumers. Each item starts its own processes, which run "messenger:consume". Needs symfony/messenger.')
+                ->arrayPrototype()
+                    ->beforeNormalization()
+                        ->ifArray()
+                        ->then($this->withoutNullValues(...))
+                        ->end()
+                    ->children()
+                        ->arrayNode('transports')
+                            ->info('Transport names from framework.messenger.transports, in order of priority.')
+                            ->isRequired()
+                            ->requiresAtLeastOneElement()
+                            ->scalarPrototype()->cannotBeEmpty()->end()
+                            ->end()
+                        ->integerNode('processes')
+                            ->info('Number of consumer processes. 0 starts none.')
+                            ->min(0)
+                            ->defaultValue(1)
+                            ->end()
+                        ->integerNode('limit')
+                            ->info('Like --limit: the process ends after this number of messages, then it starts again.')
+                            ->min(1)
+                            ->defaultNull()
+                            ->end()
+                        ->scalarNode('memory_limit')
+                            ->info('Like --memory-limit: a number of bytes or a value like "128M".')
+                            ->defaultNull()
+                            ->validate()
+                                ->ifTrue(static fn(mixed $value): bool => $value !== '' && !ConsumerConfig::isMemoryLimit($value))
+                                ->thenInvalid('Invalid "memory_limit" value %s. Use a number of bytes or a value like "128M".')
+                                ->end()
+                            ->end()
+                        ->integerNode('time_limit')
+                            ->info('Like --time-limit: seconds after which the process ends, then it starts again.')
+                            ->min(1)
+                            ->defaultNull()
+                            ->end()
+                        ->integerNode('failure_limit')
+                            ->info('Like --failure-limit: the process ends after this number of failed messages.')
+                            ->min(1)
+                            ->defaultNull()
+                            ->end()
+                        ->integerNode('sleep')
+                            ->info('Like --sleep: seconds to wait when the transports are empty. Default of Messenger: 1.')
+                            ->min(0)
+                            ->defaultNull()
+                            ->end()
+                        ->scalarNode('bus')
+                            ->info('Like --bus: the bus for the received messages.')
+                            ->defaultNull()
+                            ->end()
+                        ->arrayNode('queues')
+                            ->info('Like --queues: consume only from these queues of the transports.')
+                            ->scalarPrototype()->end()
+                            ->end()
+                    ->end()
                 ->end()
             ->end();
     }
@@ -268,9 +418,43 @@ final readonly class ConfigurationTreeBuilder
                                     ->end()
                                 ->end()
                             ->end()
+                        ->integerNode('max_execution_time')
+                            ->info('Max seconds for one request. A worker with a longer request answers 503 (or closes the connection) and exits. 0 (default) means no limit. Needs pcntl. See docs/configuration.md#max-execution-time.')
+                            ->min(0)
+                            ->defaultValue(0)
+                            ->end()
                         ->booleanNode('early_hints')
                             ->info('Send 103 Early Hints when a controller calls sendEarlyHints(). HTTP/1.1 only. Check your proxy before you turn it on.')
                             ->defaultFalse()
+                            ->end()
+                        ->scalarNode('health_check')
+                            ->info('Path of the health check endpoint, for example "/_health". GET and HEAD on this path get 200, or 503 while the worker stops, without the application. Default: null (off).')
+                            ->defaultNull()
+                            ->validate()
+                                ->ifTrue(static fn(mixed $value): bool => $value !== null && $value !== '' && (!is_string($value) || preg_match('~^/[^\x00-\x20\x7f?#]+$~D', $value) !== 1))
+                                ->thenInvalid('Invalid "health_check" path %s. It starts with "/", has more characters, and has no spaces, "?" or "#".')
+                                ->end()
+                            ->end()
+                        ->arrayNode('access_log')
+                            ->info('One log line for each request: time, client address, method, path, status, body bytes and milliseconds. A string is the short form of "path". Default: off.')
+                            ->beforeNormalization()
+                                ->ifString()
+                                ->then(static fn(string $path): array => ['path' => $path])
+                                ->end()
+                            ->beforeNormalization()
+                                ->ifTrue(static fn(mixed $value): bool => $value === false)
+                                ->then(static fn(): array => ['path' => null])
+                                ->end()
+                            ->children()
+                                ->scalarNode('path')
+                                    ->info('A file path, or php://stdout or php://stderr in the foreground. Default: null (off).')
+                                    ->defaultNull()
+                                    ->end()
+                                ->booleanNode('health_checks')
+                                    ->info('Log the requests that "health_check" answers.')
+                                    ->defaultTrue()
+                                    ->end()
+                                ->end()
                             ->end()
                         ->booleanNode('serve_files')
                             ->info('Deprecated boolean switch enabling the legacy static file serving path configured by root_dir. Configure a StaticFilesMiddleware service instead.')
@@ -384,6 +568,8 @@ final readonly class ConfigurationTreeBuilder
         $this->configureFileMonitorStrategy($children);
         $this->configureAlwaysStrategy($children);
         $this->configureMemoryStrategy($children);
+        $this->configureTtlStrategy($children);
+        $this->configureIdleTtlStrategy($children);
 
         $children->end();
         $reloadNode->end();
@@ -525,6 +711,53 @@ final readonly class ConfigurationTreeBuilder
                     ->integerNode('gc_cooldown')
                         ->info('Minimum seconds between garbage collection attempts; a collection blocked by the cooldown leaves the reload verdict on the current memory reading')
                         ->defaultValue(60)
+                    ->end()
+                ->end()
+            ->end();
+    }
+
+    private function configureTtlStrategy(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('ttl')
+                ->info('Reload an HTTP worker after a time, also without requests')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->booleanNode('active')
+                        ->info('Is ttl strategy active')
+                        ->defaultFalse()
+                        ->end()
+                    ->integerNode('seconds')
+                        ->info('Seconds after its start when a worker reloads. Must be at least 1.')
+                        ->min(1)
+                        ->defaultValue(3600)
+                        ->end()
+                    ->integerNode('jitter')
+                        ->info('Each worker adds a random number of seconds from 0 to this value, so workers do not reload together.')
+                        ->min(0)
+                        ->defaultValue(0)
+                        ->end()
+                    ->end()
+                ->end()
+            ->end();
+    }
+
+    private function configureIdleTtlStrategy(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('idle_ttl')
+                ->info('Reload an HTTP worker that had no request for a time. A worker without a first request stays.')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->booleanNode('active')
+                        ->info('Is idle_ttl strategy active')
+                        ->defaultFalse()
+                        ->end()
+                    ->integerNode('seconds')
+                        ->info('Seconds without a request after which a worker reloads. Must be at least 1.')
+                        ->min(1)
+                        ->defaultValue(600)
+                        ->end()
                     ->end()
                 ->end()
             ->end();

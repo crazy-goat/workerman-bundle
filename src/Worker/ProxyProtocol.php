@@ -191,6 +191,7 @@ final class ProxyProtocol
         }
 
         if ($address !== null) {
+            $address = preg_replace('/^::ffff:(?=[0-9.]+:\d+$)/iD', '', $address) ?? $address;
             (function () use ($address): void {
                 $this->remoteAddress = $address;
             })->call($connection);
@@ -201,7 +202,7 @@ final class ProxyProtocol
     {
         $now = time();
         if ($now - $this->loggedAt >= self::LOG_INTERVAL) {
-            Worker::log(sprintf(
+            MasterWorker::log(sprintf(
                 '[WARN] proxy_protocol of the server "%s": closed the connection from %s: %s%s',
                 $this->serverName,
                 $connection->getRemoteAddress(),

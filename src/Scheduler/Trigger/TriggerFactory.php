@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Scheduler\Trigger;
 
+use CrazyGoat\WorkermanBundle\Exception\InvalidCronExpressionException;
+use CrazyGoat\WorkermanBundle\Exception\InvalidTriggerException;
 use Cron\CronExpression;
 
 final class TriggerFactory
@@ -30,9 +32,32 @@ final class TriggerFactory
         $trigger = match (true) {
             $expression instanceof \DateTimeImmutable => new DateTimeTrigger($expression),
             is_string($expression) && class_exists(CronExpression::class) && CronExpression::isValidExpression($expression) => new CronExpressionTrigger($expression),
-            default => new PeriodicalTrigger($expression),
+            default => self::periodical($expression),
         };
 
         return $jitter > 0 ? new JitterTrigger($trigger, $jitter) : $trigger;
+    }
+
+    /**
+     * @throws InvalidTriggerException
+     * @throws InvalidCronExpressionException
+     */
+    private static function periodical(string|int|\DateInterval $expression): PeriodicalTrigger
+    {
+        try {
+            return new PeriodicalTrigger($expression);
+        } catch (InvalidTriggerException $e) {
+            $fields = is_string($expression) ? count(preg_split('/\s+/', $expression, -1, \PREG_SPLIT_NO_EMPTY) ?: []) : 0;
+            if (!is_string($expression) || ($fields !== 5 && $fields !== 6)) {
+                throw $e;
+            }
+
+            throw new InvalidCronExpressionException(sprintf(
+                class_exists(CronExpression::class)
+                    ? 'Invalid cron expression "%s"'
+                    : 'Cannot use the cron expression "%s": the package "dragonmantank/cron-expression" is not installed. Run "composer require dragonmantank/cron-expression"',
+                $expression,
+            ), 0, $e);
+        }
     }
 }

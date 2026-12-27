@@ -148,7 +148,8 @@ The installer asks git where the hooks folder is (`git rev-parse --git-path hook
    - Add entry under `[Unreleased]` section
    - Follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format
    - Include issue number (e.g., `(#65)`)
-   - Use appropriate section: `Added`, `Changed`, `Fixed`, `Removed`, or `Deprecated`
+   - Use appropriate section: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`, or `Internal`
+   - Use `Internal` for changes that users do not notice (tests, CI, lint, refactoring). Put it last in the version
 
 ### Running tests in Docker (no local PHP needed)
 
@@ -235,6 +236,12 @@ WMB_PORT_HTTP=18888 WMB_PORT_SECOND=19999 WMB_PORT_THIRD=19991 composer test
 Each worktree has its own `var/` (daemon PID file, config cache), so only the
 ports are shared. The helper resolves the same variables for the daemon, the
 wait script and every test client.
+
+Other ports use their own cache directory, `var/cache/ports-<ports>-<address-hash>`.
+So a change of the ports or of `WMB_LISTEN_ADDR` gives a fresh container.
+The default ports use `var/cache/<env>`. If you change only `WMB_LISTEN_ADDR`
+with the default ports, stop the daemon and remove `var/cache/<env>`.
+If not, the server still uses the old address from the cache.
 
 **In containers**, each run gets its own network namespace — its own loopback.
 `127.0.0.1:8888` in container A is a different stack from `127.0.0.1:8888` in

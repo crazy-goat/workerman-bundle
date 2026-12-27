@@ -5,16 +5,25 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
+use CrazyGoat\WorkermanBundle\Exception\WorkerStartException;
+use CrazyGoat\WorkermanBundle\Handover\Handover;
+use CrazyGoat\WorkermanBundle\Handover\HandoverWorker;
+use CrazyGoat\WorkermanBundle\Http\AccessLog;
 use CrazyGoat\WorkermanBundle\Http\EarlyHints;
+use CrazyGoat\WorkermanBundle\Http\HealthCheck;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
+use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\PharHelper;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\MaxJobsRebootStrategy;
+use CrazyGoat\WorkermanBundle\Reboot\TimedReload;
+use CrazyGoat\WorkermanBundle\Util\PathHash;
 use CrazyGoat\WorkermanBundle\Utils;
+use Symfony\Component\DependencyInjection\Exception\EnvNotFoundException;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Workerman\Connection\TcpConnection;
 use Workerman\Protocols\Http;
@@ -36,8 +45,11 @@ use Workerman\Worker;
  *     socket_group?: mixed,
  *     body_size_cap?: int|null,
  *     max_connections?: mixed,
+ *     max_execution_time?: mixed,
  *     proxy_protocol?: mixed,
  *     early_hints?: bool,
+ *     health_check?: string|null,
+ *     access_log?: array{path?: string|null, health_checks?: bool},
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
  *     serve_files?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
@@ -52,6 +64,10 @@ final readonly class ServerWorker
     private const PROCESS_TITLE = '[Server]';
 
     private RestartBackoff $restartBackoff;
+
+    private bool $delaysFailedStartsOnly;
+
+    private ?ExecutionTimeLimit $executionTimeLimit;
 
     /**
      * @param ServerConfig $serverConfig
@@ -70,12 +86,15 @@ final readonly class ServerWorker
         string        $runtimeDir = '',
         private ?array $maxRequestsOverride = null,
     ) {
-        $this->restartBackoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig);
+        $delay = is_numeric($restartConfig['delay'] ?? null) ? (int) $restartConfig['delay'] : 0;
+        $this->delaysFailedStartsOnly = $delay <= 0;
+        $this->restartBackoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig, max(1, $delay));
 
         $listen = $serverConfig['listen'] ?? '';
         assert(is_string($listen));
 
         $scheme = ListenScheme::fromListen($listen);
+        $this->executionTimeLimit = ExecutionTimeLimit::fromConfig($serverConfig['max_execution_time'] ?? null, $serverConfig['name']);
         $proxyProtocol = ProxyProtocol::fromConfig($serverConfig['proxy_protocol'] ?? null, $scheme, $serverConfig['name']);
         $worker = $scheme === ListenScheme::HttpUnix
             ? $this->createUnixSocketWorker($kernelFactory, $listen, $serverConfig)
@@ -92,6 +111,7 @@ final readonly class ServerWorker
 
         $worker->onClose = function (TcpConnection $connection) use ($limit): void {
             $connection->context = null;
+            WorkerDrain::releaseClosed($connection);
             $limit?->connectionClosed($connection);
         };
         $worker->onConnect = $this->connectHandler($serverConfig['body_size_cap'] ?? null, $limit, $proxyProtocol);
@@ -109,10 +129,12 @@ final readonly class ServerWorker
         array $serverConfig,
         ?string $user,
         ?string $group,
-    ): Worker {
+    ): \CrazyGoat\WorkermanBundle\Worker\MasterWorker {
         $listen = str_replace($scheme->value . '://', $scheme->workermanPrefix(), $listen);
 
-        return new Worker($listen, SocketContext::fromServerConfig($scheme, $serverConfig, $user, $group));
+        $context = SocketContext::fromServerConfig($scheme, $serverConfig, $user, $group);
+
+        return Handover::isSuccessor() ? new HandoverWorker($listen, $context) : new MasterWorker($listen, $context);
     }
 
     /**
@@ -143,9 +165,23 @@ final readonly class ServerWorker
             $connection->context->requestCompleted = false;
 
             $connection->errorHandler = $this->connectionErrorHandler($connection);
+            $this->usePlainPeerAddress($connection);
             $limit?->connectionOpened();
             $proxyProtocol?->accept($connection);
         };
+    }
+
+    private function usePlainPeerAddress(TcpConnection $connection): void
+    {
+        $peer = $connection->getRemoteAddress();
+        if (preg_match('/^\[(?:::ffff:(?=[0-9.]+\]))?([^\]%]+)(?:%[^\]]*)?\](:\d+)$/iD', $peer, $matches) !== 1) {
+            return;
+        }
+
+        $address = $matches[1] . $matches[2];
+        (function () use ($address): void {
+            $this->remoteAddress = $address;
+        })->call($connection);
     }
 
     private function connectionErrorHandler(TcpConnection $connection): \Closure
@@ -169,6 +205,7 @@ final readonly class ServerWorker
     {
         return function (Worker $worker) use ($serverConfig): void {
             $this->restartBackoff->forget($this->restartBackoffKey($serverConfig, $worker));
+            WorkerDrain::acceptQueuedBeforeReload($worker);
         };
     }
 
@@ -179,6 +216,7 @@ final readonly class ServerWorker
     {
         return function (Worker $worker) use ($connectionTimeout, $kernelFactory, $keepaliveTimeout, $serverConfig, $limit): void {
             WorkerAccount::assertApplied($worker);
+            OutputCapture::start($serverConfig['name']);
             Http::requestClass(Request::class);
             EarlyHints::configure($serverConfig['early_hints'] ?? false);
 
@@ -187,25 +225,67 @@ final readonly class ServerWorker
             $serveFiles = $serverConfig['serve_files'] ?? false;
             $rootDir = $serveFiles ? $serverConfig['root_dir'] ?? null : null;
 
-            $this->restartBackoff->beforeStart(
+            $saved = $this->restartBackoff->beforeStart(
                 $this->restartBackoffKey($serverConfig, $worker),
                 'HTTP server',
                 $serverConfig['name'],
                 static fn(string $message) => $worker->log($message),
             );
 
+            try {
+                $this->boot($worker, $kernelFactory, $serverConfig, $rootDir);
+            } catch (\Throwable $e) {
+                OutputCapture::ready();
+
+                throw $this->startFailure($worker, $serverConfig['name'], $e, $saved);
+            }
+
             $worker->log(sprintf('%s "%s" started', $worker->name, $serverConfig['name']));
-            $kernel = $kernelFactory->bootKernel('web=1&worker=1');
-
-            $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
-            $this->applyMaxRequestsOverride($handler, $worker);
-
-            $worker->onMessage = $this->messageHandler($handler);
+            if ($this->delaysFailedStartsOnly) {
+                $this->restartBackoff->forget($this->restartBackoffKey($serverConfig, $worker));
+            }
 
             if ($limit instanceof ConnectionLimit) {
                 Timer::add(ConnectionLimit::RECHECK_INTERVAL, $limit->recheck(...));
             }
         };
+    }
+
+    /**
+     * @param ServerConfig $serverConfig
+     */
+    private function boot(Worker $worker, KernelFactory $kernelFactory, array $serverConfig, ?string $rootDir): void
+    {
+        $kernel = $kernelFactory->bootKernel('web=1&worker=1');
+
+        $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
+        $this->applyMaxRequestsOverride($handler, $worker);
+
+        $accessLog = AccessLog::attach($serverConfig['access_log'] ?? null, $serverConfig['name'], $kernelFactory->getProjectDir(), $handler);
+        $handler = $this->executionTimeLimit?->wrap($handler, $worker) ?? $handler;
+        $handler = TimedReload::attach($kernel->getContainer(), $worker, $handler);
+
+        $worker->onMessage = $this->messageHandler(HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null, $accessLog));
+        OutputCapture::debug($kernel->isDebug());
+        WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
+        WorkerDrain::attach($worker);
+        OutputCapture::ready();
+    }
+
+    private function startFailure(Worker $worker, string $serverName, \Throwable $failure, bool $saved): WorkerStartException
+    {
+        $reason = StartReport::describe($failure);
+        $worker->log(sprintf(
+            '[ERROR] HTTP server "%s" cannot start, the worker tries again later%s. %s',
+            $serverName,
+            $saved ? '' : sprintf(' (the restart state cannot be saved, so the wait is fixed at %d seconds)', RestartBackoff::UNSAVED_WAIT),
+            $reason,
+        ));
+        if (!$saved) {
+            $this->restartBackoff->waitWithoutState();
+        }
+
+        return new WorkerStartException($reason);
     }
 
     /**
@@ -224,9 +304,13 @@ final readonly class ServerWorker
     private function messageHandler(callable $handler): \Closure
     {
         return function (TcpConnection $connection, Request $request) use ($handler): void {
+            OutputCapture::begin($request);
             try {
                 $handler($connection, $request);
             } finally {
+                if (OutputCapture::end() && !Handover::isDraining()) {
+                    Utils::reload();
+                }
                 $request->resetHeaders();
             }
 
@@ -234,6 +318,49 @@ final readonly class ServerWorker
                 $connection->context->lastActivity = time();
                 $connection->context->requestCompleted = true;
             }
+
+            if (!$this->isPaused($connection)) {
+                self::holdRequestsUntilSent($connection);
+            }
+        };
+    }
+
+    private function isPaused(TcpConnection $connection): bool
+    {
+        return (fn(): bool => $this->isPaused)->call($connection);
+    }
+
+    private static function holdRequestsUntilSent(TcpConnection $connection): void
+    {
+        if ($connection->getStatus() !== TcpConnection::STATUS_ESTABLISHED || $connection->getSendBufferQueueSize() === 0) {
+            return;
+        }
+
+        if ($connection->getRecvBufferQueueSize() > $connection->maxPackageSize) {
+            $connection->end();
+
+            return;
+        }
+
+        $connection->pauseRecv();
+        $previous = $connection->onBufferDrain;
+        $connection->onBufferDrain = static function (TcpConnection $connection) use ($previous): void {
+            $connection->onBufferDrain = $previous;
+            if (is_callable($previous)) {
+                $previous($connection);
+            }
+
+            if ($connection->getSendBufferQueueSize() > 0) {
+                self::holdRequestsUntilSent($connection);
+
+                return;
+            }
+
+            $connection->eventLoop?->delay(0, static function () use ($connection): void {
+                if ($connection->getStatus() === TcpConnection::STATUS_ESTABLISHED) {
+                    $connection->resumeRecv();
+                }
+            });
         };
     }
 
@@ -262,7 +389,7 @@ final readonly class ServerWorker
             return;
         }
 
-        if ($connection->getStatus() === TcpConnection::STATUS_CLOSING) {
+        if ($connection->getStatus() === TcpConnection::STATUS_CLOSING || ($connection->context->closeAfterStream ?? false) === true) {
             self::sweepClosingConnection($connection, $connection->context, $now, $connectionTimeout, $keepaliveTimeout);
 
             return;
@@ -309,6 +436,17 @@ final readonly class ServerWorker
         }
     }
 
+    private function keyPathHash(KernelInterface $kernel): void
+    {
+        $container = $kernel->getContainer();
+
+        try {
+            PathHash::useSecret($container->hasParameter('kernel.secret') ? $container->getParameter('kernel.secret') : null);
+        } catch (EnvNotFoundException) {
+            PathHash::useSecret(null);
+        }
+    }
+
     /**
      * @param ServerConfig $serverConfig
      */
@@ -317,6 +455,8 @@ final readonly class ServerWorker
         array           $serverConfig,
         ?string         $rootDir,
     ): callable {
+        $this->keyPathHash($kernel);
+
         $callable = $kernel->getContainer()->get('workerman.http_request_handler');
         assert(is_callable($callable));
 

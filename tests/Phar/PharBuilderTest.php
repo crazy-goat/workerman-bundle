@@ -125,6 +125,30 @@ final class PharBuilderTest extends TestCase
         ], $pharPath);
     }
 
+    public function testBuildStopsWhenAnExcludePatternHitsAPcreLimit(): void
+    {
+        if ((bool) ini_get('phar.readonly')) {
+            self::markTestSkipped('phar.readonly is On.');
+        }
+
+        mkdir($this->tempDir . '/src', 0755, true);
+        file_put_contents($this->tempDir . '/src/' . str_repeat('a', 60), 'secret');
+        $pharPath = $this->tempDir . '/build/test.phar';
+
+        try {
+            (new PharBuilder($this->tempDir, 'test'))->build([
+                'kernel_class' => 'App\\Kernel',
+                'exclude_patterns' => ['#src/((a|aa)+b|a+)$#'],
+                'exclude_files' => [],
+            ], $pharPath);
+            self::fail('The build must stop.');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('#src/((a|aa)+b|a+)$#', $e->getMessage());
+        }
+
+        self::assertFileDoesNotExist($pharPath);
+    }
+
     public function testBuildHonoursCustomExcludeFiles(): void
     {
         if ((bool) ini_get('phar.readonly')) {

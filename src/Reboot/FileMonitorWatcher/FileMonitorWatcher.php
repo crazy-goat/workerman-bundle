@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher;
 
 use CrazyGoat\WorkermanBundle\Utils;
+use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use Workerman\Worker;
 
 abstract class FileMonitorWatcher
@@ -71,7 +72,7 @@ abstract class FileMonitorWatcher
     {
         foreach ($this->sourceFiles as $path) {
             if (!file_exists($path) && !str_starts_with(basename($path), '.env')) {
-                Worker::log(sprintf(
+                MasterWorker::log(sprintf(
                     'FileMonitorWatcher: the source_dir entry "%s" does not exist. If it is a file, it is watched '
                     . 'when you create it. If it is a directory, create it and restart the server.',
                     $path,

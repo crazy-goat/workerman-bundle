@@ -654,6 +654,59 @@ final class HttpRequestHandlerTest extends TestCase
         return $count;
     }
 
+    /**
+     * @return iterable<string, array{WorkermanResponse, ?string}>
+     */
+    public static function emptyStatusResponses(): iterable
+    {
+        yield '204' => [new WorkermanResponse(204), null];
+        yield '204 with a length' => [new WorkermanResponse(204, ['content-length' => '5'], 'hello'), null];
+        yield '304' => [new WorkermanResponse(304, ['ETag' => '"abc"'], 'hello'), null];
+        yield '304 with the length of the full response' => [new HeadResponse(304, [], 7), '7'];
+        yield '304 from the static files middleware' => [new NotModifiedResponse(['ETag' => '"abc"']), null];
+    }
+
+    #[DataProvider('emptyStatusResponses')]
+    public function testEmptyStatusHasNoDefaultContentHeaders(WorkermanResponse $response, ?string $length): void
+    {
+        $wire = $this->wireOf(static fn(): WorkermanResponse => $response);
+
+        self::assertStringEndsWith("\r\n\r\n", $wire);
+        self::assertStringNotContainsStringIgnoringCase('Content-Type', $wire);
+        self::assertSame($length === null ? 0 : 1, preg_match_all('/^content-length: (.*)\r$/mi', $wire, $matches));
+        self::assertSame($length, $matches[1][0] ?? null);
+    }
+
+    public function testEmptyStatusKeepsTheContentTypeOfTheApplication(): void
+    {
+        $wire = $this->wireOf(static fn(): WorkermanResponse => new WorkermanResponse(304, ['Content-Type' => 'text/css']));
+
+        self::assertStringContainsString("\r\nContent-Type: text/css\r\n", $wire);
+        self::assertStringNotContainsString('Content-Length', $wire);
+    }
+
+    /**
+     * @param \Closure(): WorkermanResponse $respond
+     */
+    private function wireOf(\Closure $respond): string
+    {
+        $middleware = new class ($respond) implements MiddlewareInterface {
+            public function __construct(private readonly \Closure $respond)
+            {
+            }
+
+            public function __invoke(Request $request, callable $next): WorkermanResponse
+            {
+                return ($this->respond)();
+            }
+        };
+        $connection = new MockTcpConnection();
+        $this->handler->withMiddlewares($middleware);
+        ($this->handler)($connection, new Request(self::HTTP11));
+
+        return $connection->sentData[0];
+    }
+
     public function testDoTerminateCallsControllerTerminateIfNeeded(): void
     {
         $tempConn = new MockTcpConnection();
@@ -1620,6 +1673,36 @@ final class HttpRequestHandlerTest extends TestCase
         self::assertStringContainsString($expected, $connection->sentData[0]);
         self::assertStringContainsString("Connection: close\r\n", $connection->sentData[0]);
         self::assertNull($shared->getHeader('Connection'));
+    }
+
+    /**
+     * @return iterable<string, array{WorkermanResponse|null, string, int}>
+     */
+    public static function headAnswers(): iterable
+    {
+        yield 'text' => [new WorkermanResponse(403, ['X-A' => 'b'], 'Forbidden'), 'HTTP/1.1 403 Forbidden', 9];
+        yield 'file' => [(new WorkermanResponse())->withFile(__FILE__), 'HTTP/1.1 200 OK', (int) filesize(__FILE__)];
+        yield 'part of a file' => [(new WorkermanResponse())->withFile(__FILE__, 10, 5), 'HTTP/1.1 200 OK', 5];
+        yield 'exception' => [null, 'HTTP/1.1 500 Internal Server Error', 21];
+    }
+
+    #[DataProvider('headAnswers')]
+    public function testHeadAnswerHasNoBody(?WorkermanResponse $response, string $statusLine, int $length): void
+    {
+        $this->handler->withMiddlewares($response instanceof WorkermanResponse ? $this->middlewareReturning($response) : new class implements MiddlewareInterface {
+            public function __invoke(Request $request, callable $next): WorkermanResponse
+            {
+                throw new \RuntimeException('Expected by the test');
+            }
+        });
+        $connection = new MockTcpConnection();
+
+        ($this->handler)($connection, new Request("HEAD / HTTP/1.1\r\nHost: test\r\n\r\n"));
+
+        self::assertCount(1, $connection->sentData);
+        self::assertStringStartsWith($statusLine . "\r\n", $connection->sentData[0]);
+        self::assertStringEndsWith("\r\n\r\n", $connection->sentData[0]);
+        self::assertStringContainsString("\r\nContent-Length: {$length}\r\n", $connection->sentData[0]);
     }
 
     public function testHeadersLeftOnTheConnectionDoNotReachTheNextResponse(): void

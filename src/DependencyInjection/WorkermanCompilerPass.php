@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
+use CrazyGoat\WorkermanBundle\Event\WorkerStartedEvent;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\Response\ResponseConverter;
 use CrazyGoat\WorkermanBundle\Middleware\SymfonyController;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\StackRebootStrategy;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
+use CrazyGoat\WorkermanBundle\Scheduler\Trigger\PeriodicalTrigger;
+use CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerFactory;
 use CrazyGoat\WorkermanBundle\Supervisor\ProcessHandler;
+use CrazyGoat\WorkermanBundle\Worker\ServiceWarmer;
+use Symfony\Component\DependencyInjection\Alias;
+use Symfony\Component\DependencyInjection\Argument\ServiceLocatorArgument;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -49,7 +55,9 @@ final class WorkermanCompilerPass implements CompilerPassInterface
             ->addMethodCall('setSchedulerConfig', [$tasks]);
 
         $this->prepareMiddlewares($container, $configLoader);
+        $this->prepareSchedulerLock($container, $configLoader, $tasks);
         $this->recordUsedEnvs($container, $configLoader);
+        $this->registerServiceWarmer($container, $configLoader);
 
         $container
             ->register('workerman.task_locator', ServiceLocator::class)
@@ -137,6 +145,9 @@ final class WorkermanCompilerPass implements CompilerPassInterface
             $tag['schedule'] = $seconds;
         }
 
+        $this->assertValidImmediate($id, $tag);
+        $this->assertValidLock($id, $tag['lock'] ?? null);
+
         $jitter = $tag['jitter'] ?? null;
         if ($jitter === null) {
             return $tag;
@@ -161,6 +172,68 @@ final class WorkermanCompilerPass implements CompilerPassInterface
         }
 
         throw new InvalidArgumentException(sprintf('The "jitter" of the task "%s" must be a whole number of seconds, got %s.', $id, get_debug_type($jitter) . ' ' . var_export($jitter, true)));
+    }
+
+    /**
+     * @param array<string, mixed> $tag
+     */
+    private function assertValidImmediate(string $id, array $tag): void
+    {
+        $immediate = $tag['immediate'] ?? false;
+        if (!is_bool($immediate)) {
+            throw new InvalidArgumentException(sprintf('The "immediate" of the task "%s" must be a boolean, got %s.', $id, get_debug_type($immediate) . ' ' . var_export($immediate, true)));
+        }
+
+        $schedule = $tag['schedule'] ?? null;
+        if (!$immediate || empty($schedule)) {
+            return;
+        }
+
+        try {
+            $trigger = TriggerFactory::create($schedule);
+        } catch (\InvalidArgumentException) {
+            return;
+        }
+
+        if (!$trigger instanceof PeriodicalTrigger) {
+            throw new InvalidArgumentException(sprintf('The task "%s" cannot use "immediate": only an interval schedule supports it, not a cron expression or a date.', $id));
+        }
+    }
+
+    private function assertValidLock(string $id, mixed $lock): void
+    {
+        if (!in_array($lock, [null, 'shared'], true)) {
+            throw new InvalidArgumentException(sprintf('The "lock" of the task "%s" must be "shared" or not set, got %s.', $id, get_debug_type($lock) . ' ' . var_export($lock, true)));
+        }
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $tasks
+     */
+    private function prepareSchedulerLock(ContainerBuilder $container, Definition $configLoader, array $tasks): void
+    {
+        $factoryId = null;
+        foreach ($configLoader->getMethodCalls() as [$method, $arguments]) {
+            if ($method === 'setWorkermanConfig') {
+                $factoryId = $arguments[0]['scheduler']['lock_factory'] ?? null;
+            }
+        }
+
+        if (is_string($factoryId) && $factoryId !== '') {
+            if (!$container->has($factoryId)) {
+                throw new InvalidArgumentException(sprintf('The service "%s" from "workerman.scheduler.lock_factory" does not exist.', $factoryId));
+            }
+
+            $container->setAlias('workerman.scheduler_lock_factory', new Alias($factoryId, true));
+
+            return;
+        }
+
+        foreach ($tasks as $id => $tag) {
+            if (($tag['lock'] ?? null) === 'shared') {
+                throw new InvalidArgumentException(sprintf('The task "%s" uses the lock "shared", so "workerman.scheduler.lock_factory" must be set.', $id));
+            }
+        }
     }
 
     private function invalidSchedule(string $id, mixed $schedule): InvalidArgumentException
@@ -208,6 +281,34 @@ final class WorkermanCompilerPass implements CompilerPassInterface
                 }
             }
         }
+    }
+
+    private function registerServiceWarmer(ContainerBuilder $container, Definition $configLoader): void
+    {
+        $ids = [];
+        foreach ($configLoader->getMethodCalls() as [$method, $arguments]) {
+            if ($method === 'setWorkermanConfig' && is_array($arguments[0]['warm'] ?? null)) {
+                $ids = $arguments[0]['warm'];
+            }
+        }
+
+        $services = [];
+        foreach ($ids as $id) {
+            if (!is_string($id) || !$container->has($id)) {
+                throw new InvalidArgumentException(sprintf('The service "%s" from "workerman.warm" does not exist.', is_scalar($id) ? $id : get_debug_type($id)));
+            }
+
+            $services[$id] = new Reference($id);
+        }
+
+        if ($services === []) {
+            return;
+        }
+
+        $container
+            ->register('workerman.service_warmer', ServiceWarmer::class)
+            ->setArguments([new ServiceLocatorArgument($services), array_keys($services)])
+            ->addTag('kernel.event_listener', ['event' => WorkerStartedEvent::class, 'method' => '__invoke', 'priority' => 1024]);
     }
 
     private function recordUsedEnvs(ContainerBuilder $container, Definition $configLoader): void

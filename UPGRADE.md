@@ -24,6 +24,268 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.37
+
+The changes about `.env` files and the cache of a build apply to a PHAR or BIN file only. Build the file again to get them.
+
+### With `ext-grpc`, each worker ends with `SIGKILL`
+
+This change applies only when the `grpc` extension is loaded.
+Before, a worker ended with `exit()`, and `grpc` could then hang or crash the process.
+Now the worker runs its `onWorkerStop` listeners, sends its open responses and runs its shutdown functions.
+Then it sends `SIGKILL` to itself.
+
+- Object destructors do not run in a worker. Move necessary work to a shutdown function or an `onWorkerStop` listener.
+- The master writes `exit with status 9` to the Workerman log for each worker that ends, also after a normal reload.
+  Change an alert that reads these lines.
+
+See [troubleshooting.md](docs/troubleshooting.md#grpc-extension-and-fork-safety).
+
+### A start that fails gives an exit code
+
+Before, `start` and `restart` exited with code 0 when the server could not listen.
+Now they exit with a code other than 0, also through `public/index.php`.
+`start` through `public/index.php` when the server already runs now exits with code 1.
+
+With `-d`, the command now waits until the master has started the workers, at most 30 seconds.
+
+Check the scripts that run `start` or `restart`.
+A supervisor with `Restart=on-failure` or `on-failure` now starts the server again after a failed start.
+See [A start that fails](docs/commands.md#a-start-that-fails).
+
+### Start checks the middlewares
+
+`start` and `restart` create each service of the `middlewares` lists one time, before the workers start.
+A constructor that throws stops the command. Before, the workers started again and again.
+
+A service that does not implement `MiddlewareInterface` now fails the build of the container.
+See [The check of the middlewares](docs/middlewares.md#the-check-of-the-middlewares).
+
+A middleware that connects to a service in its constructor now stops `start` when that service is down.
+Connect at the first request, or let the supervisor start the server again, for example with `Restart=on-failure` and `RestartSec=` in systemd, or `restart: on-failure` in Docker.
+See [A dependency that starts later](docs/deployment.md#a-dependency-that-starts-later).
+
+A worker that cannot boot now throws `WorkerStartException`. Its message hides passwords.
+`restart --zero-downtime` through `public/index.php` now needs `-d` and a running server.
+
+### In debug mode, `start` and `restart` replace the console process
+
+Before, the console process became the main process, and a reload could keep old code.
+Now `bin/console workerman:server start` and `restart` replace it with a new PHP process when debug is on.
+The process ID does not change. There is no change with debug off.
+
+- Your console script runs two times. Check code that must run only one time.
+- The server releases the `flock()` locks of the first run. They stay free until the script takes them again. Do not take another kind of lock in the script.
+- The first process does not run its shutdown functions or its destructors.
+
+See [The server process after a start with `bin/console`](docs/development.md#the-server-process-after-a-start-with-binconsole).
+
+### `.env` files next to a PHAR or BIN file are read
+
+Before, the file ignored a `.env` file in its runtime directory.
+Now it reads `.env`, `.env.local`, `.env.<APP_ENV>` and `.env.<APP_ENV>.local` there. Real environment variables win.
+
+Before you replace the file, look for these files in the runtime directory.
+Remove the values that you do not want. See [build-packaging.md](docs/build-packaging.md#environment-variables).
+
+The command stops when other users can change one of these files.
+For a command that `root` runs, `root` must own the files and each directory above them.
+See [who can own the files](docs/build-packaging.md#who-can-own-the-files).
+
+### A PHAR or BIN file does not read `.env` files again on a reload
+
+Before, a worker of a PHAR or BIN file in debug mode read the `.env` files again on a reload.
+Now it keeps the values from the start, also in debug mode.
+Restart the server after you change a `.env` file.
+
+### Each build of a PHAR or BIN file has its own cache
+
+The default cache moved from `var/cache/<environment>` to `var/cache/build-<id>/<environment>`.
+You can delete the old directory when the old server does not run.
+
+A new build starts with an empty cache. This includes a cache pool of your application that stores files in the cache directory.
+A tool that uses the path `var/cache/<environment>` needs the new path.
+
+### `WORKERMAN_RUNTIME_DIR` applies to each command
+
+This change applies only when you set `WORKERMAN_RUNTIME_DIR` without a PHAR or BIN file.
+Before, `start` wrote the PID file into that directory, but `status` and `stop` looked in the project directory.
+Now all commands use the runtime directory.
+
+Set the same value for the server and for each command, also during the upgrade.
+A command with a value that the server does not have does not find the server.
+
+### The config cache is in the cache directory of the kernel
+
+This change does not apply to a PHAR or BIN file.
+Before, `start` read the config cache from `<runtime dir>/var/cache/<environment>`.
+Now it reads it from `getCacheDir()` of your kernel, where the warm-up writes it.
+`APP_CACHE_DIR` stays the first choice.
+You see a difference only when your kernel overrides `getCacheDir()`, or when you set `WORKERMAN_RUNTIME_DIR`.
+You can delete an old `<runtime dir>/var/cache/<environment>/workerman` directory.
+
+### In debug mode, each start boots the kernel to build the config cache
+
+In debug mode, `start` and `restart` now build the config cache again each time, so they take longer.
+The user who starts the server must be able to write the cache directory.
+A kernel that cannot boot stops the start with an error.
+Before, the server could start with the old configuration.
+
+### Output of an HTTP worker goes to the log
+
+Before, text from `echo`, `var_dump()` or a PHP warning on the screen went to the terminal, or to `stdout_file` in daemon mode.
+Now an HTTP worker catches this text.
+
+- The worker writes one `[WARN]` line for each request with text to `log_file`, with at most 2000 bytes of the text.
+- In the foreground, this line also goes to the terminal.
+- In debug mode in the foreground, the terminal gets the text as it is, and `log_file` does not get it.
+- The workers keep two output buffers open, so `ob_get_level()` is 2 higher than before.
+
+**Migration:** if a tool reads this text from `stdout_file`, write it to `php://stderr` or use a logger.
+See [http-server.md](docs/http-server.md#output-of-the-application) ([#1331](https://github.com/crazy-goat/workerman-bundle/issues/1331)).
+
+### `exclude_patterns` that fail now stop the build
+
+`workerman:build:phar` now stops with an error that names the pattern and the path when PCRE cannot finish a match. Before, the build continued and put the file into the PHAR.
+
+The check for nested quantifiers now also refuses a pattern such as `(?<=x)(a+)+`.
+
+**Migration:** rewrite the pattern. See [build-packaging.md](docs/build-packaging.md#exclude_patterns-regex-defence-issue-334) ([#1110](https://github.com/crazy-goat/workerman-bundle/issues/1110)).
+
+### A graceful stop or reload closes idle connections
+
+Before, `stop -g`, `restart -g`, `reload -g` and a stop with `graceful_sigterm` waited for idle keep-alive connections.
+A connection stayed open until `keepalive_timeout`, or the master killed the worker.
+Now the server closes an idle keep-alive connection within 0.1 seconds.
+It closes a new connection that sends no data 1 second after the stop starts.
+A request that arrives after the close gets no answer, not a `503`.
+A TLS connection gets this second after its handshake ends.
+A response that the worker makes while it stops has `Connection: close`.
+A health check on an open connection can find it closed, and not get a `503`.
+See [connections at a graceful stop or reload](docs/deployment.md#connections-at-a-graceful-stop-or-reload).
+
+### A reload with `reuse_port` answers the queued connections
+
+On Linux, a worker with `reuse_port: true` now answers the connections in its queue before a reload ends it.
+At a plain reload, such a worker ends later than before. The master kills it after `stop_timeout`, as before.
+
+### Status file of a `pid_file` without the `.pid` suffix
+
+Before, the status file of such a `pid_file` was the PID file itself, so `status` removed the PID file.
+Now the status file is `<pid_file>.server-status`, and the connections file is `<pid_file>.server-status.connection`.
+A `pid_file` that ends with `.pid` keeps its paths.
+Stop the server before the upgrade and start it after the upgrade.
+
+If you ran `status` on the old release, `stop` can say that the server is not running.
+The server still runs, because the PID file is gone or does not hold the PID.
+To stop it, find the master and send it `SIGINT`:
+
+```bash
+ps -ef | grep 'WorkerMan: master process'
+kill -INT <pid>
+```
+
+Then start the server again.
+
+### Scheduled tasks under a directory that only `root` can change
+
+This applies when `root` starts the server with a `user`, and the `user` cannot write to the directory of `pid_file`.
+The task files are now in `workerman.scheduler` in that directory.
+
+Do a full `stop` and then `start` when you move `pid_file` to such a directory, or when you change the rights of its directory.
+Do not use `restart -d --zero-downtime` for this change. Otherwise, a task can run on the old and the new server.
+
+---
+
+## Upgrading to 0.35
+
+### File permissions of the files of the server
+
+The server no longer makes the PID, status, log and stdout files world-writable.
+A tool that writes to one of them as a different user now needs its own permission.
+
+A file from an earlier start can keep `root` as its owner.
+The server removes the write permission of other users, and it copies the file when the account that writes cannot open it.
+To get new files, stop the server and delete the old ones.
+
+When `root` starts the server and it cannot use the PID, log or stdout file, `start` and `restart` now stop with an error.
+The message names the file. See [security.md](docs/security.md#root-start-and-runtime-files).
+
+### New ETag values for static files
+
+The `ETag` of a static file now uses a hash of the file path that is keyed with `kernel.secret`.
+Each value changes once after the upgrade. A client that sends an old value downloads the file again.
+
+Do these checks:
+
+1. Set `APP_SECRET` (`framework.secret`) to a long random value in production.
+   The Symfony recipes for 7.2 and later leave `APP_SECRET` empty in `.env` and set it only for development.
+   With an empty secret, the hash has no key, so a client can test a guess of the path.
+2. Give all servers that serve the same files the same secret.
+3. After you change the secret, expect new `ETag` values.
+
+### The client address has no brackets
+
+Before, `REMOTE_ADDR` of an IPv6 client was `[2001:db8::1]`.
+An IPv4 client of a `[::]` listener was `[::ffff:192.0.2.1]`.
+Now the values are `2001:db8::1` and `192.0.2.1`.
+`$request->connection->getRemoteIp()` returns the same values.
+`getRemoteAddress()` of the connection returns `address:port` without brackets, as with `proxy_protocol`.
+A `proxy_protocol` header with an IPv4-mapped address also gives the plain IPv4 address.
+
+Check that each `trusted_proxies` entry covers only the proxies that you use.
+IPv6 and IPv4-mapped peers now match the same entries, so a broad range can match more clients than before.
+
+Check your application in these cases:
+
+- It removes the brackets itself. The code can stay.
+- A list or a log rule contains the old form, with brackets or with `::ffff:`. Write the plain address instead.
+- `trusted_proxies` contains an IPv6 proxy, `127.0.0.1` behind a `[::]` listener, or `REMOTE_ADDR`.
+  Before, Symfony did not trust such a peer. Now it does, and it reads the `X-Forwarded-*` headers of that peer.
+
+### Runtime files in a directory that another user can change
+
+This applies only when `root` starts the server.
+It applies to the PID, fingerprint, stdout, log and status files.
+When a user other than `root` can change the directory of one of these files, the server now writes it with the rights of that user.
+Before, it wrote the file with the rights of `root`.
+
+The usual layout, with `var/` owned by the `user` from the config, needs no change.
+On the first start:
+
+- The files get the owner of the account that writes them.
+- The server replaces a file that `root` made before, and that the account cannot write, with a copy.
+- A `var/run` or `var/log` directory that `root` owns inside a `var/` of the `user` gets that user as its owner.
+
+Check your deployment in these cases:
+
+- A runtime file is a symlink to a file that only `root` can write, and the `user` can change the directory.
+  The server removes the symlink, or stops with an error when `root` owns the symlink.
+- A parent of the directory has no `x` permission for the account. The server cannot write the file.
+- A symlink of another user leads to a directory that only `root` can change. Run `chown -h root:root` on the symlink.
+
+See [security.md](docs/security.md#root-start-and-runtime-files).
+
+### Doctrine transactions end with the request
+
+This applies to applications with `doctrine/doctrine-bundle`.
+The bundle now rolls back a transaction that an HTTP request left open, and writes a warning to the log.
+Before, the transaction stayed open for the next request of the same worker.
+
+An open connection also gets one short query before a request, at most every 30 seconds.
+
+To get the old behavior, turn the integration off:
+
+```yaml
+workerman:
+    integrations:
+        doctrine: false
+```
+
+See [docs/configuration.md#doctrine](docs/configuration.md#doctrine).
+
+---
+
 ## Upgrading to 0.34
 
 ### An unusable user or group stops the start
@@ -667,7 +929,7 @@ use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 | Before                          | After                                                |
 |---------------------------------|------------------------------------------------------|
 | `\InvalidArgumentException`     | `FileUploadValidationException`, `InvalidTriggerException`, `InvalidCronExpressionException`, `InvalidMiddlewareException`, `StaticFileMiddlewareException`, `MalformedRequestException`, `InvalidCacheWarmupTimeoutException` |
-| `\RuntimeException`             | `KernelCreationException`, `InvalidCacheDirectoryException`, `CacheWarmupException`, `SfxExtractionException`, `UnsupportedListenSchemeException`, `InvalidStaticRootException`  |
+| `\RuntimeException`             | `KernelCreationException`, `InvalidCacheDirectoryException`, `CacheWarmupException`, `SfxExtractionException`, `UnsupportedListenSchemeException`, `InvalidStaticRootException`, `UnusableRuntimePathException`  |
 | `\LogicException`               | `InvalidCronExpressionException` (extends `\InvalidArgumentException`) |
 
 **Exception hierarchy:**
@@ -683,18 +945,22 @@ WorkermanExceptionInterface
 │   │   ├── ServerNotRunningException
 │   │   ├── ServerStopFailedException
 │   │   ├── UnixSocketException
-│   │   └── ProxyProtocolException
+│   │   ├── ProxyProtocolException
+│   │   ├── ZeroDowntimeRestartException
+│   │   └── WorkerStartException
 │   ├── KernelException
 │   │   ├── KernelCreationException
 │   │   ├── InvalidCacheDirectoryException
 │   │   ├── CacheWarmupException
-│   │   └── InvalidStaticRootException
+│   │   ├── InvalidStaticRootException
+│   │   └── UnusableRuntimePathException
 │   └── UnsupportedListenSchemeException
 ├── SfxExtractionException (extends \RuntimeException)
 ├── ValidationException (extends \InvalidArgumentException)
 │   ├── FileUploadValidationException
 │   ├── InvalidCacheWarmupTimeoutException
 │   ├── InvalidRunOverrideException
+│   ├── InvalidMessengerConfigException
 │   └── InvalidEventLoopException
 ├── SchedulerException (extends \InvalidArgumentException)
 │   ├── InvalidTriggerException

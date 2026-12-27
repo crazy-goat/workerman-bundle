@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Util;
 
+use CrazyGoat\WorkermanBundle\PharHelper;
+use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use Symfony\Component\Dotenv\Dotenv;
 use Symfony\Component\Dotenv\Exception\FormatException;
 use Symfony\Component\Dotenv\Exception\PathException;
-use Workerman\Worker;
 
 /**
  * @internal
@@ -27,7 +28,7 @@ final class DotenvReloader
 
     public static function reload(string $projectDir): void
     {
-        if (!isset($_SERVER['SYMFONY_DOTENV_VARS']) || !class_exists(Dotenv::class)) {
+        if (PharHelper::isPhar() || !isset($_SERVER['SYMFONY_DOTENV_VARS']) || !class_exists(Dotenv::class)) {
             return;
         }
 
@@ -46,7 +47,7 @@ final class DotenvReloader
             }
         } catch (\Throwable $e) {
             self::restore(...$before);
-            Worker::log('Cannot read the dotenv files again, so the worker keeps the old env values: ' . self::describe($e));
+            MasterWorker::log('Cannot read the dotenv files again, so the worker keeps the old env values: ' . self::describe($e));
         }
 
         foreach ($fixed as $name => $value) {

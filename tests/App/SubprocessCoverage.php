@@ -13,6 +13,8 @@ final class SubprocessCoverage
 {
     private static bool $started = false;
 
+    private static ?\Closure $write = null;
+
     public static function start(): void
     {
         if (self::$started) {
@@ -35,7 +37,7 @@ final class SubprocessCoverage
         self::$started = true;
         $coverage->start('subprocess-' . \getmypid());
 
-        \register_shutdown_function(static function () use ($coverage, $directory): void {
+        self::$write = static function () use ($coverage, $directory): void {
             if (!\is_dir($directory) && !@\mkdir($directory, 0700, true) && !\is_dir($directory)) {
                 return;
             }
@@ -48,6 +50,17 @@ final class SubprocessCoverage
                 @\chmod($target, 0600);
             } catch (\Throwable) {
             }
-        });
+        };
+
+        \register_shutdown_function(self::write(...));
+    }
+
+    public static function write(): void
+    {
+        $write = self::$write;
+        self::$write = null;
+        if ($write instanceof \Closure) {
+            $write();
+        }
     }
 }

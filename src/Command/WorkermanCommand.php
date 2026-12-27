@@ -5,15 +5,20 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Command;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
+use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 use CrazyGoat\WorkermanBundle\Exception\WorkermanExceptionInterface;
+use CrazyGoat\WorkermanBundle\Exception\ZeroDowntimeRestartException;
 use CrazyGoat\WorkermanBundle\RunOverrides;
 use CrazyGoat\WorkermanBundle\ServerManager;
+use Symfony\Bundle\FrameworkBundle\Console\Application as FrameworkConsole;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Exception\ExceptionInterface as ConsoleException;
+use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -44,6 +49,9 @@ final class WorkermanCommand extends Command
             ->addOption('processes', null, InputOption::VALUE_REQUIRED, 'Number of worker processes of one server for this run (start, restart)')
             ->addOption('max-requests', null, InputOption::VALUE_REQUIRED, 'Reload a worker after this many requests, for this run (start, restart)')
             ->addOption('server', null, InputOption::VALUE_REQUIRED, 'Name of the server that --listen and --processes change')
+            ->addOption('zero-downtime', null, InputOption::VALUE_NONE, 'Restart a daemon with "reuse_port" and keep answering (restart -d, Linux)')
+            ->addOption('ready-timeout', null, InputOption::VALUE_REQUIRED, 'Seconds --zero-downtime waits for the new workers', '30')
+            ->addOption('format', null, InputOption::VALUE_REQUIRED, 'Output format of status: text or json', 'text', ['text', 'json'])
         ;
     }
 
@@ -67,12 +75,30 @@ final class WorkermanCommand extends Command
             return Command::FAILURE;
         }
 
+        $format = $input->getOption('format');
+        if ($format !== 'text' && ($format !== 'json' || $serverAction !== ServerAction::STATUS)) {
+            $io->error('The option --format takes "text" or "json", and "json" works only with status.');
+
+            return Command::FAILURE;
+        }
+
+        if ($format === 'json') {
+            return $this->handleJsonStatus($output);
+        }
+
         $daemon = (bool) $input->getOption('daemon');
         $graceful = (bool) $input->getOption('grace');
         $overrides = $this->createRunOverrides($input);
 
         if ($overrides instanceof RunOverrides && !\in_array($serverAction, [ServerAction::START, ServerAction::RESTART], true)) {
             $io->error(\sprintf('The options --listen, --processes, --max-requests and --server work only with start and restart, not with %s.', $serverAction->value));
+
+            return Command::FAILURE;
+        }
+
+        $zeroDowntime = (bool) $input->getOption('zero-downtime');
+        if ($zeroDowntime && $serverAction !== ServerAction::RESTART) {
+            $io->error(\sprintf('The option --zero-downtime works only with restart, not with %s.', $serverAction->value));
 
             return Command::FAILURE;
         }
@@ -86,6 +112,10 @@ final class WorkermanCommand extends Command
         }
 
         try {
+            if ($zeroDowntime) {
+                return $this->handleZeroDowntimeRestart($io, $daemon, $overrides, $input->getOption('ready-timeout'));
+            }
+
             return match ($serverAction) {
                 ServerAction::START => $this->handleStart($io, $daemon, $graceful, $overrides),
                 ServerAction::STOP => $this->handleStop($io, $graceful),
@@ -94,8 +124,8 @@ final class WorkermanCommand extends Command
                 ServerAction::STATUS => $this->handleOutput($io, $this->serverManager->getStatus(), 'No status data available.'),
                 ServerAction::CONNECTIONS => $this->handleOutput($io, $this->serverManager->getConnections(), 'No connection data available.'),
             };
-        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidEventLoopException $e) {
-            $io->error($e->getMessage());
+        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidEventLoopException | InvalidMiddlewareException | ZeroDowntimeRestartException $e) {
+            ($startsWorkers ? $io->getErrorStyle() : $io)->error($e->getMessage());
 
             return Command::FAILURE;
         } catch (InvalidConfigurationException | WorkermanExceptionInterface | \InvalidArgumentException $e) {
@@ -103,7 +133,7 @@ final class WorkermanCommand extends Command
                 throw $e;
             }
 
-            $io->error($e->getMessage());
+            ($startsWorkers ? $io->getErrorStyle() : $io)->error($e->getMessage());
 
             return Command::FAILURE;
         }
@@ -148,7 +178,7 @@ final class WorkermanCommand extends Command
     {
         $io->text('Workerman is starting...');
 
-        return $this->serverManager->start($daemon, $graceful, $overrides);
+        return $this->serverManager->start($daemon, $graceful, $overrides, $this->getFrameworkConsole());
     }
 
     private function handleStop(SymfonyStyle $io, bool $graceful): int
@@ -170,11 +200,55 @@ final class WorkermanCommand extends Command
             $io->text(\sprintf('Workerman is %s...', $graceful ? 'gracefully restarting' : 'restarting'));
         }
 
-        $result = $this->serverManager->restart($daemon, $graceful, $overrides);
+        $result = $this->serverManager->restart($daemon, $graceful, $overrides, $this->getFrameworkConsole());
 
-        $io->text('Workerman restarted.');
+        if ($result === Command::SUCCESS) {
+            $io->text('Workerman restarted.');
+        }
 
         return $result;
+    }
+
+    private function getFrameworkConsole(): ?FrameworkConsole
+    {
+        $application = $this->getApplication();
+        if (!$application instanceof FrameworkConsole) {
+            return null;
+        }
+
+        $input = new ArgvInput();
+
+        try {
+            $input->bind($application->getDefinition());
+        } catch (ConsoleException) {
+        }
+
+        try {
+            $command = $application->find((string) $input->getFirstArgument());
+        } catch (ConsoleException) {
+            return null;
+        }
+
+        return $command->getName() === $this->getName() ? $application : null;
+    }
+
+    /**
+     * @throws ZeroDowntimeRestartException
+     */
+    private function handleZeroDowntimeRestart(SymfonyStyle $io, bool $daemon, ?RunOverrides $overrides, mixed $readyTimeout): int
+    {
+        $seconds = \filter_var($readyTimeout, \FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($seconds === false) {
+            $io->error('The option --ready-timeout must be a positive integer.');
+
+            return Command::FAILURE;
+        }
+
+        $io->text('Workerman is restarting without downtime...');
+        $this->serverManager->restartWithoutDowntime($daemon, $overrides, $seconds, $io->warning(...));
+        $io->success('Workerman restarted.');
+
+        return Command::SUCCESS;
     }
 
     private function handleReload(SymfonyStyle $io, bool $graceful): int
@@ -184,6 +258,14 @@ final class WorkermanCommand extends Command
         $io->success(\sprintf('Workerman %s signal sent.', $graceful ? 'graceful reload' : 'reload'));
 
         return Command::SUCCESS;
+    }
+
+    private function handleJsonStatus(OutputInterface $output): int
+    {
+        $report = $this->serverManager->getStatusReport();
+        $output->writeln($report->toJson(), OutputInterface::OUTPUT_RAW | OutputInterface::VERBOSITY_QUIET);
+
+        return $report->state->exitCode();
     }
 
     private function handleOutput(SymfonyStyle $io, ?string $content, string $emptyMessage): int

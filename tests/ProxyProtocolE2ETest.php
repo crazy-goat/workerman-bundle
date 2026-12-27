@@ -66,6 +66,7 @@ final class ProxyProtocolE2ETest extends TestCase
     {
         yield 'v1 TCP4' => [self::V1, '203.0.113.7', 51234];
         yield 'v1 TCP6' => ["PROXY TCP6 2001:DB8:0:0:0:0:0:7 ::1 65535 80\r\n", '2001:db8::7', 65535];
+        yield 'v1 TCP6 with a mapped IPv4 client' => ["PROXY TCP6 ::ffff:203.0.113.9 ::1 5000 80\r\n", '203.0.113.9', 5000];
         yield 'v2 IPv4' => [self::v2(0x21, 0x11, \inet_pton('203.0.113.8') . \inet_pton('10.0.0.1') . \pack('nn', 4000, 80)), '203.0.113.8', 4000];
         yield 'v2 IPv6 with a TLV' => [self::v2(0x21, 0x21, \inet_pton('2001:db8::8') . \inet_pton('::1') . \pack('nn', 4001, 80) . "\x04\x00\x01x"), '2001:db8::8', 4001];
     }
@@ -302,6 +303,35 @@ final class ProxyProtocolE2ETest extends TestCase
         self::assertSame('203.0.113.7', $this->whoami($client)['address']);
     }
 
+    /**
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function ipv6Peers(): iterable
+    {
+        yield 'IPv6 listener, option off' => ['[::1]', '[::1]', '::1'];
+        yield 'IPv6 peer of a dual-stack listener' => ['[::]', '[::1]', '::1'];
+        yield 'IPv4 peer of a dual-stack listener' => ['[::]', '127.0.0.1', '127.0.0.1'];
+    }
+
+    #[DataProvider('ipv6Peers')]
+    public function testThePeerAddressHasNoBracketsAndNoMappedForm(string $host, string $peer, string $expected): void
+    {
+        if (@\stream_socket_server('tcp://[::1]:0') === false) {
+            self::markTestSkipped('IPv6 is not available.');
+        }
+        $this->start(host: $host, enabled: '0');
+        $this->address = 'tcp://' . $peer . \substr($this->address, (int) \strrpos($this->address, ':'));
+
+        $client = $this->connect();
+        $this->write($client, "GET /ip HTTP/1.1\r\nHost: localhost\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n");
+        $answer = $this->ip($client);
+
+        self::assertSame($expected, $answer['address']);
+        self::assertSame($expected, $answer['connection']);
+        self::assertSame('203.0.113.9', $answer['client']);
+        self::assertSame((int) \substr((string) \strrchr((string) \stream_socket_get_name($client, false), ':'), 1), $answer['port']);
+    }
+
     public function testWithTheOptionOffTheHeaderIsABadRequest(): void
     {
         $this->start(enabled: '0');
@@ -341,7 +371,7 @@ final class ProxyProtocolE2ETest extends TestCase
         self::assertIsResource($probe);
         $port = (int) \substr((string) \strrchr((string) \stream_socket_get_name($probe, false), ':'), 1);
         \fclose($probe);
-        $this->address = 'tcp://127.0.0.1:' . $port;
+        $this->address = 'tcp://' . ($host === '[::]' ? '127.0.0.1' : $host) . ':' . $port;
 
         $output = ['file', $this->dir . '/server.log', 'a'];
         $server = \proc_open(
@@ -413,6 +443,18 @@ final class ProxyProtocolE2ETest extends TestCase
     private function write($client, string $bytes): void
     {
         @\fwrite($client, $bytes);
+    }
+
+    /**
+     * @param resource $client
+     * @return array{address: string, port: int, connection: string, client: string}
+     */
+    private function ip($client): array
+    {
+        \preg_match('/\{[^}]*\}/', $this->readUntil($client, '/\{[^}]*\}/'), $matches);
+
+        /** @var array{address: string, port: int, connection: string, client: string} */
+        return \json_decode($matches[0] ?? '', true, 512, \JSON_THROW_ON_ERROR);
     }
 
     /**

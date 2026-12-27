@@ -7,6 +7,120 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-27
+
+### Changed
+
+- **Breaking**: a PHAR or BIN file no longer reads the `.env` files again on a reload, also in debug mode. Restart the server. See [UPGRADE.md](UPGRADE.md#a-phar-or-bin-file-does-not-read-env-files-again-on-a-reload) (#1327)
+- **Breaking**: `start` and `restart` now exit with a code other than 0 when the server does not start. With `-d`, the command waits until the master has started the workers. See [UPGRADE.md](UPGRADE.md#a-start-that-fails-gives-an-exit-code) (#1258)
+- **Breaking**: `start` and `restart` now create each middleware one time before the workers start, and stop when one fails. See [UPGRADE.md](UPGRADE.md#start-checks-the-middlewares) (#1254)
+
+### Fixed
+
+- **Breaking**: in debug mode, a reload after `bin/console workerman:server start` or `restart` now loads new code, configuration and env values. The command replaces itself with a new process, which does not boot the kernel. See [UPGRADE.md](UPGRADE.md#in-debug-mode-start-and-restart-replace-the-console-process) (#1263)
+- **Breaking**: with `ext-grpc`, HTTP, scheduler, supervisor and Messenger workers no longer hang or crash when they end, for example after an exception, `max_requests`, `reload` or `stop`. They now end with `SIGKILL` after their shutdown functions. See [UPGRADE.md](UPGRADE.md#with-ext-grpc-each-worker-ends-with-sigkill) (#1306) (#1265)
+- `StaticFilesMiddleware` now serves a pre-compressed file when the plain file passed `$allowedExtensions`. `br` and `gz` are not necessary in the list (#1231)
+- **Breaking**: with a `pid_file` without the `.pid` suffix, `status` and `connections` no longer delete the PID file. The status file is now `<pid_file>.server-status`, see [UPGRADE.md](UPGRADE.md#status-file-of-a-pid_file-without-the-pid-suffix) (#1311)
+- Scheduled tasks now run when `root` starts the server with a `user` and only `root` can write to the directory of `pid_file`. The task files are then in its subdirectory `workerman.scheduler` (#1325)
+- `root` closes an existing `workerman.scheduler` or `restart` directory to other users (mode `0700`). `start` writes a `[WARN]` line when scheduled tasks cannot run because of the rights of the directory (#1325)
+- A PHAR or BIN file now reads the `.env` files in its runtime directory. Real environment variables win. The command refuses a file that other users can change, and a file cannot set the runtime paths or the safety switches. See [build-packaging.md](docs/build-packaging.md#environment-variables) and [UPGRADE.md](UPGRADE.md#env-files-next-to-a-phar-or-bin-file-are-read) (#1327)
+- `status`, `stop`, `reload`, `restart` and `connections` now find a server that runs from a PHAR with the default `pid_file` and `getProjectDir()` (#1328)
+- `APP_DEBUG=false` no longer turns debug on in a PHAR or BIN file (#1329)
+- A new PHAR or BIN file in the same directory no longer uses the cache of the old one. See [UPGRADE.md](UPGRADE.md#each-build-of-a-phar-or-bin-file-has-its-own-cache) (#1330)
+- With `WORKERMAN_RUNTIME_DIR` and no PHAR, `status`, `stop` and the other commands now use the same PID file as `start`. See [UPGRADE.md](UPGRADE.md#workerman_runtime_dir-applies-to-each-command) (#1328)
+- A large file is no longer cut when the client uses HTTP/1.0 or sends `Connection: close`, or when the worker drains. The server closes the connection after the last byte. A range of 2 MB or more no longer leaves the connection marked as busy (#1112)
+- A `204` or `304` response of the application no longer gets a `Content-Length: 0` and the default `Content-Type` (#1279)
+- `CompressionMiddleware` now finds an entity tag with a comma in `If-None-Match` (#1279)
+- The server now starts when the kernel overrides `getCacheDir()` and `APP_CACHE_DIR` is not set. The config cache is read from the cache directory of the kernel. See [UPGRADE.md](UPGRADE.md#the-config-cache-is-in-the-cache-directory-of-the-kernel) (#1264)
+- In debug mode, the first `start` after a change in a PHP config file, an imported file or an `#[AsTask]` attribute now uses the new configuration. See [UPGRADE.md](UPGRADE.md#in-debug-mode-each-start-boots-the-kernel-to-build-the-config-cache) (#1257)
+- In debug mode, a change of a task, a process or a Messenger transport outside `workerman.yaml` now applies at the next `start` (#1295)
+- **Breaking**: output of the application in an HTTP worker no longer breaks later native sessions of the worker. The server catches the output and logs it instead. This does not work when code closes all output buffers and then writes text. The server then logs a warning and replaces the worker. See [UPGRADE.md](UPGRADE.md#output-of-an-http-worker-goes-to-the-log) (#1331)
+- One `echo` or PHP warning on the screen no longer switches Early Hints off for the rest of the worker life (#1297)
+- `start` and `restart` print the reason on STDERR when the server cannot listen, also with `-d`. `restart` no longer prints `Workerman restarted.` after a failure (#1258)
+- The port check before the start now also checks `https://` servers (#1258)
+- `restart --zero-downtime` through `public/index.php` no longer stops the server without `-d`, and no longer starts one when no server runs (#1258)
+- The messages about a failed start of a worker hide passwords (#1254)
+- An HTTP worker that cannot start now waits longer before each new try, also with `restart.delay: 0`. It recovers when the cause is gone (#1254)
+- A service in `middlewares` that does not implement `MiddlewareInterface` now fails the build of the container (#1254)
+- The scheduler log names a wrong cron expression or a missing `dragonmantank/cron-expression`, not `Invalid interval` (#1332)
+- A graceful stop or reload no longer waits for idle keep-alive connections. A busy client gets `Connection: close` and moves to another worker. See [UPGRADE.md](UPGRADE.md#a-graceful-stop-or-reload-closes-idle-connections) (#1267)
+- A reload with `reuse_port: true` on Linux now answers the connections that wait in the queue of the old worker, also for `max_requests` and the other reload strategies. See [UPGRADE.md](UPGRADE.md#a-reload-with-reuse_port-answers-the-queued-connections) (#1322)
+
+### Security
+
+- `StaticFilesMiddleware` now checks a cached path again before each answer, so the symlink rules also apply to a cached file (#1109)
+- With `$followSymlinks: true`, the target of a pre-compressed file that is a symlink must now pass the list of blocked files and `$allowedExtensions` (#1109)
+- **Breaking**: `workerman:build:phar` now stops when an `exclude_patterns` entry fails with a PCRE error, for example at the backtrack limit. Before, the file went into the PHAR. The check for nested quantifiers now also reads the groups after `(?<=` and `(?<!`. See [UPGRADE.md](UPGRADE.md#exclude_patterns-that-fail-now-stop-the-build) (#1110)
+
+## [0.36.0] - 2026-12-26
+
+### Added
+
+- New page [migration-from-php-fpm.md](docs/migration-from-php-fpm.md): what changes for an application that moves from php-fpm (#892)
+- New page [exceptions.md](docs/exceptions.md) lists every exception type of the bundle, when it is thrown and what you do (#894)
+
+### Changed
+
+- [build-packaging.md](docs/build-packaging.md#runtime-environment) has a new section about the directories, environment variables and cache of a PHAR or BIN file. The `build` keys are now in [configuration.md](docs/configuration.md#build) (#893)
+- The README is short and links to the full [documentation index](docs/README.md). The comparison with the upstream bundle is now in [fork-differences.md](docs/fork-differences.md) (#895)
+- The user documentation has shorter and clearer sentences (#897)
+
+### Fixed
+
+- The docs no longer say that a PHAR or BIN file reads a `.env` file next to it, or that `APP_CACHE_DIR` and `APP_LOG_DIR` have no effect there (#893)
+
+### Internal
+
+- The CHANGELOG has an `### Internal` subheading for changes that users do not notice. `bin/check-changelog.php` fails when it is not the last subheading of a version (#896)
+- `ExceptionsDocTest` keeps [exceptions.md](docs/exceptions.md) in step with `src/Exception` (#894)
+- `composer lint` warns about sentences over 25 words in the user pages. The warning never fails lint (#897)
+- `DocsIndexTest` fails when a page in `docs/` is missing from the documentation index (#895)
+
+## [0.35.0] - 2026-12-26
+
+### Added
+
+- **Breaking**: on by default with `doctrine/doctrine-bundle`: HTTP workers now roll back a transaction that a request left open and close a dead database connection before a request. The new option `integrations.doctrine` sets the check interval or turns this off. See [configuration.md](docs/configuration.md#doctrine) and [UPGRADE.md](UPGRADE.md#doctrine-transactions-end-with-the-request) (#918)
+- On by default with `sentry/sentry-symfony`: each HTTP request has its own Sentry scope, also for Workerman middlewares, and a worker that stops flushes the client. The new option `integrations.sentry` turns this off. See [configuration.md](docs/configuration.md#sentry) (#1000)
+- HTTP workers now send `WorkerStartedEvent` after the kernel boots and `WorkerStoppingEvent` when they stop. A listener that throws is logged and the worker continues. See [events.md](docs/events.md#http-worker-events) (#920)
+- The `warm` option lists services that each HTTP worker builds when it starts, before the first request. Private services work too. A service that throws is logged, and an unknown ID stops the container build. See [configuration.md](docs/configuration.md#warm) (#1009)
+- The new `workerman.messenger` list runs Symfony Messenger consumers in their own processes, next to the HTTP server, also for `scheduler_default`. Each process runs `messenger:consume`, so retries, the failure transport and the service reset work. `symfony/messenger` stays optional. See [messenger.md](docs/messenger.md) (#995)
+- New option `log_file_max_size`: the size at which Workerman cuts `log_file` and deletes the older half. `0` never cuts the file, for use with logrotate. Without the option, the limit stays 10 MB. See [configuration.md](docs/configuration.md#log-file-size) (#1005)
+- New command `workerman:debug:state`, only in debug mode: it lists the shared services that write their own properties after the construction and are not reset between requests. The list contains hints and is not complete. See [commands.md](docs/commands.md#workermandebugstate) (#1006)
+- `start` and `restart` now write a warning to the log when a cache pool uses `cache.adapter.apcu` and the loaded `apcu` extension is off for CLI. The docs show how to [share data between workers](docs/troubleshooting.md#share-data-between-workers) with APCu (#1012)
+- An interval task can run one time right after the scheduler starts, with `immediate: true` in `#[AsTask]` or in the `workerman.task` tag. A crash of the scheduler does not repeat the run before one interval is over. See [scheduler.md](docs/scheduler.md#run-right-after-the-start) (#1001)
+- A task with `lock: 'shared'` runs on one replica only, with a `symfony/lock` factory from `workerman.scheduler.lock_factory`. See [scheduler.md](docs/scheduler.md#more-than-one-replica) (#998)
+- `workerman.scheduler.enabled` and `workerman.processes.enabled` turn the scheduler or the supervised processes off on a replica (#998)
+- New `async` option for `#[AsProcess]` and the `workerman.process` tag. The method gets the `Worker`, sets up timers or connections and returns, and the event loop keeps the process alive. An exception in a timer or connection callback dispatches `ProcessErrorEvent` and the process starts again (the restart delay is off by default), and a stop or reload closes the connections and removes the timers. See [supervisor.md](docs/supervisor.md#processes-on-the-event-loop) (#1003)
+- New server option `health_check`: a path that answers `GET` and `HEAD` with 200, or with 503 while the worker stops, without the application. Off by default. See [health-check.md](docs/health-check.md) (#921)
+- New server option `access_log`: one line for each request with time, client address, method, path, status, body bytes and milliseconds. No query string and no header values. Off by default. See [access-log.md](docs/access-log.md) (#924)
+- New server option `max_execution_time`: a request that takes longer gets `503` (or a closed connection), one log line and a new worker. Off by default. A blocking socket read, `curl_exec()`, a SQLite lock wait or a similar call is stopped only after it returns. If it then throws, the worker stops when the request ends. An expiry counts for `restart.delay`. See [configuration.md](docs/configuration.md#max-execution-time) (#919)
+- New reload strategies `ttl` (with `jitter`) and `idle_ttl` restart HTTP workers after a time, never during a request. Both are off by default. See [reload-strategies.md](docs/reload-strategies.md#ttl) (#1008)
+- `workerman:server status --format=json` prints the status as one JSON document with stable keys. The exit code is 0 when the server runs, 3 when it does not run and 1 on an error. A worker that gives no answer is in the list with `answered: false`. See [commands.md](docs/commands.md#status-as-json) (#922)
+- On by default with `open-telemetry/sdk`: the bundle sends the last spans before an HTTP worker, a scheduler, a scheduler task, a supervised process or a Messenger consumer ends. Without a tracer provider nothing changes. With a slow collector, a stop can take up to `stop_timeout` seconds longer, and then the process is killed with `SIGALRM`. A scheduler task can send a span of the scheduler again. The new option `integrations.opentelemetry` turns this off. See [opentelemetry.md](docs/opentelemetry.md) (#1014)
+- `workerman:server restart -d --zero-downtime` starts the new server next to the old one and stops the old one only when the new HTTP workers listen. It works on Linux, for daemons with `reuse_port: true`. See [deployment.md](docs/deployment.md#restart-without-downtime) (#997)
+
+### Changed
+
+- An HTTP worker now shuts the kernel down when it stops or reloads, so the `shutdown()` method of each bundle runs (#920)
+
+### Fixed
+
+- `docs/troubleshooting.md` now names the right reset interface, `Symfony\Contracts\Service\ResetInterface` (#1006)
+- Two runs of a scheduled task could overlap when a run that ended deleted the task PID file at the same moment (#1230)
+- The scheduler could block the first run of a task with its own lock, and the run was skipped (#1230)
+
+### Security
+
+- `start` and `restart` now stop with an error when root starts the server and it cannot use the PID, log or stdout file. (#1323)
+- In daemon mode, the PID, status, log and stdout files are no longer world-writable. (#1323)
+- The documentation now says when an application can trust the `X-Sendfile-Type` request header, and the proxy examples remove this header of the client. Check your proxy if your application calls `BinaryFileResponse::trustXSendfileTypeHeader()`. (#1323)
+- The `ETag` of a static file uses a hash of the file path that is keyed with `kernel.secret`. All `ETag` values change once, so clients download each cached file again. (#1323)
+- The answer to a `HEAD` request never has a body now, also when a middleware returns one or an exception stops the request. (#1323)
+- A client that sends many requests at once now gets one complete response for each request, in order. A client that does not read the responses can be disconnected. See [pipelining](docs/http-server.md#pipelining). (#1323)
+- **Breaking**: `REMOTE_ADDR` of an IPv6 client has no brackets now, and an IPv4 client of an IPv6 listener has its IPv4 address. The same applies to `$request->connection->getRemoteIp()`. See [UPGRADE.md](UPGRADE.md#the-client-address-has-no-brackets) (#1323)
+- When root starts the server and another user can change the directory of the PID, fingerprint, stdout, log or status file, the server now writes the file with the rights of that user. Ownership of these files can change. See [UPGRADE.md](UPGRADE.md#runtime-files-in-a-directory-that-another-user-can-change) (#1323)
+
 ## [0.34.0] - 2026-12-26
 
 ### Changed

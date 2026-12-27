@@ -11,7 +11,8 @@ The config keys are in the [configuration reference](configuration.md#servers).
 `listen` is required.
 A server without `listen` does not start.
 Use `http://` or `https://`, for example `http://0.0.0.0:80`.
-WebSocket listeners (`ws://`, `wss://`) are not supported yet and are rejected at startup. The spike and decision are in [WebSocket support](websocket.md).
+The server does not support WebSocket listeners (`ws://`, `wss://`) yet. It rejects them at start.
+The reasons are in [WebSocket support](websocket.md).
 
 For `https://` you also need `local_cert` and `local_pk`.
 The bundle checks both files before the start.
@@ -73,6 +74,7 @@ The 400 error is only written to the debug log, so that nobody can fill the log.
 | `servers[].body_size_cap` | The maximum size of one request for this server. It replaces `max_package_size`. |
 | `connection_timeout` | The maximum time to wait for a complete request. The default is 120 seconds. |
 | `keepalive_timeout` | The maximum time that an idle keep-alive connection stays open. The default is 30 seconds. |
+| `servers[].max_execution_time` | The maximum time for one request. It is off by default. See [Max execution time](configuration.md#max-execution-time). |
 
 Read the defaults in the [configuration reference](configuration.md#top-level-keys).
 Read why they matter in [Connection timeouts](security.md#connection-timeouts-slowloris-protection) and [body_size_cap](security.md#body_size_cap-per-server).
@@ -86,6 +88,10 @@ The server closes the connection after the response when:
 - the request has the header `Connection: close`.
 
 The response then has the header `Connection: close`.
+A file of 2 MB or more is sent in parts. The server closes the connection after the last part.
+After a file of any size, it first ends its side of the connection.
+For 1 second it then reads and discards what the client still sends.
+The timeouts still close a connection when the client does not read.
 
 A timer looks at all connections.
 It runs every quarter of the shortest timeout that is not `0`, but not more than once per second.
@@ -152,6 +158,18 @@ With `reuse_port: true`, each worker has its own socket, and Linux gives each ne
 A full worker does not change that choice.
 A client that Linux gave to a full worker waits for that worker, also when other workers are free.
 Do not use `max_connections` together with `reuse_port: true`, unless such a wait is acceptable.
+
+Each socket has its own queue of new connections.
+On Linux, a worker answers the connections in its queue before a `reload` or a reload strategy ends it.
+These responses have `Connection: close`.
+Some connections can still be reset:
+
+- A connection that completes between the last check of the queue and the close of the socket.
+- All connections in the queue when `max_execution_time` stops the worker, or when the worker crashes.
+- A request that does not end within `stop_timeout` at a plain `reload`, or at a reload by a strategy.
+
+`net.ipv4.tcp_migrate_req=1` (Linux 5.14 or newer) lets Linux move such a connection to another worker.
+We did not measure this for a reload.
 
 ### Keep-alive and timeouts
 
@@ -259,10 +277,11 @@ workerman:
 
 The default of Workerman is 1048576 (1 MB).
 You can only raise it.
-The server refuses a lower value, because a stream or a pipelined response then fails earlier.
+The server refuses a lower value, because a stream then fails earlier.
 
 - The limit does not cut a normal response, also when the response is larger.
 - A big file waits until the buffer is empty, and then continues.
+- The server reads the next request of a connection after it has sent the last response. So a client that sends many requests at once (pipelining) gets each response, in order. See [pipelining](#pipelining).
 - A [`StreamedResponse`](#files-and-streamed-responses) cannot wait. When the buffer is full, the server closes the connection and logs a warning. A higher value gives a slow client more time.
 
 A higher value uses more memory for each slow client.
@@ -271,6 +290,27 @@ A worker can run out of `memory_limit` with a very high value and many slow clie
 The server sets the value before it starts the workers.
 It applies to all connections of the server processes, also to connections that your code opens with Workerman.
 If your application sets `TcpConnection::$defaultMaxSendBufferSize` in a worker, its value wins.
+
+### Pipelining
+
+A client can send more requests before it has the first response.
+While the send buffer holds data, the server does not read from the connection.
+So such a client must read the responses while it sends.
+
+A client that sends a large amount of requests and reads only after that can stall:
+
+1. The buffers of the operating system fill up, and the client cannot send more.
+2. The client does not read, so the server cannot send.
+3. After [`connection_timeout`](#limits-and-timeouts) without progress, the server closes the connection. See [keep-alive](#keep-alive).
+
+The server does not use more memory while it waits.
+
+A client that reads slowly and sends without end can fill the receive buffer of the connection.
+When this buffer is larger than `max_package_size` (or `body_size_cap`), the server ends the connection after the current response.
+The client gets no response for the remaining requests, and must send them again.
+
+If your code calls `pauseRecv()` on the connection while it handles a request, the server does not resume the connection for you.
+Call `resumeRecv()` after the response is sent, for example in `onBufferDrain`.
 
 ## PROXY protocol
 
@@ -391,6 +431,61 @@ The listener applies to all servers of the application. If another server takes 
 - A very wide range (for example `0.0.0.0/0`, `::/0` or `::ffff:0.0.0.0/96`) is allowed, but each client in it can then choose its address. `start` and `restart` write a warning to the log file.
 - A version 2 header can have at most 4096 bytes after its first 16 bytes. The bundle skips the TLV fields, and does not check their checksum.
 
+## Output of the application
+
+An HTTP worker catches the text that your code writes to the PHP output.
+This includes `echo`, `print`, `var_dump()` and the warnings that PHP shows with `display_errors`.
+The client does not get the text.
+Make each response with a `Response` object.
+
+The worker writes one `[WARN]` line for each request with output:
+
+```
+[WARN] Server "web": 6 bytes of application output during GET /cart were not sent to the client: hello\n
+```
+
+Where the text goes:
+
+| Start mode | Debug mode of the kernel | Result |
+|------------|--------------------------|--------|
+| Daemon | on or off | The line goes to `log_file`. |
+| Foreground | off | The line goes to `log_file` and to the terminal. |
+| Foreground | on | The terminal gets a header line and then the text as it is. `log_file` does not get the text. |
+
+- The line has at most 2000 bytes of the text. The text on the terminal in debug mode has at most 64 KiB. Longer text has the mark `[truncated]`.
+- Control characters in the line are escaped, so the text cannot add a line to the log.
+- The text can hold private data, for example from `var_dump()`. Protect the log file and the terminal output.
+- The line names the request that was running. This assumes one request at a time in each worker.
+
+The worker also catches the output of the start of the worker, of `kernel.terminate` listeners, of timers and of shutdown functions.
+The line for the output of a timer appears at the next request, or when the worker stops or reloads.
+A process that your code forks does not log output.
+The output of the callback of a `StreamedResponse` still goes to the client.
+The workers keep two output buffers open. So `ob_get_level()` is 2 higher than in a normal CLI script.
+The second buffer takes the output when your code closes one buffer too many.
+Buffers that your code leaves open are closed at the end of the request.
+
+Task and process workers do not catch output.
+
+### Limits
+
+PHP says that the headers are sent (`headers_sent()` is `true`) after text reaches the standard output.
+It stays so until the process ends.
+Then a native session cannot start, and the worker sends no Early Hints.
+This can still happen in these cases:
+
+- Your code closes all output buffers, for example with `while (ob_get_level() > 0) { ob_end_clean(); }`, and then writes text.
+- The server process writes text with PHP output before it starts the workers.
+
+The worker writes one `[WARN]` line when it finds this state. The line names the file that wrote the text.
+In the first case, the server replaces the worker after the request, because only a new process can use sessions again.
+Code that does this in each request restarts a worker for each request. Remove such code.
+In the second case, the server does not replace the worker, because a new worker has the same fault.
+
+A write to `STDOUT`, `php://stdout` or `STDERR` and the output of a child process do not go through the PHP output.
+The worker does not catch them, and they do not change `headers_sent()`.
+`dump()` of Symfony writes to `php://stdout` in the CLI, so its text goes to the terminal or to `stdout_file`.
+
 ## Files and streamed responses
 
 The server sends a Symfony response in the way that fits its type.
@@ -399,7 +494,12 @@ The server sends a Symfony response in the way that fits its type.
 - A `BinaryFileResponse` sends the file.
 - A `StreamedResponse` is sent in chunks with `Transfer-Encoding: chunked`. Then the memory does not grow with the size of the body. HTTP/1.0 clients get the body without chunks, and the connection is closed after it.
 - For a `HEAD` request, the server sends the headers and no body.
-- A file response that Symfony made bodyless sends no file either: a `1xx`, `204` or `304` status, and the `X-Sendfile` or `X-Accel-Redirect` hand-off, where the server in front sends the file. The reply keeps the `Content-Length` that `prepare()` set — the file size for the hand-off, `0` for the empty statuses — and the file is not opened.
+- Symfony can remove the body of a file response. Then the server sends no file and does not open it.
+  This happens with a `1xx`, `204` or `304` status.
+  It also happens with the `X-Sendfile` or `X-Accel-Redirect` hand-off, where the server in front sends the file.
+  The hand-off reply keeps the `Content-Length` of the file that `prepare()` set.
+- A `204` or `304` response has no `Content-Length` and no default `Content-Type`.
+  A `304` response keeps a `Content-Length` that the application sets after `prepare()`.
 
 ### X-Sendfile and X-Accel-Redirect
 
@@ -455,6 +555,7 @@ It writes a warning with the value to the log. The client does not get the path.
 With the option on, the server removes the `X-Sendfile-Type` and `X-Accel-Mapping` headers of each request.
 So a `BinaryFileResponse` sends its file itself, also if your application calls `BinaryFileResponse::trustXSendfileTypeHeader()`.
 With the option off, the header goes to the client, and a proxy in front of the server can use it.
+Without such a proxy, do not let Symfony trust `X-Sendfile-Type`. See [the security note](security.md#binaryfileresponse-and-the-x-sendfile-type-request-header).
 
 `response_chunk_size` is the size of the chunks of a streamed response.
 The default is 8192 bytes.
@@ -556,4 +657,4 @@ The final response follows later.
 - Some nginx versions use the `103` as the final response. Then they can hang on upstream keep-alive connections. In our tests, nginx 1.28.3 hung. nginx 1.30.9 dropped the `103`.
 - nginx sends a `103` to the client only with the `early_hints` directive.
 - Do a test with your proxy before you use this option in production.
-- Do not write output outside an output buffer. That output makes `headers_sent()` return `true`, and Symfony then sends no hints.
+- Symfony sends no hints when `headers_sent()` is `true`. See [the limits of the output capture](#limits).

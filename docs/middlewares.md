@@ -55,7 +55,9 @@ Read [Middleware header re-injection](security.md#middleware-header-re-injection
 ## Register a middleware
 
 First, make the class a service.
-The service can be private. The bundle makes the services from the `middlewares` lists public at container build time. If a service ID does not exist, the container build fails with a clear message.
+The service can be private.
+The bundle makes the services of the `middlewares` lists public when it builds the container.
+If a service ID does not exist, the build fails with a clear message.
 Then write its service ID in the `middlewares` list of a server.
 
 ```yaml
@@ -77,6 +79,41 @@ workerman:
 
 Each server has its own list.
 A middleware in one server does not run in another server.
+
+### The check of the middlewares
+
+The build of the container fails if a service in a `middlewares` list does not implement `MiddlewareInterface`.
+The build cannot check a service that a factory creates, because the class is not known.
+
+`start` and `restart` also create each middleware one time, in a separate process.
+If a constructor throws, the command stops with one error that names the service, the server and the reason.
+`restart` does this check before it stops the old server, so the old server continues.
+The check also runs when the config cache is fresh.
+It runs as the `user` and `group` of the workers.
+
+`restart --zero-downtime` does not run this check. The new workers report the error, and the old server continues.
+
+The check boots the application, one time for each `start` or `restart`.
+When a warm-up of the config cache runs, one process does both.
+The check has the time limit of `cache_warmup_timeout` (30 seconds by default).
+`WORKERMAN_CACHE_WARMUP_TIMEOUT` replaces it. A slow boot of the application needs a higher value.
+
+A middleware that connects to a service in its constructor stops `start` when that service is down.
+Do one of these:
+
+- Connect at the first request, not in the constructor. This is the better choice.
+- Let your service manager start the server again. See [A dependency that starts later](deployment.md#a-dependency-that-starts-later).
+
+`reload` does not run the check.
+A worker that cannot create a middleware writes the class, the reason, the file and the line to `log_file`.
+Then it tries again.
+The wait is 1 second, then 2, 4 and so on, up to `restart.max_delay`.
+The wait starts at `restart.delay` when you set it.
+The workers recover without a restart when the cause is gone.
+If the worker cannot save its restart state in the directory of `pid_file`, each wait is 5 seconds.
+
+The messages hide passwords: in a URL, and after names such as `password`, `secret`, `token` or `api_key`.
+This cannot find every form. Do not put secrets into the message of an exception.
 
 ## Order of middlewares
 
@@ -149,8 +186,8 @@ If the directory is missing, its new worker cannot start. Create the directory a
 ### Pre-compressed static files
 
 Build tools (Vite, Webpack) can write `app.js.br` and `app.js.gz` next to `app.js`.
-With `$precompressed` enabled, the middleware serves the compressed variant instead of the
-plain file when the client advertises the encoding:
+With `$precompressed`, the middleware sends the compressed file instead of the plain file.
+It does this when the client accepts the encoding:
 
 ```yaml
 # config/services.yaml
@@ -162,16 +199,24 @@ services:
       $precompressed: ['br', 'gzip']
 ```
 
-For a request to `/build/app.js` with `Accept-Encoding: br, gzip`, the middleware checks the
-configured encodings in order and serves `app.js.br` with `Content-Encoding: br`. The
-`Content-Type` is taken from the original file name (`application/javascript` for `.js`),
-each encoding gets its own `ETag`, and every response carries `Vary: Accept-Encoding` while
-the option is on. When the client advertises no supported encoding — or the variant file is
-missing — the plain file is served exactly as before.
+Example: a request for `/build/app.js` has `Accept-Encoding: br, gzip`.
+The middleware checks your encodings in order and sends `app.js.br` with `Content-Encoding: br`.
+The `Content-Type` comes from the original file name (`application/javascript` for `.js`).
+Each encoding has its own `ETag`.
+While the option is on, every response has `Vary: Accept-Encoding`.
+The middleware sends the plain file when the client accepts none of your encodings.
+It also sends the plain file when the compressed file does not exist.
 
-The variant files pass the same block checks as the plain file: a `.gz`/`.br` variant is
-never served when the plain file does not exist, and e.g. an allowlisted `app.js` never
-serves `app.js.gz` (whose final extension is not allowlisted).
+The middleware sends a compressed file only when the plain file exists and passes all checks.
+`$allowedExtensions` applies to the name of the plain file, so `br` and `gz` are not necessary in the list.
+The denylist applies to the plain file and to the compressed file.
+A request for `/build/app.js.br` still needs `br` in the list, when the list is not empty.
+
+With `$followSymlinks: true`, a compressed file can be a symlink.
+Then the denylist and the allowlist apply to the target.
+The target passes the allowlist when its name passes with or without the final `.br` or `.gz`.
+For example, with `['js']` the link `app.js.br` can point to `app.3f2a.js.br`, but not to `data.bin`.
+If the target does not pass, the middleware sends the plain file.
 
 The `static_files` key of a server does not work for a middleware that you register as a service.
 It only works for the deprecated `serve_files` and `root_dir` options.
@@ -195,7 +240,7 @@ A 200 answer has these headers:
 | Header | Value |
 |--------|-------|
 | `Last-Modified` | The time of the last change of the file, in GMT. |
-| `ETag` | A quoted value made from the change time, the size and a hash of the path of the file. |
+| `ETag` | A quoted value made from the change time, the size and a keyed hash of the path of the file. |
 | `Cache-Control` | `public, max-age=3600, must-revalidate` |
 | `Vary` | `Accept-Encoding`, only when `$precompressed` is not empty. |
 | `Content-Encoding` | `br` or `gzip`, only for a pre-compressed file. |
@@ -217,13 +262,16 @@ A 304 answer has the same `ETag`, `Last-Modified`, `Cache-Control` and `Vary` as
 It has no `Content-Type` and no `Content-Length`.
 Each pre-compressed file has its own `ETag`.
 
-The `ETag` does not use the inode. Two servers with the same file, path, size and change time give the same `ETag`.
+The `ETag` does not use the inode. Two servers with the same file, path, size, change time and `kernel.secret` give the same `ETag`.
+The key of the hash is `kernel.secret`, so set `APP_SECRET` to a long random value.
+With an empty secret, the hash has no key.
+A client cannot read the path from the `ETag`, but it can compute the hash of a guessed path and compare.
 A file with new content, but with the same size and the same change time, keeps its `ETag`.
 
 The middleware does not support `Range` or `If-Range`. It sends the whole file.
 
 The middleware remembers the result of the path lookup for a short time.
-It is 60 seconds for a file and 5 seconds for a missing file.
+The time is 60 seconds for a file and 5 seconds for a missing file.
 A new file can need a few seconds to show up.
 The cache is per worker.
 

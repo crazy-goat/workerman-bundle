@@ -1133,8 +1133,6 @@ final class BinaryFileResponseStrategyTest extends TestCase
         ]);
         $binaryResponse->prepare(Request::create('/', Request::METHOD_GET));
 
-        $fileSize = (int) filesize($this->testFile);
-
         $workermanResponse = $strategy->convert($binaryResponse, [
             'Cache-Control' => 'public',
             'ETag' => '"abc"',
@@ -1146,18 +1144,12 @@ final class BinaryFileResponseStrategyTest extends TestCase
         $wire = (string) $workermanResponse;
         $this->assertStringContainsString('HTTP/1.1 304 Not Modified', $wire);
         $this->assertStringContainsString('ETag: "abc"', $wire, 'a 304 repeats the cached response header fields');
-        $this->assertSame(1, substr_count($wire, 'Content-Length:'), 'the bodyless response must emit exactly one Content-Length');
-        $this->assertStringNotContainsString(
-            'Content-Length: ' . $fileSize,
-            $wire,
-            'the file size must not be advertised on a bodyless 304 (prepare() removed the header)',
-        );
-        $this->assertStringContainsString('Content-Length: 0', $wire);
+        $this->assertStringNotContainsString('Content-Length', $wire, 'a 304 must not advertise the file size or a zero length');
         $this->assertSame('', explode("\r\n\r\n", $wire, 2)[1] ?? '', 'a 304 must not emit a body');
     }
 
     #[DataProvider('emptyStatusProvider')]
-    public function testHeadRequestWithEmptyStatusEmitsZeroContentLength(int $status): void
+    public function testHeadRequestWithEmptyStatusEmitsNoFileLength(int $status, int $lengthHeaders): void
     {
         $strategy = new BinaryFileResponseStrategy();
 
@@ -1175,20 +1167,20 @@ final class BinaryFileResponseStrategyTest extends TestCase
         $this->assertNull($workermanResponse->file, 'HEAD bodyless must not attach a file (no withFile())');
 
         $wire = (string) $workermanResponse;
-        $this->assertSame(1, substr_count($wire, 'Content-Length:'), 'the bodyless response must emit exactly one Content-Length');
-        $this->assertStringContainsString('Content-Length: 0', $wire);
+        $this->assertSame($lengthHeaders, substr_count($wire, 'Content-Length:'));
+        $this->assertSame($lengthHeaders, substr_count($wire, 'Content-Length: 0'));
         $this->assertStringNotContainsString('Accept-Ranges', $wire, 'prepare() returns early for empty statuses before setting Accept-Ranges (issue #948 review R2-01)');
         $this->assertSame('', explode("\r\n\r\n", $wire, 2)[1] ?? '', 'a bodyless HEAD must not emit a body');
     }
 
     /**
-     * @return iterable<string, array{int}>
+     * @return iterable<string, array{int, int}>
      */
     public static function emptyStatusProvider(): iterable
     {
-        yield 'early hints' => [Response::HTTP_EARLY_HINTS];
-        yield 'not modified' => [Response::HTTP_NOT_MODIFIED];
-        yield 'no content' => [Response::HTTP_NO_CONTENT];
+        yield 'early hints' => [Response::HTTP_EARLY_HINTS, 1];
+        yield 'not modified' => [Response::HTTP_NOT_MODIFIED, 0];
+        yield 'no content' => [Response::HTTP_NO_CONTENT, 0];
     }
 
     public function testNoContentResponseSendsNoFileAndNoBody(): void
@@ -1207,8 +1199,7 @@ final class BinaryFileResponseStrategyTest extends TestCase
 
         $wire = (string) $workermanResponse;
         $this->assertStringContainsString('HTTP/1.1 204 No Content', $wire);
-        $this->assertSame(1, substr_count($wire, 'Content-Length:'));
-        $this->assertStringContainsString('Content-Length: 0', $wire);
+        $this->assertStringNotContainsString('Content-Length', $wire);
         $this->assertStringNotContainsString('Accept-Ranges', $wire, 'prepare() returns early for empty statuses before setting Accept-Ranges (issue #948 review R2-01)');
         $this->assertSame('', explode("\r\n\r\n", $wire, 2)[1] ?? '', 'a 204 must not emit a body');
     }
