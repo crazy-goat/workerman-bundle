@@ -94,7 +94,7 @@ function checkExceptionUsageIsTypeKeyword(array|string $token): bool
 
     $id = $token[0];
 
-    return \in_array($id, [\T_INTERFACE, \T_CLASS, \T_TRAIT], true) || (\defined('T_ENUM') !== false && $id === \T_ENUM);
+    return \in_array($id, [\T_INTERFACE, \T_CLASS, \T_TRAIT], true) || (\defined('T_ENUM') && $id === \T_ENUM);
 }
 
 /**
