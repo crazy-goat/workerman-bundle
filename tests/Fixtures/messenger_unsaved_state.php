@@ -11,7 +11,7 @@ use Workerman\Worker;
 require __DIR__ . '/../../vendor/autoload.php';
 
 new MessengerWorker(
-    new KernelFactory(static fn(): KernelInterface => throw new RuntimeException('boot failed'), []),
+    new KernelFactory(static fn(): KernelInterface => throw new RuntimeException('boot failed for redis://app:topsecret@cache:6379'), []),
     null,
     null,
     ConsumerConfig::listFromConfig([['transports' => ['async']]], ['async'])[0],

@@ -318,7 +318,13 @@ final class SchedulerWorker
                 }
             }
         } else {
-            $nextRunDate = $scheduleTrigger->getNextRunDate($started ? $this->endOfStartedRun($key, $currentDate) : $currentDate);
+            $first = !isset($this->nextRunDates[$key]);
+            if ($first) {
+                $recorded = $this->readTime($this->getPlannedRunPath($service));
+                $this->nextRunDates[$key] = $recorded === false ? $currentDate : $recorded->setTimezone($currentDate->getTimezone());
+            }
+            $base = $started || $first ? $this->endOfStartedRun($key, $currentDate) : $currentDate;
+            $nextRunDate = $scheduleTrigger->getNextRunDate($base);
         }
         if (!($nextRunDate instanceof \DateTimeImmutable)) {
             return;
@@ -347,9 +353,7 @@ final class SchedulerWorker
 
     private function firstImmediateRunDate(PeriodicalTrigger $trigger, ServiceMethod $service, \DateTimeImmutable $now): \DateTimeImmutable
     {
-        $path = $this->getImmediateRunPath($service);
-        $recorded = is_file($path) && !is_link($path) ? @file_get_contents($path) : false;
-        $lastRun = $recorded === false ? false : \DateTimeImmutable::createFromFormat('U.u', $recorded);
+        $lastRun = $this->readTime($this->getImmediateRunPath($service));
         if ($lastRun === false) {
             return $now;
         }
@@ -359,13 +363,24 @@ final class SchedulerWorker
         return $due instanceof \DateTimeImmutable && $due > $now ? $due : $now;
     }
 
-    private function recordImmediateRun(ServiceMethod $service): void
+    private function readTime(string $path): \DateTimeImmutable|false
     {
-        $path = $this->getImmediateRunPath($service);
+        $recorded = is_file($path) && !is_link($path) ? @file_get_contents($path) : false;
+
+        return $recorded === false ? false : \DateTimeImmutable::createFromFormat('U.u', $recorded);
+    }
+
+    private function writeTime(string $path, \DateTimeImmutable $time): void
+    {
         $temporary = sprintf('%s.%s.tmp', $path, bin2hex(random_bytes(6)));
-        if (@file_put_contents($temporary, (new \DateTimeImmutable())->format('U.u')) === false || !@rename($temporary, $path)) {
+        if (@file_put_contents($temporary, $time->format('U.u')) === false || !@rename($temporary, $path)) {
             @unlink($temporary);
         }
+    }
+
+    private function getPlannedRunPath(ServiceMethod $service): string
+    {
+        return sprintf('%s/workerman.task.%s.planned', $this->runtimeDir(), hash('xxh64', $service->toString()));
     }
 
     private function getImmediateRunPath(ServiceMethod $service): string
@@ -414,7 +429,7 @@ final class SchedulerWorker
         }
 
         if (isset($this->immediateTasks[$key])) {
-            $this->recordImmediateRun($service);
+            $this->writeTime($this->getImmediateRunPath($service), new \DateTimeImmutable());
         }
 
         $pid = \pcntl_fork();
@@ -562,6 +577,10 @@ final class SchedulerWorker
     private function handleParent(TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler): void
     {
         $this->worker->log(sprintf('%s Task "%s" called', $this->worker->name, $taskName));
+        $planned = $this->nextRunDates[$service->toString()] ?? null;
+        if ($planned > new \DateTimeImmutable()) {
+            $this->writeTime($this->getPlannedRunPath($service), $planned);
+        }
         $this->scheduleCallback($trigger, $service, $taskName, $handler, started: true);
     }
 
@@ -590,7 +609,7 @@ final class SchedulerWorker
                     '%s Task "%s" failed with a fatal error: %s in %s:%d',
                     $this->worker->name,
                     $taskName,
-                    $error['message'],
+                    StartReport::hidePasswords($error['message']),
                     $error['file'],
                     $error['line'],
                 ));
@@ -608,10 +627,10 @@ final class SchedulerWorker
                 $this->worker->name,
                 $taskName,
                 $e::class,
-                $e->getMessage(),
+                StartReport::hidePasswords($e->getMessage()),
                 $e->getFile(),
                 $e->getLine(),
-                $e->getTraceAsString(),
+                StartReport::hidePasswordsInTrace($e->getTraceAsString()),
             ));
             $childExitCode = 1;
         } finally {

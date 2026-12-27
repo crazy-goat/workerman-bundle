@@ -24,7 +24,8 @@ final class MessengerRestartWaitTest extends TestCase
         $output = \stream_get_contents($pipes[1]) . \stream_get_contents($pipes[2]);
         \proc_close($process);
 
-        self::assertStringContainsString('boot failed', $output);
+        self::assertStringContainsString('boot failed for redis://***@cache:6379', $output);
+        self::assertStringNotContainsString('topsecret', $output);
         self::assertGreaterThanOrEqual(5.0, \microtime(true) - $started);
     }
 }

@@ -234,6 +234,9 @@ The master creates `restart/` before it forks the workers.
 It gives the directory to the configured `user` and `group`.
 So the workers can write it after they drop their privileges.
 
+The master does this when the server has an HTTP server, a Messenger consumer or a restart delay above `0`.
+In other cases a worker creates `restart/` when it can.
+
 When root starts the server, root uses the `restart/` directory only if no other user can redirect it:
 
 - In a PID directory that only root can change, root creates `restart/` and gives it to `user`/`group`.

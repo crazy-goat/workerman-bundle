@@ -103,7 +103,11 @@ The timer of a run can fire shortly before the planned time, for example after a
 For a cron expression or a date, the scheduler then counts the next run from the planned time.
 So one planned time does not give two runs.
 This applies when the timer is less than 60 seconds early.
-If the clock is set back further, the scheduler counts from the current time, as before.
+The scheduler stores the planned time of an early run next to the lock file of the task.
+So a restart or a reload before the planned time does not repeat the run.
+
+If the clock is set back by 60 seconds or more, the scheduler counts from the current time, as before.
+A run can then repeat. This can happen with an event loop whose timers do not follow the wall clock, such as `ext-event`.
 
 ## Fixed-rate runs
 

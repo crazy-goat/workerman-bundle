@@ -58,7 +58,7 @@ final readonly class MessengerWorker
                 }
             } catch (\Throwable $e) {
                 $healthy = false;
-                $worker->log(sprintf('%s failed: [%s] %s in %s:%d', $worker->name, $e::class, $e->getMessage(), $e->getFile(), $e->getLine()));
+                $worker->log(sprintf('%s failed: [%s] %s in %s:%d', $worker->name, $e::class, StartReport::hidePasswords($e->getMessage()), $e->getFile(), $e->getLine()));
             }
 
             $healthy = $healthy || $runner->isStopRequested();

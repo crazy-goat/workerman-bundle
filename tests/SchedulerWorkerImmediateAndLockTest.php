@@ -242,7 +242,7 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
         yield 'fired almost a minute early' => ['* * * * *', '11:59:01.500000', true, 118.5];
         yield 'fired on time' => ['* * * * *', '12:00:00.000000', true, 60.0];
         yield 'fired late skips the missed runs' => ['* * * * *', '12:05:30.000000', true, 30.0];
-        yield 'clock set back by an hour' => ['* * * * *', '11:00:00.000000', true, 60.0];
+        yield 'clock set back by an hour repeats the minutes' => ['* * * * *', '11:00:00.000000', true, 60.0];
         yield 'run that did not start is tried again' => ['* * * * *', '11:59:59.999000', false, 0.001];
     }
 
@@ -286,6 +286,66 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
         $delays = $this->scheduleAgain($trigger, '2026-06-01 11:59:00.000000+00:00', '2026-06-01 11:59:59.999000+00:00', true);
 
         $this->assertCount(1, $delays);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function timeZones(): iterable
+    {
+        yield 'UTC' => ['UTC'];
+        yield 'not a whole hour from UTC' => ['Asia/Kathmandu'];
+    }
+
+    #[DataProvider('timeZones')]
+    public function testARestartAfterAnEarlyStartDoesNotRepeatTheRun(string $timeZone): void
+    {
+        $previous = date_default_timezone_get();
+        date_default_timezone_set($timeZone);
+
+        try {
+            $planned = (new \DateTimeImmutable())->setTimestamp(intdiv(time(), 60) * 60 + 60);
+            if ($planned->getTimestamp() - time() < 5) {
+                $planned = $planned->modify('+60 seconds');
+            }
+            $config = ['schedule' => '* * * * *'];
+            $service = new ServiceMethod('test.cron', '__invoke');
+            $worker = $this->worker();
+            (new \ReflectionProperty($worker, 'nextRunDates'))->setValue($worker, [$service->toString() => $planned]);
+            $loop = $this->createMock(EventInterface::class);
+            Worker::$globalEvent = $loop;
+            $this->invoke($worker, 'handleParent', new CronExpressionTrigger('* * * * *'), $service, 'task', $this->handler(static fn(): null => null));
+
+            $delays = $this->start('test.cron', $config);
+
+            $this->assertEqualsWithDelta($planned->getTimestamp() + 60 - microtime(true), $delays[0], 1.0);
+        } finally {
+            date_default_timezone_set($previous);
+        }
+    }
+
+    public function testATaskThatFailsInItsChildHidesPasswordsInTheLog(): void
+    {
+        $locator = new ContainerBuilder();
+        $locator->register('test.cron', \stdClass::class)->setFactory([self::class, 'failToConnect'])->setArguments(['redis://app:topsecret@cache:6379'])->setPublic(true);
+        $handler = new TaskHandler($locator, new EventDispatcher());
+        $ignored = ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            $this->invoke($this->worker(), 'runCallback', new PeriodicalTrigger(3600), new ServiceMethod('test.cron', '__invoke'), 'task', $handler);
+            pcntl_waitpid(-1, $status);
+        } finally {
+            ini_set('zend.exception_ignore_args', (string) $ignored);
+        }
+
+        $this->assertStringContainsString('Cannot connect to redis://***@cache:6379', $this->log());
+        $this->assertStringContainsString("failToConnect('...')", $this->log());
+        $this->assertStringNotContainsString('topsec', $this->log());
+    }
+
+    public static function failToConnect(string $dsn): never
+    {
+        throw new \RuntimeException('Cannot connect to ' . $dsn);
     }
 
     public function testSharedLockOfAnEarlyCronRunIsHeldUntilTheRunAfterIt(): void
