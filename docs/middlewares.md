@@ -176,6 +176,7 @@ It does this check for this middleware and for the `root_dir` of a server with `
 
 - If a directory is missing, `start` and `restart` show one error message and stop with a non-zero exit code.
 - If a directory is missing, a reload does not replace the workers. The old workers continue, and the log shows why. This also applies to a reload from the file monitor.
+- If a factory builds the middleware, the server does not check its root directory.
 - If you moved the directory, restart the server. A reload uses the list of directories from the start.
 - If the path of a middleware uses an `%env()%` value, the server does not do the check. The log shows a warning at start.
 - The server does not do the check for a `phar://` path.

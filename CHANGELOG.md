@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The check of the static files root no longer reads the arguments of a factory as the root directory. `start` stopped with a wrong error for a `StaticFilesMiddleware` from a factory (#1245)
+
 ## [0.37.0] - 2026-12-27
 
 ### Changed
