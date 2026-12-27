@@ -37,6 +37,14 @@ final class RootFile
     }
 
     /**
+     * @return Account|null
+     */
+    public static function workerAccount(): ?array
+    {
+        return self::$worker;
+    }
+
+    /**
      * @template T
      * @param \Closure(string): T $action
      * @return T|null

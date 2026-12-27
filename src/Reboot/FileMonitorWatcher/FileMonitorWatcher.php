@@ -169,6 +169,7 @@ abstract class FileMonitorWatcher
         return new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($dir, $flags),
             $mode,
+            \RecursiveIteratorIterator::CATCH_GET_CHILD,
         );
     }
 

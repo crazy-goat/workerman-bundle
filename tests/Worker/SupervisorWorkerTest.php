@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Worker;
 
+use CrazyGoat\WorkermanBundle\Exception\WorkerStartException;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
 use CrazyGoat\WorkermanBundle\Worker\SupervisorWorker;
@@ -248,16 +249,16 @@ final class SupervisorWorkerTest extends TestCase
             try {
                 $callable($worker);
                 $this->fail('The kernel boot exception must escape the worker start callback');
-            } catch (\RuntimeException $e) {
-                $this->assertSame('boot failed', $e->getMessage());
+            } catch (WorkerStartException $e) {
+                $this->assertStringStartsWith('RuntimeException: boot failed in ', $e->getMessage());
             }
 
             $start = microtime(true);
             try {
                 $callable($worker);
                 $this->fail('The kernel boot exception must escape the second start too');
-            } catch (\RuntimeException $e) {
-                $this->assertSame('boot failed', $e->getMessage());
+            } catch (WorkerStartException $e) {
+                $this->assertStringStartsWith('RuntimeException: boot failed in ', $e->getMessage());
             }
             $elapsed = microtime(true) - $start;
             $this->assertGreaterThan(0.8, $elapsed, 'The second start must wait before booting the kernel');

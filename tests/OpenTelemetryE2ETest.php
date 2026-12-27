@@ -43,6 +43,7 @@ final class OpenTelemetryE2ETest extends TestCase
     {
         $this->command(['start', '-d'], $phpOptions);
         $this->waitForSpans('task', 'process');
+        $this->waitForSentryLogs('task', 'failing', 'process');
         $worker = $this->requestPid();
         self::assertSame([], $this->spans("request $worker"), 'Nothing is sent before the worker stops');
         self::assertSame([], $this->spans('async '), 'The async process sends nothing while it runs');
@@ -57,6 +58,13 @@ final class OpenTelemetryE2ETest extends TestCase
         self::assertSame(1, \preg_match('/pid:(\d+) \[Scheduler\] started/', $this->log(), $match));
         $scheduler = $match[1] ?? '';
         self::assertContains("boot $scheduler $scheduler", $this->spans("boot "), 'The scheduler sends its spans when it stops');
+
+        $this->waitForSentryLogs('consumer', 'async', 'request');
+        self::assertContains("boot $scheduler", $this->lines('sentry', 'boot '), 'The scheduler sends its Sentry logs when it stops');
+        foreach ([...$this->lines('sentry', 'task '), ...$this->lines('sentry', 'failing ')] as $line) {
+            $child = \substr($line, (int) \strrpos($line, ' ') + 1);
+            self::assertNotContains("boot $child", $this->lines('sentry', 'boot '), 'A task child sends a Sentry log of the scheduler');
+        }
 
         $all = $this->spans('');
         self::assertSame($all, \array_values(\array_unique($all)), 'No process sends a span two times');
@@ -75,7 +83,7 @@ final class OpenTelemetryE2ETest extends TestCase
         $worker = $this->requestPid();
 
         self::assertTrue(Wait::until(
-            fn(): bool => \substr_count($this->log(), 'sending the OpenTelemetry spans took longer') >= 2
+            fn(): bool => \substr_count($this->log(), 'sending the telemetry data took longer') >= 2
                 && \substr_count($this->log(), 'Task "task" called') >= 4,
             40,
         ), 'The scheduler does not wait for the exporter: ' . $this->log());
@@ -103,8 +111,26 @@ final class OpenTelemetryE2ETest extends TestCase
      */
     private function spans(string $prefix): array
     {
+        return $this->lines('spans', $prefix);
+    }
+
+    private function waitForSentryLogs(string ...$names): void
+    {
+        foreach ($names as $name) {
+            self::assertTrue(
+                Wait::until(fn(): bool => $this->lines('sentry', "$name ") !== [], 20),
+                "No Sentry log of $name: " . $this->log(),
+            );
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function lines(string $file, string $prefix): array
+    {
         \clearstatcache();
-        $lines = \is_file($this->dir . '/spans') ? \file($this->dir . '/spans', \FILE_IGNORE_NEW_LINES) ?: [] : [];
+        $lines = \is_file($this->dir . '/' . $file) ? \file($this->dir . '/' . $file, \FILE_IGNORE_NEW_LINES) ?: [] : [];
 
         return \array_values(\array_filter($lines, static fn(string $line): bool => \str_starts_with($line, $prefix)));
     }

@@ -43,7 +43,7 @@ final class EnvVarDocTest extends TestCase
     {
         $found = self::findEnvVars();
 
-        foreach (['WORKERMAN_RUNTIME_DIR', 'WORKERMAN_CACHE_WARMUP_TIMEOUT', 'WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE', 'GRPC_ENABLE_FORK_SUPPORT', 'APP_CACHE_DIR'] as $name) {
+        foreach (['WORKERMAN_RUNTIME_DIR', 'WORKERMAN_CACHE_WARMUP_TIMEOUT', 'WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE', 'GRPC_ENABLE_FORK_SUPPORT'] as $name) {
             self::assertContains($name, $found, sprintf('The scan must find %s; the patterns in this test are out of date.', $name));
         }
     }

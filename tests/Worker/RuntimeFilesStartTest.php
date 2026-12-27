@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\Worker;
 
 use CrazyGoat\WorkermanBundle\Test\CleansUpOnSignal;
+use CrazyGoat\WorkermanBundle\Test\Fixtures\RuntimeFilesTask;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -31,6 +32,14 @@ final class RuntimeFilesStartTest extends TestCase
 
     private string $pidFile = 'workerman.pid';
 
+    private string $extra = '';
+
+    private string $logs = '';
+
+    private string $listen = '';
+
+    private ?int $logMax = null;
+
     public static function tearDownAfterClass(): void
     {
         if (self::$project !== '') {
@@ -51,6 +60,8 @@ final class RuntimeFilesStartTest extends TestCase
         mkdir($this->dir, 0755);
         chmod($this->dir, 0755);
         $this->run = $this->dir . '/run';
+        $this->logs = '';
+        $this->listen = '';
 
         $probe = stream_socket_server('tcp://127.0.0.1:0');
         self::assertIsResource($probe);
@@ -73,7 +84,35 @@ final class RuntimeFilesStartTest extends TestCase
         if (is_file($this->run . '/' . $this->pidFile)) {
             $this->console(['stop']);
         }
+        $this->killServers();
         exec('rm -rf ' . escapeshellarg($this->dir));
+    }
+
+    private function killServers(): void
+    {
+        $script = preg_quote($this->project() . '/tests/Fixtures/runtime_files_app.php', '~');
+        $server = sprintf('~^(?:WorkerMan: master process +start_file=%s|\S*php\S* %1$s |WorkerMan: worker process .*127\.0\.0\.1:%d\b)~', $script, $this->port);
+        exec('ps -ww -A -o pgid=,command=', $processes);
+        foreach ($processes as $process) {
+            [$group, $command] = explode(' ', trim($process), 2) + [1 => ''];
+            if ((int) $group > 1 && (int) $group !== posix_getpgrp() && preg_match($server, ltrim($command)) === 1) {
+                posix_kill(-(int) $group, SIGKILL);
+            }
+        }
+    }
+
+    public function testCleanUpLeavesNoServerWhenThePidFileIsGone(): void
+    {
+        mkdir($this->run, 0700);
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+        $worker = (int) $this->waitForAnotherWorker('');
+        $master = (int) file_get_contents($this->run . '/workerman.pid');
+        unlink($this->run . '/workerman.pid');
+
+        $this->cleanUp();
+
+        self::assertTrue(Wait::until(static fn(): bool => !posix_kill($master, 0) && !posix_kill($worker, 0), 10));
     }
 
     public function testADaemonOfAnOrdinaryStartMakesNoWorldWritableFile(): void
@@ -206,6 +245,171 @@ final class RuntimeFilesStartTest extends TestCase
         self::assertFalse(@stream_socket_client('tcp://127.0.0.1:' . $this->port, $errno, $error, 0.5));
     }
 
+    #[TestWith([0755, 'runs'])]
+    #[TestWith([01777, 'named'])]
+    public function testATaskFileOfAnEarlierUserDoesNotStopATaskSilently(int $mode, string $outcome): void
+    {
+        $this->needRoot();
+        mkdir($this->run, 0700);
+        $this->own($this->run, $mode === 0755 ? 'nobody' : 'root');
+        chmod($this->run, $mode);
+        $this->user = 'nobody';
+        $this->extra = 'task';
+        $stale = $this->run . '/workerman.task.' . hash('xxh64', RuntimeFilesTask::class . '::__invoke') . '.pid';
+        file_put_contents($stale, '999999');
+        $this->own($stale, 'daemon');
+
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+
+        $expected = $outcome === 'runs'
+            ? fn(): bool => is_file($this->run . '/task.ran')
+            : fn(): bool => str_contains($this->log(), 'Remove it: ' . $stale);
+        self::assertTrue(Wait::until($expected, 30), $this->log());
+    }
+
+    #[TestWith(['made by the bundle'])]
+    #[TestWith(['of root'])]
+    #[TestWith(['of root, with a log of an earlier start'])]
+    public function testWorkersOfARootStartWriteTheLogAlsoAfterItIsCut(string $layout): void
+    {
+        $this->needRoot();
+        $this->user = 'nobody';
+        $this->logMax = 2000;
+        $this->logs = $this->dir . '/var/log';
+        if ($layout !== 'made by the bundle') {
+            mkdir($this->logs, 0755, true);
+        }
+        if ($layout === 'of root, with a log of an earlier start') {
+            file_put_contents($this->logs . '/workerman.log', "EARLIER\n");
+            chmod($this->logs . '/workerman.log', 0600);
+        }
+        $log = $this->logs . '/workerman.log';
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+        $worker = $this->waitForAnotherWorker('');
+        $this->assertWorkerWrote($log, $worker);
+        self::assertStringContainsString('start in DAEMON mode', (string) file_get_contents($log));
+
+        for ($reload = 0; $reload < 15; ++$reload) {
+            $this->console(['reload']);
+            $worker = $this->waitForAnotherWorker($worker);
+            $this->assertWorkerWrote($log, $worker);
+        }
+
+        clearstatcache();
+        self::assertStringNotContainsString('start in DAEMON mode', (string) file_get_contents($log), 'The log was not cut.');
+        self::assertLessThan(4000, filesize($log));
+        self::assertSame(0, (int) fileperms($log) & 0002);
+        self::assertStringNotContainsString('Permission denied', (string) file_get_contents($this->run . '/stdout.log'));
+    }
+
+    public function testWorkersOfAZeroDowntimeRestartWriteTheLogOfARootStart(): void
+    {
+        $this->needRoot();
+        $this->user = 'nobody';
+        $this->extra = 'reuse_port';
+        $this->logs = $this->dir . '/var/log';
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+        $first = $this->waitForAnotherWorker('');
+
+        [$code, $output] = $this->console(['restart', '-d', '--zero-downtime']);
+        self::assertSame(0, $code, $output);
+
+        $this->assertWorkerWrote($this->logs . '/workerman.log', $this->waitForAnotherWorker($first));
+    }
+
+    public function testRootWarnsWhenTheWorkersCannotWriteTheLog(): void
+    {
+        $this->needRoot();
+        $this->user = 'nobody';
+        $this->logs = $this->dir . '/closed';
+        mkdir($this->logs, 0700);
+        file_put_contents($this->logs . '/workerman.log', '');
+
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+
+        clearstatcache();
+        self::assertSame(0700, fileperms($this->logs) & 07777);
+        self::assertStringContainsString('[WARN] The workers cannot write to "' . $this->logs . '/workerman.log"', (string) file_get_contents($this->logs . '/workerman.log'));
+    }
+
+    public function testStopKeepsTheSocketFileOfAnotherServer(): void
+    {
+        mkdir($this->run, 0700);
+        $socket = $this->run . '/app.sock';
+        $this->listen = 'http+unix://' . $socket;
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+        self::assertSame('socket', filetype($socket));
+        unlink($socket);
+        $other = stream_socket_server('unix://' . $socket);
+        self::assertIsResource($other);
+
+        [$code, $output] = $this->console(['stop']);
+
+        self::assertSame(0, $code, $output);
+        clearstatcache();
+        self::assertFileExists($socket);
+        fclose($other);
+    }
+
+    public function testStatusHasALineForAProcessThatBlocksInItsMethod(): void
+    {
+        mkdir($this->run, 0700);
+        $this->extra = 'busy';
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+        $worker = $this->waitForAnotherWorker('');
+        self::assertTrue(Wait::until(fn(): bool => (int) @file_get_contents($this->run . '/busy.pid') > 0, 10), $this->log());
+        $busy = (int) file_get_contents($this->run . '/busy.pid');
+
+        [$code, $output] = $this->console(['workerman:server', 'status'], 'runtime_files_console.php');
+
+        self::assertSame(0, $code, $output);
+        self::assertMatchesRegularExpression('/^' . $worker . '\t[\d.]+M /m', $output);
+        self::assertMatchesRegularExpression('/^' . $busy . '\tN\/A +none +\[Process\] +N\/A .*\[busy\]/m', $output);
+
+        [$code, $output] = $this->console(['reload']);
+        self::assertSame(0, $code, $output);
+        $this->waitForAnotherWorker($worker);
+        self::assertTrue(Wait::until(fn(): bool => (int) file_get_contents($this->run . '/busy.pid') !== $busy, 30), $this->log());
+        $busy = (int) file_get_contents($this->run . '/busy.pid');
+        [$code, $output] = $this->console(['stop']);
+        self::assertSame(0, $code, $output);
+        self::assertTrue(Wait::until(static fn(): bool => !posix_kill($busy, 0), 10));
+    }
+
+    public function testRootKeepsTheGroupAndTheModeOfALogOfAnotherGroup(): void
+    {
+        $this->needRoot();
+        $this->user = 'nobody';
+        $this->logs = $this->dir . '/var/log';
+        mkdir($this->logs, 0755, true);
+        $log = $this->logs . '/workerman.log';
+        file_put_contents($log, '');
+        chmod($log, 0640);
+        chgrp($log, 'daemon');
+
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+
+        clearstatcache();
+        self::assertSame($this->groupOf('daemon'), filegroup($log));
+        self::assertSame(0640, fileperms($log) & 07777);
+        self::assertStringContainsString('[WARN] The workers cannot write to "' . $log . '"', (string) file_get_contents($log));
+    }
+
+    private function assertWorkerWrote(string $log, string $worker): void
+    {
+        self::assertTrue(
+            Wait::until(static fn(): bool => str_contains((string) @file_get_contents($log), ' pid:' . $worker . ' [Server] files "files" started'), 10),
+            @file_get_contents($log) . $this->log(),
+        );
+    }
+
     private function assertServerRuns(): void
     {
         [$code, $output] = $this->console(['start', '-d']);
@@ -265,17 +469,17 @@ final class RuntimeFilesStartTest extends TestCase
      * @param list<string> $arguments
      * @return array{int, string}
      */
-    private function console(array $arguments): array
+    private function console(array $arguments, string $script = 'runtime_files_app.php'): array
     {
         $root = $this->project();
         $output = $this->dir . '/command.log';
         file_put_contents($output, '');
         $process = proc_open(
-            [\PHP_BINARY, $root . '/tests/Fixtures/runtime_files_app.php', ...$arguments],
+            [\PHP_BINARY, $root . '/tests/Fixtures/' . $script, ...$arguments],
             [1 => ['file', $output, 'a'], 2 => ['file', $output, 'a']],
             $pipes,
             null,
-            [...getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_FILES_DIR' => $this->run, 'WMB_FILES_USER' => $this->user, 'WMB_FILES_PORT' => (string) $this->port, 'WMB_FILES_PID' => $this->pidFile],
+            [...getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_FILES_DIR' => $this->run, 'WMB_FILES_USER' => $this->user, 'WMB_FILES_PORT' => (string) $this->port, 'WMB_FILES_PID' => $this->pidFile, 'WMB_FILES_EXTRA' => $this->extra, 'WMB_FILES_LOGS' => $this->logs, 'WMB_FILES_LISTEN' => $this->listen, ...($this->logMax === null ? [] : ['WMB_FILES_LOG_MAX' => (string) $this->logMax])],
         );
         self::assertIsResource($process);
         $code = -1;
