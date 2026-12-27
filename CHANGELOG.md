@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-27
+
 ### Changed
 
 - **Breaking**: a PHAR or BIN file no longer reads the `.env` files again on a reload, also in debug mode. Restart the server. See [UPGRADE.md](UPGRADE.md#a-phar-or-bin-file-does-not-read-env-files-again-on-a-reload) (#1327)
