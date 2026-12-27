@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Static files, error responses, health checks and responses of a middleware now have a `Date` header (#1281)
+
 ## [0.37.0] - 2026-12-27
 
 ### Changed
@@ -26,7 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A PHAR or BIN file now reads the `.env` files in its runtime directory. Real environment variables win. The command refuses a file that other users can change, and a file cannot set the runtime paths or the safety switches. See [build-packaging.md](docs/build-packaging.md#environment-variables) and [UPGRADE.md](UPGRADE.md#env-files-next-to-a-phar-or-bin-file-are-read) (#1327)
 - `status`, `stop`, `reload`, `restart` and `connections` now find a server that runs from a PHAR with the default `pid_file` and `getProjectDir()` (#1328)
 - `APP_DEBUG=false` no longer turns debug on in a PHAR or BIN file (#1329)
-- Static file responses (200, 304 and 404), the bundle 400 and 500 error responses, and responses from a custom middleware now carry a `Date` header when they do not have one (#1281)
 - A new PHAR or BIN file in the same directory no longer uses the cache of the old one. See [UPGRADE.md](UPGRADE.md#each-build-of-a-phar-or-bin-file-has-its-own-cache) (#1330)
 - With `WORKERMAN_RUNTIME_DIR` and no PHAR, `status`, `stop` and the other commands now use the same PID file as `start`. See [UPGRADE.md](UPGRADE.md#workerman_runtime_dir-applies-to-each-command) (#1328)
 - A large file is no longer cut when the client uses HTTP/1.0 or sends `Connection: close`, or when the worker drains. The server closes the connection after the last byte. A range of 2 MB or more no longer leaves the connection marked as busy (#1112)

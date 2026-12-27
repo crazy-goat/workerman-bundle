@@ -1769,7 +1769,7 @@ final class HttpRequestHandlerTest extends TestCase
 
     public function testControllerDateHeaderIsKeptAsTheOnlyDateHeader(): void
     {
-        $kernel = new HttpHandlerTestKernel(new SymfonyResponse('ok', 200, ['Date' => 'Wed, 01 Jan 2025 00:00:00 GMT']));
+        $kernel = new HttpHandlerTestKernel(new SymfonyResponse('ok', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['Date' => 'Wed, 01 Jan 2025 00:00:00 GMT']));
         $controller = new SymfonyController($kernel, new ResponseConverter([new DefaultResponseStrategy()]));
         $handler = new HttpRequestHandler($controller, new KernelRebootStrategy(), new NullLogger());
         $connection = new MockTcpConnection();

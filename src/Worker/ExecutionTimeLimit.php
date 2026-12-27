@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
+use CrazyGoat\WorkermanBundle\Http\DateHeader;
 use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
@@ -194,6 +195,7 @@ final class ExecutionTimeLimit
             $request->method() === 'HEAD' ? '' : 'Service Unavailable',
         );
         $response->withProtocolVersion($request->protocolVersion());
+        DateHeader::addTo($response);
         $connection->close($response);
     }
 

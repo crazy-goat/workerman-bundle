@@ -120,17 +120,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
         $response = $this->withoutBodyForHead($this->withoutContentForStatus(clone $response), $request);
         $response->withProtocolVersion($request->protocolVersion());
-
-        $hasDateHeader = false;
-        foreach (array_keys($response->getHeaders()) as $headerName) {
-            if (strcasecmp((string) $headerName, 'Date') === 0) {
-                $hasDateHeader = true;
-                break;
-            }
-        }
-        if (!$hasDateHeader) {
-            $response->header('Date', gmdate('D, d M Y H:i:s') . ' GMT');
-        }
+        DateHeader::addTo($response);
         if ($this->shouldCloseConnection($request)) {
             $response->header('Connection', 'close');
         }

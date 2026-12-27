@@ -27,6 +27,7 @@ final class HealthCheckE2ETest extends TestCase
             self::assertStringStartsWith('HTTP/1.1 200 ', $get['head']);
             self::assertSame("OK\n", $get['body']);
             self::assertStringContainsString("Cache-Control: no-store\r\n", $get['head']);
+            self::assertSame(1, \preg_match_all('/^Date: \w{3}, \d{2} \w{3} \d{4} [\d:]{8} GMT\r?$/m', $get['head']));
             self::assertStringNotContainsString('X-Middleware', $get['head']);
         }
 
