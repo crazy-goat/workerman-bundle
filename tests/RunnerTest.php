@@ -11,6 +11,7 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidCacheDirectoryException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheWarmupTimeoutException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
 use CrazyGoat\WorkermanBundle\Exception\WorkermanExceptionInterface;
+use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Runner;
@@ -49,6 +50,7 @@ final class RunnerTest extends TestCase
 
     protected function tearDown(): void
     {
+        OutputCapture::stop();
         Worker::$logFile = $this->savedLogFile;
 
         if ($this->hadGrpcEnv) {
@@ -330,6 +332,89 @@ final class RunnerTest extends TestCase
         }
 
         $this->assertSame('', $output);
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function listensForIpv6Only(): iterable
+    {
+        yield 'IPv4' => ['http://0.0.0.0:8080', true];
+        yield 'TLS on IPv4' => ['https://127.0.0.1:8443', true];
+        yield 'unix socket' => ['http+unix:///run/app.sock', true];
+        yield 'IPv6' => ['http://[::]:8080', false];
+        yield 'host name' => ['http://localhost:8080', false];
+    }
+
+    #[DataProvider('listensForIpv6Only')]
+    public function testIgnoredIpv6OnlyIsLogged(string $listen, bool $warned): void
+    {
+        $command = Worker::$command;
+        $logFile = Worker::$logFile;
+        Worker::$command = 'start';
+        Worker::$logFile = $this->tempLogPath();
+        try {
+            $kernel = $this->createMock(KernelInterface::class);
+            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+
+            $this->invokeRunnerMethod($runner, 'logIgnoredServerOptions', ['servers' => [
+                ['name' => 'web', 'listen' => $listen, 'socket' => ['ipv6_v6only' => false]],
+                ['name' => 'quiet', 'listen' => $listen, 'socket' => ['backlog' => 5]],
+            ]]);
+
+            $log = is_file(Worker::$logFile) ? (string) file_get_contents(Worker::$logFile) : '';
+            self::assertSame($warned ? 1 : 0, substr_count($log, 'ignores "socket.ipv6_v6only"'), $log);
+            self::assertStringNotContainsString('"quiet"', $log);
+        } finally {
+            @unlink(Worker::$logFile);
+            Worker::$command = $command;
+            Worker::$logFile = $logFile;
+        }
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function invalidSendBufferSizes(): iterable
+    {
+        yield 'zero' => [0];
+        yield 'negative' => [-1];
+        yield 'below the default of Workerman' => [1_048_575];
+        yield 'string' => ['4194304'];
+    }
+
+    #[DataProvider('invalidSendBufferSizes')]
+    public function testInvalidSendBufferSizeFromAnEnvVarStopsTheStart(mixed $size): void
+    {
+        $default = TcpConnection::$defaultMaxSendBufferSize;
+        $kernel = $this->createMock(KernelInterface::class);
+        $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+
+        try {
+            $this->expectException(\InvalidArgumentException::class);
+            $this->expectExceptionMessage('max_send_buffer_size');
+            $this->invokeRunnerMethod($runner, 'applyMaxSendBufferSize', $size);
+        } finally {
+            self::assertSame($default, TcpConnection::$defaultMaxSendBufferSize);
+        }
+    }
+
+    public function testSendBufferSizeIsSetOnlyWhenConfigured(): void
+    {
+        $default = TcpConnection::$defaultMaxSendBufferSize;
+        $kernel = $this->createMock(KernelInterface::class);
+        $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+
+        try {
+            TcpConnection::$defaultMaxSendBufferSize = 2_000_000;
+            $this->invokeRunnerMethod($runner, 'applyMaxSendBufferSize', null);
+            self::assertSame(2_000_000, TcpConnection::$defaultMaxSendBufferSize, 'The value of the application stays');
+
+            $this->invokeRunnerMethod($runner, 'applyMaxSendBufferSize', PHP_INT_MAX);
+            self::assertSame(PHP_INT_MAX, TcpConnection::$defaultMaxSendBufferSize);
+        } finally {
+            TcpConnection::$defaultMaxSendBufferSize = $default;
+        }
     }
 
     public function testGrpcLoadedReflectsTheLoadedExtension(): void
@@ -1227,6 +1312,74 @@ final class RunnerTest extends TestCase
         }
     }
 
+    public function testDisabledSchedulerAndProcessesCreateNoWorker(): void
+    {
+        $saved = $this->saveWorkerState();
+
+        try {
+            $kernel = $this->createMock(KernelInterface::class);
+            $kernel->method('isDebug')->willReturn(true);
+            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+            $config = [
+                'servers' => [],
+                'user' => null,
+                'group' => null,
+                'reload_strategy' => [
+                    'file_monitor' => ['active' => false, 'source_dir' => [], 'file_pattern' => []],
+                ],
+                'scheduler' => ['enabled' => false],
+                'processes' => ['enabled' => false],
+            ];
+
+            $beforeCount = count($this->getWorkersProperty());
+            $this->invokeRunnerMethod($runner, 'createWorkers', $config, ['task' => ['schedule' => '1 second']], ['process' => ['processes' => 1]]);
+            $this->assertCount($beforeCount, $this->getWorkersProperty());
+
+            $config['processes']['enabled'] = true;
+            $this->invokeRunnerMethod($runner, 'createWorkers', $config, ['task' => ['schedule' => '1 second']], ['process' => ['processes' => 1]]);
+            $this->assertCount($beforeCount + 1, $this->getWorkersProperty());
+        } finally {
+            $this->restoreWorkerState($saved);
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['start'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['restart'])]
+    public function testStartAndRestartForgetTheImmediateRuns(string $command): void
+    {
+        $saved = $this->saveWorkerState();
+        $argv = $GLOBALS['argv'];
+        $dir = \sys_get_temp_dir() . '/workerman_runner_immediate_' . \bin2hex(\random_bytes(6));
+        \mkdir($dir, 0700);
+        $marker = $dir . '/workerman.task.0123.immediate';
+        \file_put_contents($marker, '1');
+
+        try {
+            $GLOBALS['argv'] = ['index.php', $command];
+            $kernel = $this->createMock(KernelInterface::class);
+            $kernel->method('getProjectDir')->willReturn($dir);
+            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+            $config = [
+                'servers' => [],
+                'user' => null,
+                'group' => null,
+                'pid_file' => $dir . '/workerman.pid',
+                'reload_strategy' => [
+                    'file_monitor' => ['active' => false, 'source_dir' => [], 'file_pattern' => []],
+                ],
+            ];
+
+            $this->invokeRunnerMethod($runner, 'createWorkers', $config, [], []);
+
+            $this->assertFileDoesNotExist($marker);
+        } finally {
+            $GLOBALS['argv'] = $argv;
+            @\unlink($marker);
+            @\rmdir($dir);
+            $this->restoreWorkerState($saved);
+        }
+    }
+
     public function testCreateWorkersWithoutSchedulerDoesNotCreateSchedulerWorker(): void
     {
         $saved = $this->saveWorkerState();
@@ -1582,7 +1735,7 @@ final class RunnerTest extends TestCase
         try {
             $kernel = $this->createMock(KernelInterface::class);
             $kernel->method('getProjectDir')->willReturn('/tmp/project');
-            $kernel->method('getCacheDir')->willReturn('/tmp/project/var/cache');
+            $kernel->method('getCacheDir')->willReturn('/tmp/project/var/custom_cache/test');
             $kernel->method('getEnvironment')->willReturn('test');
             $kernel->method('isDebug')->willReturn(false);
 
@@ -1591,7 +1744,7 @@ final class RunnerTest extends TestCase
 
             $cacheDir = $this->invokeRunnerMethod($runner, 'getCacheDir');
 
-            $this->assertSame('/tmp/project/var/cache/test', $cacheDir);
+            $this->assertSame('/tmp/project/var/custom_cache/test', $cacheDir);
         } finally {
             $_SERVER['APP_CACHE_DIR'] = $savedEnv;
         }

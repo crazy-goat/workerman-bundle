@@ -199,7 +199,7 @@ final class ResponseTest extends KernelTestCase
 
         $this->assertStringStartsWith('HTTP/1.1 304 Not Modified', $wire);
         $this->assertStringContainsString('ETag: "test-download-etag"', $wire, 'a 304 repeats the cached response header fields');
-        $this->assertStringContainsString('Content-Length: 0', $wire, 'the file length must not be advertised on a 304');
+        $this->assertStringNotContainsString('Content-Length', $wire, 'the file length must not be advertised on a 304');
         $this->assertSame('', $this->bodyOf($wire), 'a 304 must not emit a body');
     }
 
@@ -208,7 +208,7 @@ final class ResponseTest extends KernelTestCase
         $wire = $this->rawGet('/response_test_file_no_content');
 
         $this->assertStringStartsWith('HTTP/1.1 204 No Content', $wire);
-        $this->assertStringContainsString('Content-Length: 0', $wire);
+        $this->assertStringNotContainsString('Content-Length', $wire);
         $this->assertSame('', $this->bodyOf($wire), 'a 204 must not emit a body');
     }
 

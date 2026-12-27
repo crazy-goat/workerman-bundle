@@ -82,8 +82,9 @@ final readonly class PharBuilder
         $limitGuard = new PcreLimitGuard();
         $limitGuard->enter();
         try {
-            $phar->buildFromIterator($filtered, $this->projectDir);
-            $phar->setStub($this->generateStub($buildConfig, $pharFilename));
+            $files = $phar->buildFromIterator($filtered, $this->projectDir);
+            $buildId = $this->buildId($files, $this->generateStub($buildConfig, $pharFilename));
+            $phar->setStub($this->generateStub($buildConfig, $pharFilename, $buildId));
             $phar->stopBuffering();
         } finally {
             $limitGuard->exit();
@@ -199,7 +200,7 @@ final readonly class PharBuilder
      *     custom_ini?: string|null,
      * } $buildConfig
      */
-    public function generateStub(array $buildConfig, string $pharAlias = 'app.phar'): string
+    public function generateStub(array $buildConfig, string $pharAlias = 'app.phar', string $buildId = ''): string
     {
         $this->validatePharAlias($pharAlias);
 
@@ -222,7 +223,23 @@ final readonly class PharBuilder
             '__KERNEL_CLASS__'  => $kernelClass,
             '__RUNTIME_CLASS__' => $runtimeEnv,
             '__APP_ENV__'       => $this->environment,
+            '__BUILD_ID__'      => $buildId,
         ]);
+    }
+
+    /**
+     * @param array<string, string> $files
+     */
+    private function buildId(array $files, string $stub): string
+    {
+        ksort($files, \SORT_STRING);
+        $hash = hash_init('sha256');
+        hash_update($hash, $stub);
+        foreach ($files as $name => $path) {
+            hash_update($hash, "\0" . $name . "\0" . (is_file($path) ? hash_file('sha256', $path) : ''));
+        }
+
+        return substr(hash_final($hash), 0, 16);
     }
 
     /**

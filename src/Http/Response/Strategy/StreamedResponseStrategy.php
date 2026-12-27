@@ -34,6 +34,11 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
 
     public function convert(SymfonyResponse $response, array $headers, TcpConnection $connection, string $protocolVersion, string $requestMethod = 'GET', bool $shouldClose = false): WorkermanResponse
     {
+        if ($connection->context instanceof \stdClass) {
+            $connection->context->directStatus = $response->getStatusCode();
+            $connection->context->directBytes = 0;
+        }
+
         $headOnlyResponse = $this->convertBodylessOrHead($response, $headers, $connection, $protocolVersion, $requestMethod, $shouldClose);
         if ($headOnlyResponse instanceof \Workerman\Protocols\Http\Response) {
             return $headOnlyResponse;
@@ -52,7 +57,7 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
             }
         };
 
-        $head = $this->buildHeaderString($headers, $response->getStatusCode(), $protocolVersion, $shouldClose);
+        $head = $this->buildHeaderString($this->withSessionCookie($headers, $connection), $response->getStatusCode(), $protocolVersion, $shouldClose);
         $send($head);
 
         if ($connection->context instanceof \stdClass) {
@@ -65,9 +70,12 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
 
         $initialLevel = ob_get_level();
 
-        $this->startOutputBuffers(static function (string $chunk) use ($send, $frame, &$dropped): bool {
+        $this->startOutputBuffers(static function (string $chunk) use ($connection, $send, $frame, &$dropped): bool {
             if ($chunk !== '') {
                 $send($frame($chunk));
+                if (!$dropped && $connection->context instanceof \stdClass) {
+                    $connection->context->directBytes += \strlen($chunk);
+                }
             }
 
             return $dropped;
@@ -187,7 +195,7 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
      */
     private function convertBodyless(SymfonyResponse $response, array $headers, TcpConnection $connection, string $protocolVersion, bool $shouldClose = false): WorkermanResponse
     {
-        $head = $this->buildHeaderString($headers, $response->getStatusCode(), $protocolVersion, $shouldClose, false);
+        $head = $this->buildHeaderString($this->withSessionCookie($headers, $connection), $response->getStatusCode(), $protocolVersion, $shouldClose, false);
         $connection->send($head, true);
 
         if ($connection->context instanceof \stdClass) {
@@ -202,7 +210,7 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
      */
     private function convertHead(SymfonyResponse $response, array $headers, TcpConnection $connection, string $protocolVersion, bool $shouldClose = false): WorkermanResponse
     {
-        $head = $this->buildHeaderString($headers, $response->getStatusCode(), $protocolVersion, $shouldClose);
+        $head = $this->buildHeaderString($this->withSessionCookie($headers, $connection), $response->getStatusCode(), $protocolVersion, $shouldClose);
         $connection->send($head, true);
 
         if ($connection->context instanceof \stdClass) {
@@ -210,6 +218,23 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
         }
 
         return new WorkermanResponse($response->getStatusCode(), $headers, '');
+    }
+
+    /**
+     * @param array<string, string|list<string|null>> $headers
+     * @return array<string, string|list<string|null>>
+     */
+    private function withSessionCookie(array $headers, TcpConnection $connection): array
+    {
+        $cookies = (array) ($connection->headers['Set-Cookie'] ?? []);
+        unset($connection->headers['Set-Cookie']);
+        if ($cookies === []) {
+            return $headers;
+        }
+
+        $headers['Set-Cookie'] = [...array_values((array) ($headers['Set-Cookie'] ?? [])), ...array_values(array_filter($cookies, is_string(...)))];
+
+        return $headers;
     }
 
     /**

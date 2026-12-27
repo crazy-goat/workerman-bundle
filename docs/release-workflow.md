@@ -39,7 +39,9 @@ In `CHANGELOG.md`:
 
 - Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`.
 - Add a fresh empty `## [Unreleased]` above it.
-- Group entries under Added, Changed, Deprecated, Removed, Fixed, Security.
+- Group entries under Added, Changed, Deprecated, Removed, Fixed, Security, Internal.
+  Internal holds changes that users do not notice (tests, CI, lint, refactoring). It is the
+  last subheading of a version. Do not regroup old versions.
 - Update the compare links at the bottom, if the file has them.
 - Check that every issue of the milestone is referenced in the new section; a merged pull
   request without a CHANGELOG entry is easy to miss:
@@ -58,11 +60,15 @@ Open a PR titled `chore: release vX.Y.Z`, wait for `ci-ok`, squash merge.
 
 ## 4. Tag
 
-Tag the merge commit on the default branch with an **annotated** tag:
+Tag the commit of the release pull request on the default branch with an **annotated** tag.
+Run the commands as one chain, so that the first error stops it.
+The `grep` stops the chain when `HEAD` does not have the CHANGELOG section of the release:
 
 ```bash
-git switch master && git pull --ff-only
-git tag -a vX.Y.Z -m "Release vX.Y.Z"
+git switch master &&
+git pull --ff-only &&
+git show HEAD:CHANGELOG.md | grep -q '^## \[X.Y.Z\]' &&
+git tag -a vX.Y.Z -m "Release vX.Y.Z" &&
 git push origin vX.Y.Z
 ```
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle;
 
 use CrazyGoat\WorkermanBundle\Exception\KernelCreationException;
+use CrazyGoat\WorkermanBundle\Util\DotenvReloader;
 use Symfony\Component\HttpKernel\KernelInterface;
 
 final class KernelFactory
@@ -31,6 +32,37 @@ final class KernelFactory
         return $this->kernel;
     }
 
+    public function bootKernel(?string $defaultRuntimeMode = null): KernelInterface
+    {
+        $kernel = $this->createKernel();
+        if ($kernel->isDebug()) {
+            DotenvReloader::reload($kernel->getProjectDir());
+        }
+        if ($defaultRuntimeMode !== null) {
+            $kernel = $this->useRuntimeMode($kernel, $defaultRuntimeMode);
+        }
+        $kernel->boot();
+
+        return $kernel;
+    }
+
+    private function useRuntimeMode(KernelInterface $kernel, string $mode): KernelInterface
+    {
+        if (isset($_SERVER['APP_RUNTIME_MODE']) || isset($_ENV['APP_RUNTIME_MODE']) || getenv('APP_RUNTIME_MODE') !== false) {
+            return $kernel;
+        }
+
+        $_SERVER['APP_RUNTIME_MODE'] = $mode;
+
+        try {
+            $kernel->getContainer();
+        } catch (\LogicException) {
+            return $kernel;
+        }
+
+        return $this->kernel = clone $kernel;
+    }
+
     public function getEnvironment(): string
     {
         return $this->createKernel()->getEnvironment();
@@ -48,9 +80,17 @@ final class KernelFactory
 
     public function getCacheDir(): string
     {
-        $runtimeDir = PharHelper::getRuntimeDir($this->getProjectDir());
+        $kernelCacheDir = $this->createKernel()->getCacheDir();
+        if (!$this->isPhar()) {
+            return $kernelCacheDir;
+        }
 
-        return $runtimeDir . '/var/cache/' . $this->getEnvironment();
+        $publishedBase = $_SERVER['APP_CACHE_DIR'] ?? null;
+        if (\is_string($publishedBase) && $publishedBase !== '' && str_starts_with($kernelCacheDir, rtrim($publishedBase, '/') . '/')) {
+            return $kernelCacheDir;
+        }
+
+        return PharHelper::getRuntimeDir($this->getProjectDir()) . '/var/cache/' . $this->getEnvironment();
     }
 
     public function getLogDir(): string

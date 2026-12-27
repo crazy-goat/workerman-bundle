@@ -6,8 +6,10 @@ namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
+use CrazyGoat\WorkermanBundle\Exception\WorkerStartException;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
+use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\ResponseConverter;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\DefaultResponseStrategy;
@@ -16,10 +18,13 @@ use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\Middleware\SymfonyController;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\RebootStrategyInterface;
+use CrazyGoat\WorkermanBundle\Util\PathHash;
 use CrazyGoat\WorkermanBundle\Utils;
 use CrazyGoat\WorkermanBundle\Worker\ServerWorker;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\DependencyInjection\Container;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Workerman\Connection\TcpConnection;
@@ -53,6 +58,7 @@ final class ServerWorkerTest extends TestCase
 
     protected function tearDown(): void
     {
+        OutputCapture::stop();
         Timer::delAll();
 
         if (is_dir($this->tempDir)) {
@@ -371,15 +377,88 @@ final class ServerWorkerTest extends TestCase
         }
 
         $this->assertSame(
-            ['local_cert' => $certFile, 'local_pk' => $keyFile],
+            ['local_cert' => $certFile, 'local_pk' => $keyFile, 'passphrase' => ''],
             $sslOptions,
-            'The TLS context must contain only the configured certificate and key',
+            'The TLS context must contain only the configured certificate and key, and no passphrase prompt',
         );
         $this->assertArrayNotHasKey(
             'verify_peer',
             $sslOptions,
             'ServerWorker must not enable client-certificate verification',
         );
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function socketOptionListens(): iterable
+    {
+        yield 'http' => ['http://[::]:8080'];
+        yield 'https' => ['https://[::]:8443'];
+        yield 'unix socket' => ['http+unix:///run/socket-1016.sock'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('socketOptionListens')]
+    public function testSocketOptionsAreInTheContextNextToTheTlsOptions(string $listen): void
+    {
+        $certFile = $this->tempDir . '/cert.pem';
+        $keyFile = $this->tempDir . '/key.pem';
+        $this->generateSelfSignedCert($certFile, $keyFile);
+
+        new ServerWorker(
+            $this->createKernelFactory(),
+            null,
+            null,
+            [
+                'name' => 'socket-1016 ' . $listen,
+                'listen' => $listen,
+                'local_cert' => $certFile,
+                'local_pk' => $keyFile,
+                'socket' => ['backlog' => 64, 'ipv6_v6only' => false],
+            ],
+        );
+
+        $worker = $this->findWorkerByName('[Server] socket-1016 ' . $listen);
+        $this->assertNotNull($worker);
+        $options = $this->getWorkerSocketContextOptions($worker);
+        $this->assertSame(['backlog' => 64, 'ipv6_v6only' => false], $options['socket'] ?? null);
+        $this->assertSame(
+            str_starts_with($listen, 'https://') ? ['local_cert' => $certFile, 'local_pk' => $keyFile, 'passphrase' => ''] : null,
+            $options['ssl'] ?? null,
+        );
+    }
+
+    public function testWithoutSocketOptionsWorkermanSetsItsBacklog(): void
+    {
+        new ServerWorker($this->createKernelFactory(), null, null, ['name' => 'plain-1016', 'listen' => 'http://0.0.0.0:8080', 'socket' => []]);
+
+        $worker = $this->findWorkerByName('[Server] plain-1016');
+        $this->assertNotNull($worker);
+        $this->assertSame(['socket' => ['backlog' => Worker::DEFAULT_BACKLOG]], $this->getWorkerSocketContextOptions($worker));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function invalidSocketOptionsAtRuntime(): iterable
+    {
+        yield 'zero backlog' => [['backlog' => 0], 'socket.backlog'];
+        yield 'negative backlog' => [['backlog' => -1], 'socket.backlog'];
+        yield 'backlog that PHP would truncate' => [['backlog' => 2_147_483_648], 'socket.backlog'];
+        yield 'string backlog' => [['backlog' => '10'], 'socket.backlog'];
+        yield 'string ipv6_v6only' => [['ipv6_v6only' => '0'], 'socket.ipv6_v6only'];
+    }
+
+    /**
+     * @param array<string, mixed> $socket
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidSocketOptionsAtRuntime')]
+    public function testInvalidSocketOptionFromAnEnvVarStopsTheStart(array $socket, string $option): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage(sprintf('The "%s" option of the server "test-server"', $option));
+
+        new ServerWorker($this->createKernelFactory(), null, null, ['name' => 'test-server', 'listen' => 'http://0.0.0.0:8080', 'socket' => $socket]);
     }
 
     public function testMismatchedCertAndKeyThrowsException(): void
@@ -516,16 +595,16 @@ final class ServerWorkerTest extends TestCase
         try {
             $callable($worker);
             $this->fail('The kernel boot exception must escape the worker start callback');
-        } catch (\RuntimeException $e) {
-            $this->assertSame('boot failed', $e->getMessage());
+        } catch (WorkerStartException $e) {
+            $this->assertStringStartsWith('RuntimeException: boot failed in ', $e->getMessage());
         }
 
         $start = microtime(true);
         try {
             $callable($worker);
             $this->fail('The kernel boot exception must escape the second start too');
-        } catch (\RuntimeException $e) {
-            $this->assertSame('boot failed', $e->getMessage());
+        } catch (WorkerStartException $e) {
+            $this->assertStringStartsWith('RuntimeException: boot failed in ', $e->getMessage());
         }
         $elapsed = microtime(true) - $start;
         $this->assertGreaterThan(0.8, $elapsed, 'The second start must wait before booting the kernel');
@@ -863,7 +942,7 @@ final class ServerWorkerTest extends TestCase
 
     public function testOnWorkerStartThrowsForInvalidMiddleware(): void
     {
-        $this->expectException(InvalidMiddlewareException::class);
+        $this->expectException(WorkerStartException::class);
         $this->expectExceptionMessage('Service "app.middleware.invalid" must implement');
 
         $handler = $this->getMockBuilder(StaticFileHandlerInterface::class)
@@ -1788,6 +1867,74 @@ final class ServerWorkerTest extends TestCase
             $eventLoop->stop();
         });
         $eventLoop->run();
+    }
+
+    public function testConfigureHandlerKeysThePathHashWithTheKernelSecret(): void
+    {
+        $container = $this->createMock(Container::class);
+        $container->method('get')->willReturn(static function (): void {
+        });
+        $container->method('hasParameter')->willReturnCallback(static fn(string $name): bool => $name === 'kernel.secret');
+        $container->method('getParameter')->willReturn('the secret');
+        $kernel = $this->createMock(KernelInterface::class);
+        $kernel->method('getContainer')->willReturn($container);
+        $serverWorker = (new \ReflectionClass(ServerWorker::class))->newInstanceWithoutConstructor();
+
+        $keyed = static fn(string $secret): string => substr(hash_hmac('sha256', "workerman-bundle:path\0/a/file", $secret), 0, 16);
+
+        try {
+            PathHash::useSecret(null);
+
+            $this->invokeConfigureHandler($serverWorker, $kernel, ['name' => 'test'], null);
+
+            self::assertSame($keyed('the secret'), PathHash::of('/a/file'));
+            self::assertNotSame($keyed('another secret'), PathHash::of('/a/file'));
+        } finally {
+            PathHash::useSecret(null);
+        }
+    }
+
+    public function testAConnectionThatSomethingElsePausedIsNotResumed(): void
+    {
+        [$connection, $peer] = $this->pairedConnection();
+        (new \ReflectionProperty(TcpConnection::class, 'sendBuffer'))->setValue($connection, 'waiting');
+        $connection->pauseRecv();
+        $serverWorker = (new \ReflectionClass(ServerWorker::class))->newInstanceWithoutConstructor();
+        $handler = (new \ReflectionMethod(ServerWorker::class, 'messageHandler'))->invoke($serverWorker, static function (): void {
+        });
+
+        $handler($connection, new \CrazyGoat\WorkermanBundle\Http\Request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"));
+
+        self::assertNull($connection->onBufferDrain);
+        self::assertTrue((new \ReflectionProperty(TcpConnection::class, 'isPaused'))->getValue($connection));
+        fclose($peer);
+    }
+
+    #[TestWith(['[::1]:5', '::1:5'])]
+    #[TestWith(['[::ffff:10.0.0.1]:5', '10.0.0.1:5'])]
+    #[TestWith(['[fe80::1%eth0]:5', 'fe80::1:5'])]
+    #[TestWith(['10.0.0.1:5', '10.0.0.1:5'])]
+    public function testThePeerAddressLosesBracketsMappedFormAndZone(string $peer, string $expected): void
+    {
+        [$connection, $other] = $this->pairedConnection();
+        (new \ReflectionProperty(TcpConnection::class, 'remoteAddress'))->setValue($connection, $peer);
+        $serverWorker = (new \ReflectionClass(ServerWorker::class))->newInstanceWithoutConstructor();
+
+        (new \ReflectionMethod(ServerWorker::class, 'usePlainPeerAddress'))->invoke($serverWorker, $connection);
+
+        self::assertSame($expected, $connection->getRemoteAddress());
+        fclose($other);
+    }
+
+    /**
+     * @return array{TcpConnection, resource}
+     */
+    private function pairedConnection(): array
+    {
+        $pair = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
+        self::assertIsArray($pair);
+
+        return [new TcpConnection(new Select(), $pair[0]), $pair[1]];
     }
 
     /**

@@ -68,6 +68,54 @@ final class WorkermanCompilerPassTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function invalidTaskOptions(): iterable
+    {
+        yield 'immediate string' => [['schedule' => 60, 'immediate' => 'true'], 'must be a boolean'];
+        yield 'immediate with cron' => [['schedule' => '*/5 * * * *', 'immediate' => true], 'only an interval schedule'];
+        yield 'immediate with a date' => [['schedule' => '2030-01-01T00:00:00+00:00', 'immediate' => true], 'only an interval schedule'];
+        yield 'unknown lock' => [['schedule' => 60, 'lock' => 'global'], 'must be "shared" or not set'];
+        yield 'local lock' => [['schedule' => 60, 'lock' => 'local'], 'must be "shared" or not set'];
+        yield 'shared lock without factory' => [['schedule' => 60, 'lock' => 'shared'], '"workerman.scheduler.lock_factory" must be set'];
+    }
+
+    /**
+     * @param array<string, mixed> $tag
+     */
+    #[DataProvider('invalidTaskOptions')]
+    public function testInvalidTaskOptionStopsTheBuild(array $tag, string $message): void
+    {
+        $this->registerConfigLoaderWithConfig([]);
+        $this->container->register('test.task', \stdClass::class)->addTag('workerman.task', $tag);
+
+        $this->expectExceptionMessage($message);
+
+        $this->compilerPass->process($this->container);
+    }
+
+    public function testImmediateWithAnIntervalAndSharedLockWithFactoryBuild(): void
+    {
+        $this->registerConfigLoaderWithConfig(['scheduler' => ['lock_factory' => 'app.lock_factory']]);
+        $this->container->register('app.lock_factory', \stdClass::class);
+        $this->container->register('test.task', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => '1 hour', 'immediate' => true, 'lock' => 'shared']);
+
+        $this->compilerPass->process($this->container);
+
+        $this->assertTrue($this->container->getAlias('workerman.scheduler_lock_factory')->isPublic());
+    }
+
+    public function testMissingLockFactoryServiceStopsTheBuild(): void
+    {
+        $this->registerConfigLoaderWithConfig(['scheduler' => ['lock_factory' => 'app.missing']]);
+
+        $this->expectExceptionMessage('"app.missing" from "workerman.scheduler.lock_factory" does not exist');
+
+        $this->compilerPass->process($this->container);
+    }
+
+    /**
      * @param array<string, mixed> $config
      */
     private function registerConfigLoaderWithConfig(array $config): void
@@ -103,6 +151,25 @@ final class WorkermanCompilerPassTest extends TestCase
 
         $this->expectException(\Symfony\Component\DependencyInjection\Exception\InvalidArgumentException::class);
         $this->expectExceptionMessage('"missing_middleware"');
+
+        $this->compilerPass->process($this->container);
+    }
+
+    public function testWarmRegistersTheWarmerOnlyWhenSet(): void
+    {
+        $this->registerConfigLoaderWithConfig(['warm' => []]);
+
+        $this->compilerPass->process($this->container);
+
+        $this->assertFalse($this->container->has('workerman.service_warmer'));
+    }
+
+    public function testUnknownWarmServiceFailsAtContainerBuild(): void
+    {
+        $this->registerConfigLoaderWithConfig(['warm' => ['missing_service']]);
+
+        $this->expectException(\Symfony\Component\DependencyInjection\Exception\InvalidArgumentException::class);
+        $this->expectExceptionMessage('The service "missing_service" from "workerman.warm" does not exist.');
 
         $this->compilerPass->process($this->container);
     }
@@ -348,13 +415,15 @@ final class WorkermanCompilerPassTest extends TestCase
         $definition = $this->container->getDefinition('workerman.symfony_controller');
         $args = $definition->getArguments();
 
-        $this->assertCount(4, $args);
+        $this->assertCount(5, $args);
         $this->assertInstanceOf(Reference::class, $args[0]);
         $this->assertSame(KernelInterface::class, (string) $args[0]);
         $this->assertInstanceOf(Reference::class, $args[1]);
         $this->assertSame('workerman.response_converter', (string) $args[1]);
         $this->assertNull($args[2]);
         $this->assertSame('%workerman.trusted_hosts%', $args[3]);
+        $this->assertInstanceOf(Reference::class, $args[4]);
+        $this->assertSame('workerman.x_sendfile', (string) $args[4]);
     }
 
     public function testTaskAndProcessHandlersArePublic(): void

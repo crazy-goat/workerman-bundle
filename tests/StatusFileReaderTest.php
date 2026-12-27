@@ -51,6 +51,15 @@ final class StatusFileReaderTest extends TestCase
         return $method->invoke($reader);
     }
 
+    public function testAPidFileWithoutTheSuffixIsNotTheStatusFile(): void
+    {
+        $reader = $this->createReader($this->createConfigLoaderWithConfig(['pid_file' => '/run/app']));
+
+        self::assertSame('/run/app.server-status', $reader->getStatusFilePath());
+        self::assertSame('/run/app.status', StatusFileReader::pathFor('/run/app.pid'));
+        self::assertSame('', StatusFileReader::pathFor(''));
+    }
+
     public function testWaitForFileReturnsTrueWhenFileExists(): void
     {
         $reader = $this->createReader($this->createEmptyConfigLoader());

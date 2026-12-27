@@ -54,15 +54,6 @@ class Kernel extends BaseKernel
         });
     }
 
-    public function getProjectDir(): string
-    {
-        if (defined('IN_PHAR') && IN_PHAR) {
-            return dirname(\Phar::running(false));
-        }
-
-        return parent::getProjectDir();
-    }
-
     protected function configureRoutes(RoutingConfigurator $routes): void
     {
         $routes->import(__DIR__ . '/Controller/', 'attribute');
