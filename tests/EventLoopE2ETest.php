@@ -93,7 +93,8 @@ final class EventLoopE2ETest extends TestCase
         }
 
         $status = $this->execute(self::FRONT_CONTROLLER, ['status'], 'select');
-        foreach (['[Server] main', '[FileMonitor]', '[Scheduler]', '[Process]'] as $worker) {
+        self::assertMatchesRegularExpression('/\[Process\] .+?\s+select\s/', $status);
+        foreach (['[Server] main', '[FileMonitor]', '[Scheduler]'] as $worker) {
             self::assertMatchesRegularExpression('/' . \preg_quote($worker, '/') . '\s+select\s/', $status);
         }
     }

@@ -392,7 +392,7 @@ final class RuntimeFilesStartTest extends TestCase
 
         self::assertSame(0, $code, $output);
         self::assertMatchesRegularExpression('/^' . $worker . '\t[\d.]+M /m', $output);
-        self::assertMatchesRegularExpression('/^' . $busy . '\tN\/A +none +\[Process\] +N\/A .*\[busy\]/m', $output);
+        self::assertMatchesRegularExpression('/^' . $busy . '\tN\/A +none +\[Process\] \S+ +N\/A .*\[busy\]/m', $output);
 
         [$code, $output] = $this->console(['reload']);
         self::assertSame(0, $code, $output);

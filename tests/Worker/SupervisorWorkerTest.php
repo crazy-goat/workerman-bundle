@@ -178,17 +178,20 @@ final class SupervisorWorkerTest extends TestCase
         $this->assertSame('testgroup', $worker->group);
     }
 
-    public function testWorkerNameIsSetToProcessTitle(): void
+    public function testEachWorkerNameHasTheNameOfItsService(): void
     {
         new SupervisorWorker(
             $this->kernelFactory,
             null,
             null,
-            ['service1' => []],
+            ['app.queue' => [], 'app.stream' => ['name' => 'Stream reader']],
         );
 
-        $worker = $this->getNewWorker();
-        $this->assertSame('[Process]', $worker->name);
+        $names = array_map(
+            static fn(Worker $worker): string => $worker->name,
+            array_values(array_diff_key($this->getWorkersProperty(), $this->initialWorkers)),
+        );
+        $this->assertSame(['[Process] app.queue', '[Process] Stream reader'], $names);
     }
 
     public function testTaskNameDefaultsToServiceIdWhenNameNotSet(): void

@@ -288,7 +288,7 @@ For example, the application did not boot or an option is wrong.
         },
         {
             "pid": 130,
-            "name": "[Process]",
+            "name": "[Process] App\\Process\\QueueConsumer",
             "listen": null,
             "answered": false,
             "memory_bytes": null,
@@ -317,7 +317,7 @@ When `state` is not `running`, `message` tells why, `master` and `summary` are `
 | `summary.workers` | The number of worker processes of the server. |
 | `summary.answered`, `summary.not_answered` | How many of them gave data, and how many did not. |
 | `summary.memory_bytes`, `connections`, `send_fail`, `timers`, `requests` | The sums of the workers that answered. |
-| `workers[].name` | The name of the worker group. All supervised processes have the name `[Process]`. |
+| `workers[].name` | The name of the worker group. A supervised process has the name `[Process] <name>`, see [Supervisor](supervisor.md). |
 | `workers[].listen` | The listen address, or `null` for a worker without a socket. |
 | `workers[].answered` | `false` if the worker gave no data in `status_timeout`. Its numbers are `null`. |
 | `workers[].memory_bytes` | The memory that PHP uses, in steps of about 10 KB. |
