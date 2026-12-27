@@ -57,7 +57,7 @@ final class DirectoryTrust
                 if (++$links > self::MAX_LINKS) {
                     break;
                 }
-                $current = str_starts_with($target, '/') ? '/' : $current;
+                $current = self::linkBase($target, $current);
                 array_unshift($pending, ...explode('/', $target));
 
                 continue;
@@ -71,5 +71,10 @@ final class DirectoryTrust
         }
 
         return ['path' => $current, 'changeable' => $changeable, 'foreignLink' => $foreignLink];
+    }
+
+    private static function linkBase(string $target, string $current): string
+    {
+        return str_starts_with($target, '/') ? '/' : $current;
     }
 }
