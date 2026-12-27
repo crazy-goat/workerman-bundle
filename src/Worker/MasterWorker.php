@@ -9,12 +9,16 @@ use CrazyGoat\WorkermanBundle\Handover\HandoverState;
 use CrazyGoat\WorkermanBundle\Handover\HandoverWorker;
 use CrazyGoat\WorkermanBundle\Handover\Predecessor;
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
+use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
 use Workerman\Timer;
 use Workerman\Worker;
 
 class MasterWorker extends Worker
 {
     private const OPEN_STDERR = '/dev/fd/2';
+
+    /** @internal */
+    public ?bool $hardExit = null;
 
     /** @var list<resource> */
     private static array $stdioStreams = [];
@@ -68,6 +72,13 @@ class MasterWorker extends Worker
         }
 
         return null;
+    }
+
+    public function run(): void
+    {
+        ProcessTerminator::terminateAfterShutdown($this->hardExit);
+
+        parent::run();
     }
 
     public static function masterPid(): int

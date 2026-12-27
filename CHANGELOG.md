@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking**: with `ext-grpc`, HTTP, scheduler, supervisor and Messenger workers no longer hang or crash when they end, for example after an exception, `max_requests`, `reload` or `stop`. They now end with `SIGKILL` after their shutdown functions. See [UPGRADE.md](UPGRADE.md#with-ext-grpc-each-worker-ends-with-sigkill) (#1306) (#1265)
 - `StaticFilesMiddleware` now serves a pre-compressed file when the plain file passed `$allowedExtensions`. `br` and `gz` are not necessary in the list (#1231)
 - **Breaking**: with a `pid_file` without the `.pid` suffix, `status` and `connections` no longer delete the PID file. The status file is now `<pid_file>.server-status`, see [UPGRADE.md](UPGRADE.md#status-file-of-a-pid_file-without-the-pid-suffix) (#1311)
 - Scheduled tasks now run when `root` starts the server with a `user` and only `root` can write to the directory of `pid_file`. The task files are then in its subdirectory `workerman.scheduler` (#1325)

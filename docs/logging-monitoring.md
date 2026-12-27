@@ -38,6 +38,7 @@ Each line has the time, the process ID and the message (a warning at the start h
   We killed a worker with `kill -9` and got status 9.
   A [process](supervisor.md) whose method returned ended with status 256.
   A normal reload does not write this line.
+  With the `grpc` extension, each worker that ends writes it with status 9, also after a normal reload (see [Troubleshooting](troubleshooting.md#grpc-extension-and-fork-safety)).
 - The scheduler and the supervisor also write lines to this file (see [Scheduler](scheduler.md) and [Supervisor](supervisor.md)).
 
 In the foreground, the server writes the same lines to the console.
