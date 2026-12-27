@@ -531,7 +531,7 @@ readonly class Runner implements RunnerInterface
             dirname($logFile),
             dirname($stdoutFile),
         ] as $runtimeDir) {
-            if (!is_dir($runtimeDir) && !mkdir(directory: $runtimeDir, permissions: 0700, recursive: true) && !is_dir($runtimeDir)) {
+            if (!is_dir($runtimeDir) && !@mkdir(directory: $runtimeDir, permissions: 0700, recursive: true) && !is_dir($runtimeDir) && $this->isStartOrRestart()) {
                 throw new InvalidCacheDirectoryException(\sprintf('Unable to create directory "%s".', $runtimeDir));
             }
         }

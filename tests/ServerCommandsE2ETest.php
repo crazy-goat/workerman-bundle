@@ -113,6 +113,40 @@ final class ServerCommandsE2ETest extends TestCase
     /**
      * @return iterable<string, array{string, list<string>}>
      */
+    public static function stopCommands(): iterable
+    {
+        yield 'console' => [self::CONSOLE, ['workerman:server', 'stop']];
+        yield 'front controller' => [self::APP, ['stop']];
+    }
+
+    /**
+     * @see https://github.com/crazy-goat/workerman-bundle/issues/1368
+     * @param list<string> $arguments
+     */
+    #[DataProvider('stopCommands')]
+    public function testAMissingLogDirectoryDoesNotEndTheMaster(string $script, array $arguments): void
+    {
+        \mkdir($this->dir . '/logs');
+        $this->env['WMB_START_LOG'] = $this->dir . '/logs/workerman.log';
+        self::assertSame(0, $this->runScript(self::APP, ['start', '-d'])[0]);
+        self::assertTrue(Wait::until(fn(): bool => $this->request() !== null, 10), $this->log());
+        $master = (int) \file_get_contents($this->dir . '/workerman.pid');
+        $first = $this->request();
+        \rename($this->dir . '/logs', $this->dir . '/logs.old');
+        \symlink($this->dir . '/nowhere/logs', $this->dir . '/logs');
+
+        \posix_kill($master, \SIGUSR1);
+
+        self::assertTrue(Wait::until(fn(): bool => !\in_array($this->request(), [null, $first], true), 10));
+        self::assertTrue(\posix_kill($master, 0));
+        [$code, $output, $errors] = $this->runScript($script, $arguments);
+        self::assertSame(0, $code, $output . $errors);
+        $this->assertNoServerProcess();
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     */
     public static function refusedCommands(): iterable
     {
         yield 'zero downtime through the front controller' => [self::APP, ['restart', '-d', '--zero-downtime']];

@@ -44,9 +44,11 @@ final class WorkerLogFile
             Worker::$logFileMaxSize = 0;
         }
 
+        set_error_handler(static fn(): bool => false);
         try {
             $write();
         } finally {
+            restore_error_handler();
             Worker::$logFileMaxSize = $limit;
         }
 

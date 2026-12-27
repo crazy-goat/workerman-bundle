@@ -64,7 +64,7 @@ final class StartFailureKernel extends Kernel
         }
         $container->extension('workerman', [
             'pid_file' => $this->runtimeDir . '/workerman.pid',
-            'log_file' => $this->runtimeDir . '/workerman.log',
+            'log_file' => getenv('WMB_START_LOG') ?: $this->runtimeDir . '/workerman.log',
             'stdout_file' => $this->runtimeDir . '/stdout.log',
             'restart' => ['delay' => (int) getenv('WMB_START_RESTART_DELAY')],
             'servers' => [
