@@ -43,7 +43,8 @@ final readonly class ConfigurationTreeBuilder
     {
         $node
             ->scalarNode('runtime_dir')
-                ->info('Writable directory for cache, logs, and PID files. In PHAR/BIN mode the default is the directory containing the PHAR/BIN file (the archive cannot be written to at runtime), and subdirectories are created with 0700 permissions. Override via the WORKERMAN_RUNTIME_DIR env var.')
+                ->info('Deprecated, has no effect. To move the runtime files, set the WORKERMAN_RUNTIME_DIR env var.')
+                ->setDeprecated('crazy-goat/workerman-bundle', '0.38.0', 'The "%path%" option has no effect and will be removed in 1.0. Remove it. To move the runtime files, set the WORKERMAN_RUNTIME_DIR env var.')
                 ->defaultValue('%kernel.project_dir%')
                 ->end()
             ->scalarNode('user')

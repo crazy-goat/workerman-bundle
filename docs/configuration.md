@@ -18,7 +18,7 @@ bin/console config:dump-reference workerman
 
 | Key | Type | Default | What it does |
 |-----|------|---------|--------------|
-| `runtime_dir` | string | `%kernel.project_dir%` | A writable directory for cache, logs and PID files. In PHAR or BIN mode, the default is the directory of the PHAR or BIN file. The bundle creates sub-directories with mode 0700. The `WORKERMAN_RUNTIME_DIR` variable overrides it. See [build-packaging.md](build-packaging.md#writable-paths). |
+| `runtime_dir` | string | `%kernel.project_dir%` | Deprecated. It has no effect and will be removed in 1.0. Use the `WORKERMAN_RUNTIME_DIR` variable to move the runtime files. See [build-packaging.md](build-packaging.md#writable-paths). |
 | `user` | string or null | `null` | The Unix user name of the processes. `null` means the current user. When root starts the server, an unknown name stops the start. |
 | `group` | string or null | `null` | The Unix group name of the processes. `null` means the group of `user`. When root starts the server, an unknown name stops the start. |
 | `stop_timeout` | int, seconds | `2` | The time a worker gets to end after a stop or reload. Then the master kills it (not with a graceful stop, `-g`). |
@@ -546,7 +546,7 @@ Only `WORKERMAN_CACHE_WARMUP_TIMEOUT` and `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` 
 
 | Name | Default | What it does | Read from |
 |------|---------|--------------|-----------|
-| `WORKERMAN_RUNTIME_DIR` | not set | A writable directory for the runtime files, mainly in PHAR or BIN mode. It overrides `runtime_dir`. Use the same value for each command. | `$_SERVER` |
+| `WORKERMAN_RUNTIME_DIR` | not set | A writable directory for the runtime files, mainly in PHAR or BIN mode. Use the same value for each command. | `$_SERVER` |
 | `WORKERMAN_CACHE_WARMUP_TIMEOUT` | not set | Seconds to wait for the cache warmup. It must be a whole number of 1 or more. It overrides `cache_warmup_timeout`. | `$_SERVER`, `$_ENV`, `getenv()` |
 | `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` | not set | `1`, `true`, `on` or `yes` turns the owner check of the config cache into a warning. This lowers security. Any other value keeps the strict check. See [security.md](security.md). | `$_SERVER`, `$_ENV`, `getenv()` |
 | `GRPC_ENABLE_FORK_SUPPORT` | not set | It must be `1` or `true` when `ext-grpc` is loaded. Otherwise the server logs a warning. See [troubleshooting.md](troubleshooting.md). | `$_ENV`, `getenv()` |

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deprecated
+
+- The `workerman.runtime_dir` option, which never had an effect, is deprecated. Use `WORKERMAN_RUNTIME_DIR`. See [UPGRADE.md](UPGRADE.md#runtime_dir-is-deprecated) (#1341)
+
 ### Fixed
 
 - **Breaking**: a scheduler or a supervised process that cannot boot the application now waits longer before each new try, also with `restart.delay: 0`. With `restart.delay` above `0`, the delay applies to the scheduler too. See [UPGRADE.md](UPGRADE.md#a-scheduler-or-a-process-that-cannot-boot-waits-before-the-next-start) (#1354) (#1303)
