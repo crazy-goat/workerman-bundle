@@ -61,6 +61,18 @@ final class ZeroDowntimeKernel extends Kernel
         return new Response($this->release);
     }
 
+    public function stuck(): Response
+    {
+        $server = \stream_socket_server('tcp://127.0.0.1:0');
+        \assert($server !== false);
+        $client = \stream_socket_client('tcp://' . \stream_socket_get_name($server, false));
+        \assert($client !== false);
+        \stream_set_timeout($client, 60);
+        \touch($this->dir . '/stuck-running');
+
+        return new Response((string) \fread($client, 1));
+    }
+
     private function configureContainer(ContainerConfigurator $container): void
     {
         $server = [
@@ -73,6 +85,8 @@ final class ZeroDowntimeKernel extends Kernel
         if (\getenv('WMB_ZDT_UNIX') === '1') {
             $server['listen'] = 'http+unix://' . $this->dir . '/app.sock';
         }
+
+        $server['hard_execution_time'] = (int) \getenv('WMB_ZDT_HARD_LIMIT');
 
         $user = (string) \getenv('WMB_ZDT_USER');
 
@@ -98,5 +112,6 @@ final class ZeroDowntimeKernel extends Kernel
     {
         $routes->add('release', '/release')->controller('kernel::release');
         $routes->add('slow', '/slow')->controller('kernel::slow');
+        $routes->add('stuck', '/stuck')->controller('kernel::stuck');
     }
 }

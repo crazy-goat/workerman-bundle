@@ -105,6 +105,17 @@ final class WorkerTimeKernel extends Kernel
         return new Response('late');
     }
 
+    public function stuck(): Response
+    {
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        \assert($server !== false);
+        $client = stream_socket_client('tcp://' . stream_socket_get_name($server, false));
+        \assert($client !== false);
+        stream_set_timeout($client, 60);
+
+        return new Response((string) fread($client, 1));
+    }
+
     public function hanging(): Response
     {
         register_shutdown_function(static fn(): int => sleep(60));
@@ -145,6 +156,7 @@ final class WorkerTimeKernel extends Kernel
 
         $container->extension('framework', ['test' => true]);
         $container->extension('workerman', [
+            ...(isset($options['user']) ? ['user' => $options['user']] : []),
             'pid_file' => $this->dir . '/workerman.pid',
             'log_file' => $this->dir . '/workerman.log',
             'stdout_file' => $this->dir . '/stdout.log',
@@ -157,6 +169,7 @@ final class WorkerTimeKernel extends Kernel
                 'listen' => 'http+unix://' . $this->dir . '/app.sock',
                 'processes' => 1,
                 'max_execution_time' => $options['max_execution_time'] ?? 0,
+                'hard_execution_time' => $options['hard_execution_time'] ?? 0,
             ]],
             'reload_strategy' => $options['reload_strategy'] ?? [],
         ]);
@@ -169,7 +182,7 @@ final class WorkerTimeKernel extends Kernel
 
     private function configureRoutes(RoutingConfigurator $routes): void
     {
-        foreach (['pid', 'sleeping', 'catching', 'looping', 'fiber', 'locked', 'hanging', 'stream', 'reload', 'blocked'] as $name) {
+        foreach (['pid', 'sleeping', 'catching', 'looping', 'fiber', 'locked', 'hanging', 'stream', 'reload', 'blocked', 'stuck'] as $name) {
             $routes->add($name, '/' . $name)->controller('kernel::' . $name);
         }
         $routes->add('terminate', '/terminate')->controller('kernel::pid');

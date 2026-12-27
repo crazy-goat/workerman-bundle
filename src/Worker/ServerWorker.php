@@ -48,6 +48,7 @@ use Workerman\Worker;
  *     body_size_cap?: int|null,
  *     max_connections?: mixed,
  *     max_execution_time?: mixed,
+ *     hard_execution_time?: int,
  *     proxy_protocol?: mixed,
  *     early_hints?: bool,
  *     health_check?: string|null,
@@ -104,6 +105,7 @@ final readonly class ServerWorker
         $worker->group = $group ?? '';
         $worker->count = $serverConfig['processes'] ?? Utils::cpuCount() * 2;
         $worker->transport = $scheme->transport();
+        $worker->hardTimeLimit = $serverConfig['hard_execution_time'] ?? 0;
         $worker->reusePort = (bool) ($serverConfig['reuse_port'] ?? false);
 
         $limit = ConnectionLimit::fromConfig($worker, $serverConfig['max_connections'] ?? null, $serverConfig['name']);
@@ -262,6 +264,7 @@ final readonly class ServerWorker
 
         $accessLog = AccessLog::attach($serverConfig['access_log'] ?? null, $serverConfig['name'], $kernelFactory->getProjectDir(), $handler);
         $handler = $this->executionTimeLimit?->wrap($handler, $worker) ?? $handler;
+        $handler = $worker instanceof MasterWorker ? $worker->requestSlot?->wrap($handler) ?? $handler : $handler;
         $handler = TimedReload::attach($kernel->getContainer(), $worker, $handler);
 
         $handler = HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null, $accessLog);

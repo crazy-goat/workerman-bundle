@@ -24,6 +24,12 @@ class MasterWorker extends Worker
     /** @internal */
     public ?bool $hardExit = null;
 
+    /** @internal */
+    public int $hardTimeLimit = 0;
+
+    /** @internal */
+    public ?RequestSlot $requestSlot = null;
+
     private static bool $gracefulSigterm = false;
 
     private static int $gracefulStopTimeout = 30;
@@ -104,6 +110,7 @@ class MasterWorker extends Worker
 
     public function run(): void
     {
+        HardTimeLimit::forgetInChild($this->requestSlot);
         ProcessTerminator::terminateAfterShutdown($this->hardExit);
 
         parent::run();
@@ -607,6 +614,7 @@ class MasterWorker extends Worker
     protected static function saveMasterPid(): void
     {
         self::forgetStateOfTheOldServer();
+        HardTimeLimit::start(self::$workers, self::getAllWorkerPids(...), self::log(...));
 
         if (Handover::isSuccessor()) {
             self::announceAsSuccessor();
@@ -642,6 +650,18 @@ class MasterWorker extends Worker
         }
 
         self::handoverState()->writeTo($pidFile);
+    }
+
+    protected static function forkOneWorkerForLinux(Worker $worker): void
+    {
+        HardTimeLimit::fork(
+            $worker,
+            static function () use ($worker): void {
+                parent::forkOneWorkerForLinux($worker);
+            },
+            self::getAllWorkerPids(...),
+            self::$pidFile,
+        );
     }
 
     private static function forgetStateOfTheOldServer(): void

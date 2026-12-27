@@ -176,6 +176,30 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         }
     }
 
+    public function testTheOldMasterKillsAStuckRequestDuringTheDrain(): void
+    {
+        $this->requireLinux();
+        $limit = ['WMB_ZDT_HARD_LIMIT' => '1'];
+        $this->startServer($limit);
+        $previous = $this->masterPid();
+        $stuck = \stream_socket_client('tcp://127.0.0.1:' . $this->port);
+        self::assertIsResource($stuck);
+        \fwrite($stuck, "GET /stuck HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        self::assertTrue(Wait::until(function (): bool {
+            \clearstatcache();
+
+            return \is_file($this->dir . '/stuck-running');
+        }, 20));
+
+        $output = $this->console('2', self::RESTART, $limit);
+
+        self::assertSame(0, $this->exitCode, $output);
+        self::assertSame('', (string) \stream_get_contents($stuck));
+        self::assertStringContainsString('hard_execution_time of 1 s exceeded by GET /stuck;', (string) \file_get_contents($this->dir . '/workerman.log'));
+        self::assertTrue(Wait::until(fn(): bool => !$this->isAlive($previous), 10));
+        self::assertSame('2', $this->body());
+    }
+
     public function testAStraySignalDoesNothing(): void
     {
         $this->requireLinux();
