@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
+use CrazyGoat\WorkermanBundle\Exception\WorkerStartException;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
 use Workerman\Worker;
 
@@ -33,6 +34,7 @@ final readonly class RestartBackoff
         private int $healthyAfter = 30,
         ?\Closure $sleep = null,
         ?\Closure $now = null,
+        private bool $delaysFailedStartsOnly = false,
     ) {
         $this->maxDelay = max($maxDelay, $delay);
         $this->sleep = $sleep ?? $this->interruptibleSleep(...);
@@ -48,13 +50,40 @@ final readonly class RestartBackoff
         ?int $delay = null,
         ?int $maxDelay = null,
     ): self {
+        $delay ??= self::intValue($restartConfig['delay'] ?? 0);
+
         return new self(
             runtimeDir: $runtimeDir,
-            delay: $delay ?? self::intValue($restartConfig['delay'] ?? 0),
+            delay: max(1, $delay),
             maxDelay: $maxDelay ?? self::intValue($restartConfig['max_delay'] ?? 60),
             maxFailures: self::intValue($restartConfig['max_failures'] ?? 10),
             healthyAfter: self::intValue($restartConfig['healthy_after'] ?? 30),
+            delaysFailedStartsOnly: $delay <= 0,
         );
+    }
+
+    /**
+     * @template T
+     * @param \Closure(): T $boot
+     * @return T
+     * @throws WorkerStartException
+     */
+    public function guardStart(Worker $worker, string $key, string $kind, string $label, \Closure $boot): mixed
+    {
+        $log = static fn(string $message) => $worker->log($message);
+        $saved = $this->beforeStart($key, $kind, $label, $log);
+
+        try {
+            $booted = $boot();
+        } catch (\Throwable $failure) {
+            throw $this->startFailure($kind, $label, $failure, $saved, $log);
+        }
+
+        if ($this->delaysFailedStartsOnly) {
+            $this->forget($key);
+        }
+
+        return $booted;
     }
 
     /**
@@ -190,6 +219,26 @@ final readonly class RestartBackoff
         }
 
         return min($delay, $this->maxDelay);
+    }
+
+    /**
+     * @param \Closure(string): void $log
+     */
+    private function startFailure(string $kind, string $label, \Throwable $failure, bool $saved, \Closure $log): WorkerStartException
+    {
+        $reason = StartReport::describe($failure);
+        $log(sprintf(
+            '[ERROR] %s "%s" cannot start, the worker tries again later%s. %s',
+            $kind,
+            $label,
+            $saved ? '' : sprintf(' (the restart state cannot be saved, so the wait is fixed at %d seconds)', self::UNSAVED_WAIT),
+            $reason,
+        ));
+        if (!$saved) {
+            $this->waitWithoutState();
+        }
+
+        return new WorkerStartException($reason);
     }
 
     private function interruptibleSleep(int $seconds): void

@@ -653,16 +653,7 @@ readonly class Runner implements RunnerInterface
         $this->prepareSchedulerDirectory($config, $schedulerConfig, $runtimeDir);
         $restartConfig = $config['restart'] ?? [];
         assert(is_array($restartConfig));
-        $needsBackoff = $config['servers'] !== [] || $consumers !== [] || (int) ($restartConfig['delay'] ?? 0) > 0;
-        if (!$needsBackoff) {
-            foreach ($processConfig as $process) {
-                if (is_array($process) && (int) ($process['restart_delay'] ?? 0) > 0) {
-                    $needsBackoff = true;
-
-                    break;
-                }
-            }
-        }
+        $needsBackoff = $config['servers'] !== [] || $schedulerConfig !== [] || $processConfig !== [] || $consumers !== [];
 
         if ($needsBackoff) {
             $restartUser = $config['user'] ?? null;
@@ -695,6 +686,8 @@ readonly class Runner implements RunnerInterface
                 user: $config['user'],
                 group: $config['group'],
                 schedulerConfig: $schedulerConfig,
+                restartConfig: $restartConfig,
+                restartStateDir: $runtimeDir,
             );
         }
 

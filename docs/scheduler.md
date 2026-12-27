@@ -97,6 +97,14 @@ Notes:
 - A cron expression needs the package `dragonmantank/cron-expression`. Install it with `composer require dragonmantank/cron-expression`. Without it, the text is read as a relative date, and it is most likely not valid.
 - Cron uses the PHP default time zone of the server. Set it with `date.timezone` in `php.ini` or with `date_default_timezone_set()`. An ISO 8601 date and time has its own offset.
 
+## A timer that fires early
+
+The timer of a run can fire shortly before the planned time, for example after a correction of the system clock.
+For a cron expression or a date, the scheduler then counts the next run from the planned time.
+So one planned time does not give two runs.
+This applies when the timer is less than 60 seconds early.
+If the clock is set back further, the scheduler counts from the current time, as before.
+
 ## Fixed-rate runs
 
 Interval schedules are fixed-rate.
@@ -280,6 +288,13 @@ So a new run never overlaps a run that is still going.
 
 The scheduler does not check the [reload strategies](reload-strategies.md) `exception`, `max_requests`, `memory` and `always`.
 But `workerman:server reload` and a `file_monitor` reload restart it, and then the fixed times start again.
+
+## A scheduler that cannot start
+
+A scheduler that cannot boot the application waits before the next start.
+The wait doubles after each fast failure.
+See [Restart delay](supervisor.md#restart-delay).
+A reload ends the wait at once.
 
 ## Bad or missing schedule
 

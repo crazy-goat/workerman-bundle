@@ -24,6 +24,22 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.38
+
+### A scheduler or a process that cannot boot waits before the next start
+
+Before, the scheduler started again about one time each second when the kernel could not boot.
+A supervised process did the same with `restart.delay: 0`.
+Now the first wait is 1 second, and it doubles up to `restart.max_delay`.
+A reload ends the wait.
+
+With `restart.delay` above `0`, the delay now applies to the scheduler too.
+A scheduler that ends sooner than `restart.healthy_after` seconds after its start then waits before the next start.
+
+Change an alert that counts `exit with status 64000` lines.
+The log now also has an `[ERROR] ... cannot start` line with the reason.
+See [Restart delay](docs/supervisor.md#restart-delay).
+
 ## Upgrading to 0.37
 
 The changes about `.env` files and the cache of a build apply to a PHAR or BIN file only. Build the file again to get them.
