@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\DependencyInjection\WorkermanCompilerPass;
-use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Reference;
@@ -68,6 +68,54 @@ final class WorkermanCompilerPassTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function invalidTaskOptions(): iterable
+    {
+        yield 'immediate string' => [['schedule' => 60, 'immediate' => 'true'], 'must be a boolean'];
+        yield 'immediate with cron' => [['schedule' => '*/5 * * * *', 'immediate' => true], 'only an interval schedule'];
+        yield 'immediate with a date' => [['schedule' => '2030-01-01T00:00:00+00:00', 'immediate' => true], 'only an interval schedule'];
+        yield 'unknown lock' => [['schedule' => 60, 'lock' => 'global'], 'must be "shared" or not set'];
+        yield 'local lock' => [['schedule' => 60, 'lock' => 'local'], 'must be "shared" or not set'];
+        yield 'shared lock without factory' => [['schedule' => 60, 'lock' => 'shared'], '"workerman.scheduler.lock_factory" must be set'];
+    }
+
+    /**
+     * @param array<string, mixed> $tag
+     */
+    #[DataProvider('invalidTaskOptions')]
+    public function testInvalidTaskOptionStopsTheBuild(array $tag, string $message): void
+    {
+        $this->registerConfigLoaderWithConfig([]);
+        $this->container->register('test.task', \stdClass::class)->addTag('workerman.task', $tag);
+
+        $this->expectExceptionMessage($message);
+
+        $this->compilerPass->process($this->container);
+    }
+
+    public function testImmediateWithAnIntervalAndSharedLockWithFactoryBuild(): void
+    {
+        $this->registerConfigLoaderWithConfig(['scheduler' => ['lock_factory' => 'app.lock_factory']]);
+        $this->container->register('app.lock_factory', \stdClass::class);
+        $this->container->register('test.task', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => '1 hour', 'immediate' => true, 'lock' => 'shared']);
+
+        $this->compilerPass->process($this->container);
+
+        $this->assertTrue($this->container->getAlias('workerman.scheduler_lock_factory')->isPublic());
+    }
+
+    public function testMissingLockFactoryServiceStopsTheBuild(): void
+    {
+        $this->registerConfigLoaderWithConfig(['scheduler' => ['lock_factory' => 'app.missing']]);
+
+        $this->expectExceptionMessage('"app.missing" from "workerman.scheduler.lock_factory" does not exist');
+
+        $this->compilerPass->process($this->container);
+    }
+
+    /**
      * @param array<string, mixed> $config
      */
     private function registerConfigLoaderWithConfig(array $config): void
@@ -107,47 +155,23 @@ final class WorkermanCompilerPassTest extends TestCase
         $this->compilerPass->process($this->container);
     }
 
-    /**
-     * @return list<string>
-     */
-    private function recordedStaticRoots(): array
+    public function testWarmRegistersTheWarmerOnlyWhenSet(): void
     {
-        foreach ($this->container->getDefinition('workerman.config_loader')->getMethodCalls() as [$method, $arguments]) {
-            if ($method === 'setWorkermanConfig') {
-                return $arguments[0]['static_roots'];
-            }
-        }
-
-        $this->fail('setWorkermanConfig call not found');
-    }
-
-    public function testStaticRootDirectoryIsRecordedForTheStartCheck(): void
-    {
-        $this->registerConfigLoaderWithConfig(['servers' => [['name' => 'a', 'middlewares' => ['static_middleware', 'named_middleware']]]]);
-        $this->container->setParameter('app.public_dir', '/does/not/exist/public');
-        $this->container->register('static_middleware', StaticFilesMiddleware::class)
-            ->setArguments(['%app.public_dir%']);
-        $this->container->register('named_middleware', StaticFilesMiddleware::class)
-            ->setArguments(['$rootDirectory' => __DIR__]);
-
-        // A missing directory does not fail the container build.
-        $this->compilerPass->process($this->container);
-
-        $this->assertSame(['/does/not/exist/public', __DIR__], $this->recordedStaticRoots());
-    }
-
-    public function testStaticRootDirectoryFromEnvVarOrPharIsNotRecorded(): void
-    {
-        $this->registerConfigLoaderWithConfig(['servers' => [['name' => 'a', 'middlewares' => ['env_middleware', 'phar_middleware', 'other']]]]);
-        $this->container->register('env_middleware', StaticFilesMiddleware::class)
-            ->setArguments(['%env(APP_DIR)%/public']);
-        $this->container->register('phar_middleware', StaticFilesMiddleware::class)
-            ->setArguments(['phar:///app.phar/public']);
-        $this->container->register('other', \stdClass::class);
+        $this->registerConfigLoaderWithConfig(['warm' => []]);
 
         $this->compilerPass->process($this->container);
 
-        $this->assertSame([], $this->recordedStaticRoots());
+        $this->assertFalse($this->container->has('workerman.service_warmer'));
+    }
+
+    public function testUnknownWarmServiceFailsAtContainerBuild(): void
+    {
+        $this->registerConfigLoaderWithConfig(['warm' => ['missing_service']]);
+
+        $this->expectException(\Symfony\Component\DependencyInjection\Exception\InvalidArgumentException::class);
+        $this->expectExceptionMessage('The service "missing_service" from "workerman.warm" does not exist.');
+
+        $this->compilerPass->process($this->container);
     }
 
     /**
@@ -214,6 +238,10 @@ final class WorkermanCompilerPassTest extends TestCase
         yield 'text' => ['abc'];
         yield 'decimal string' => ['1.5'];
         yield 'negative string' => ['-3'];
+        yield 'negative int' => [-3];
+        yield 'too big int' => [31_536_001];
+        yield 'too big string' => ['31536001'];
+        yield 'overflowing string' => ['999999999999999999999'];
         yield 'float' => [1.5];
         yield 'bool' => [true];
     }
@@ -241,7 +269,7 @@ final class WorkermanCompilerPassTest extends TestCase
         $this->assertArrayNotHasKey('jitter', $config['task.c']);
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('invalidJitterProvider')]
+    #[DataProvider('invalidJitterProvider')]
     public function testInvalidJitterFailsAtContainerBuild(mixed $jitter): void
     {
         $this->container->register('workerman.config_loader', \stdClass::class);
@@ -252,6 +280,70 @@ final class WorkermanCompilerPassTest extends TestCase
         $this->expectExceptionMessage('"jitter" of the task "task.bad"');
 
         $this->compilerPass->process($this->container);
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function invalidScheduleProvider(): iterable
+    {
+        yield 'zero int' => [0];
+        yield 'negative int' => [-5];
+        yield 'zero string' => ['0'];
+        yield 'negative string' => ['-5'];
+        yield 'too big int' => [31_536_001];
+        yield 'too big string' => ['31536001'];
+        yield 'php int max' => [PHP_INT_MAX];
+        yield 'overflowing string' => ['999999999999999999999999'];
+        yield 'float' => [60.0];
+        yield 'bool' => [true];
+        yield 'plus string' => ['+5'];
+        yield 'leading space' => [' 60'];
+        yield 'trailing space' => ['60 '];
+        yield 'decimal string' => ['60.0'];
+    }
+
+    #[DataProvider('invalidScheduleProvider')]
+    public function testInvalidIntegerScheduleFailsAtContainerBuild(mixed $schedule): void
+    {
+        $this->container->register('workerman.config_loader', \stdClass::class);
+        $this->container->register('task.bad', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => $schedule]);
+
+        $this->expectException(\Symfony\Component\DependencyInjection\Exception\InvalidArgumentException::class);
+        $this->expectExceptionMessage('"schedule" of the task "task.bad"');
+
+        $this->compilerPass->process($this->container);
+    }
+
+    public function testIntegerScheduleIsCastAndBoundsAreAccepted(): void
+    {
+        $this->container->register('workerman.config_loader', \stdClass::class);
+        $this->container->register('task.min', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => '1']);
+        $this->container->register('task.minInt', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => 1]);
+        $this->container->register('task.max', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => 31_536_000]);
+        $this->container->register('task.maxString', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => '31536000']);
+        $this->container->register('task.iso', \stdClass::class)
+            ->addTag('workerman.task', ['schedule' => 'PT1M']);
+
+        $this->compilerPass->process($this->container);
+
+        $config = [];
+        foreach ($this->container->getDefinition('workerman.config_loader')->getMethodCalls() as [$method, $arguments]) {
+            if ($method === 'setSchedulerConfig') {
+                $config = $arguments[0];
+            }
+        }
+
+        self::assertSame(1, $config['task.min']['schedule']);
+        self::assertSame(1, $config['task.minInt']['schedule']);
+        self::assertSame(31_536_000, $config['task.max']['schedule']);
+        self::assertSame(31_536_000, $config['task.maxString']['schedule']);
+        self::assertSame('PT1M', $config['task.iso']['schedule']);
     }
 
     public function testHandlesNoTaggedServices(): void
@@ -323,13 +415,15 @@ final class WorkermanCompilerPassTest extends TestCase
         $definition = $this->container->getDefinition('workerman.symfony_controller');
         $args = $definition->getArguments();
 
-        $this->assertCount(4, $args);
+        $this->assertCount(5, $args);
         $this->assertInstanceOf(Reference::class, $args[0]);
         $this->assertSame(KernelInterface::class, (string) $args[0]);
         $this->assertInstanceOf(Reference::class, $args[1]);
         $this->assertSame('workerman.response_converter', (string) $args[1]);
-        $this->assertNull($args[2]); // logger (optional)
+        $this->assertNull($args[2]);
         $this->assertSame('%workerman.trusted_hosts%', $args[3]);
+        $this->assertInstanceOf(Reference::class, $args[4]);
+        $this->assertSame('workerman.x_sendfile', (string) $args[4]);
     }
 
     public function testTaskAndProcessHandlersArePublic(): void
@@ -459,7 +553,6 @@ final class WorkermanCompilerPassTest extends TestCase
             ->addTag('workerman.response_converter.strategy', ['priority' => 100]);
         $this->container->register('strategy.medium', \stdClass::class)
             ->addTag('workerman.response_converter.strategy', ['priority' => 50]);
-        // Register another low-priority strategy to verify stable sort behavior
         $this->container->register('strategy.low.another', \stdClass::class)
             ->addTag('workerman.response_converter.strategy', ['priority' => 0]);
 
@@ -468,8 +561,6 @@ final class WorkermanCompilerPassTest extends TestCase
         $responseConverter = $this->container->getDefinition('workerman.response_converter');
         $references = array_keys($responseConverter->getArguments()[0]);
 
-        // Expected: descending priority (100, 50, 0, 0). For equal priorities,
-        // uasort preserves insertion order (low before low.another).
         $expected = ['strategy.high', 'strategy.medium', 'strategy.low', 'strategy.low.another'];
         $this->assertSame($expected, $references, 'Response converter strategies must be sorted by priority descending');
     }

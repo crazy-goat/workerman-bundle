@@ -2,43 +2,11 @@
 
 declare(strict_types=1);
 
-/**
- * Verifies that the exception-hierarchy tree in UPGRADE.md matches the types
- * declared in src/Exception/.
- *
- * PR #814 fixed the tree by hand (four classes were missing — pre-existing
- * drift), but nothing prevented the next drift: the doc tree is a static
- * copy of a hierarchy the code owns. This gate parses the `text` fenced
- * block under "**Exception hierarchy:**" in UPGRADE.md and compares it
- * against the tokenizer-discovered declarations in src/Exception/:
- *
- *   1. the SET of type short names must be identical (missing/extra fail);
- *   2. every nesting edge in the tree (child indented under a parent) must
- *      match the child's real parent class or one of its directly
- *      implemented/extended interfaces (short names);
- *   3. every explicit "(extends X)" annotation in the tree must match the
- *      type's real parent class / extended interface (short name).
- *
- * Usage: php bin/check-upgrade-exceptions.php [options]
- *
- * Options:
- *   --root=DIR            repository root holding UPGRADE.md and src/Exception/
- *                         (default: the parent of bin/)
- *   --help                show this help
- *
- * Exit codes:
- *   0  the doc tree matches src/Exception/
- *   1  the doc tree drifts from src/Exception/ (missing/extra types, wrong
- *      parent links, missing tree block)
- *   2  usage error (unknown option, missing root, missing/unreadable files)
- */
-
 const UPGRADE_EXCEPTIONS_DIR_REL = 'src/Exception';
 const UPGRADE_EXCEPTIONS_FILE = 'UPGRADE.md';
 
 /**
  * @param list<string> $argv
- *
  * @return array{root: string}
  */
 function checkUpgradeExceptionsParseArgs(array $argv): array
@@ -55,8 +23,6 @@ function checkUpgradeExceptionsParseArgs(array $argv): array
         if (str_starts_with($arg, '--root=')) {
             $value = substr($arg, 7);
 
-            // An empty value would resolve via realpath('') to the working
-            // directory (issue #1044), silently checking the wrong tree.
             if ($value === '') {
                 fwrite(STDERR, "--root= requires a directory path (see --help)\n");
                 exit(2);
@@ -84,7 +50,7 @@ function checkUpgradeExceptionsParseArgs(array $argv): array
 /** @param list<string> $argv */
 function checkUpgradeExceptionsPrintUsage(array $argv): void
 {
-    fwrite(STDOUT, ($argv[0] ?? 'bin/check-upgrade-exceptions.php') . " — verify the UPGRADE.md exception tree matches src/Exception/\n\n");
+    fwrite(STDOUT, ($argv[0] ?? 'bin/check-upgrade-exceptions.php') . " — verify the UPGRADE.md exception tree and the exception types it names match src/Exception/\n\n");
     fwrite(STDOUT, "Usage: php bin/check-upgrade-exceptions.php [options]\n\n");
     fwrite(STDOUT, "Options:\n");
     fwrite(STDOUT, "  --root=DIR            repository root holding UPGRADE.md and src/Exception/\n");
@@ -92,10 +58,6 @@ function checkUpgradeExceptionsPrintUsage(array $argv): void
     fwrite(STDOUT, "  --help                show this help\n");
 }
 
-/**
- * Short name of a (possibly qualified) type reference: strip the leading
- * backslash and keep the segment after the last namespace separator.
- */
 function checkUpgradeExceptionsShortName(string $name): string
 {
     $name = ltrim(trim($name), '\\');
@@ -105,71 +67,25 @@ function checkUpgradeExceptionsShortName(string $name): string
 }
 
 /**
- * Parse the exception-hierarchy tree out of UPGRADE.md.
- *
  * @return array{names: array<string, true>, edges: list<array{child: string, parent: string}>, explicit: list<array{child: string, parent: string}>}
  */
 function checkUpgradeExceptionsParseTree(string $path): array
 {
-    $source = @file_get_contents($path);
-
-    if ($source === false) {
-        fwrite(STDERR, sprintf("check-upgrade-exceptions: error: cannot read %s\n", $path));
-        exit(2);
-    }
-
-    $markerPos = strpos($source, '**Exception hierarchy:**');
-
-    if ($markerPos === false) {
-        fwrite(STDERR, sprintf("check-upgrade-exceptions: error: no exception-hierarchy tree (no **Exception hierarchy:** section found in %s)\n", UPGRADE_EXCEPTIONS_FILE));
-        exit(1);
-    }
-
-    $scope = substr($source, $markerPos);
-
-    if (!preg_match_all('/```text\n(.*?)\n```/s', $scope, $blocks)) {
-        fwrite(STDERR, sprintf("check-upgrade-exceptions: error: no ```text block found in %s\n", UPGRADE_EXCEPTIONS_FILE));
-        exit(1);
-    }
-
-    $tree = $blocks[1][0];
-
-    if (!str_contains($tree, '├──') && !str_contains($tree, '└──')) {
-        fwrite(STDERR, sprintf("check-upgrade-exceptions: error: no exception-hierarchy tree (the first ```text block after **Exception hierarchy:** holds no hierarchy listing) found in %s\n", UPGRADE_EXCEPTIONS_FILE));
-        exit(1);
-    }
-
     $names = [];
     $edges = [];
     $explicit = [];
     $stack = [];
 
-    foreach (explode("\n", $tree) as $line) {
+    foreach (explode("\n", checkUpgradeExceptionsReadTreeBlock($path)) as $line) {
         if (trim($line) === '') {
             continue;
         }
 
-        $ascii = str_replace(['│', '├──', '└──', '──'], ['|', '+--', '+--', '--'], $line);
-        $marker = strpos($ascii, '+--');
-
-        if ($marker === false) {
-            $depth = 0;
-            $rest = trim($ascii);
-        } else {
-            $depth = 1 + intdiv($marker, 4);
-            $rest = trim(substr($ascii, $marker + 3));
-        }
-
-        if (!preg_match('/^([A-Za-z_][A-Za-z0-9_]*)(?:\s*\(extends\s*([^)]+)\))?/', $rest, $m)) {
-            fwrite(STDERR, sprintf("check-upgrade-exceptions: error: cannot parse tree line: %s\n", $line));
-            exit(1);
-        }
-
-        $name = $m[1];
+        [$depth, $name, $explicitParent] = checkUpgradeExceptionsParseTreeLine($line);
         $names[$name] = true;
 
-        if (isset($m[2]) && trim($m[2]) !== '') {
-            $explicit[] = ['child' => $name, 'parent' => checkUpgradeExceptionsShortName($m[2])];
+        if ($explicitParent !== null) {
+            $explicit[] = ['child' => $name, 'parent' => $explicitParent];
         }
 
         $stack[$depth] = $name;
@@ -192,12 +108,168 @@ function checkUpgradeExceptionsParseTree(string $path): array
     return ['names' => $names, 'edges' => $edges, 'explicit' => $explicit];
 }
 
+function checkUpgradeExceptionsReadUpgradeFile(string $path): string
+{
+    $source = @file_get_contents($path);
+
+    if ($source === false) {
+        fwrite(STDERR, sprintf("check-upgrade-exceptions: error: cannot read %s\n", $path));
+        exit(2);
+    }
+
+    return $source;
+}
+
+function checkUpgradeExceptionsReadTreeBlock(string $path): string
+{
+    $source = checkUpgradeExceptionsReadUpgradeFile($path);
+    $markerPos = strpos($source, '**Exception hierarchy:**');
+
+    if ($markerPos === false) {
+        fwrite(STDERR, sprintf("check-upgrade-exceptions: error: no exception-hierarchy tree (no **Exception hierarchy:** section found in %s)\n", UPGRADE_EXCEPTIONS_FILE));
+        exit(1);
+    }
+
+    $scope = substr($source, $markerPos);
+
+    if (!preg_match_all('/```text\n(.*?)\n```/s', $scope, $blocks)) {
+        fwrite(STDERR, sprintf("check-upgrade-exceptions: error: no ```text block found in %s\n", UPGRADE_EXCEPTIONS_FILE));
+        exit(1);
+    }
+
+    $tree = $blocks[1][0];
+
+    if (!str_contains($tree, '├──') && !str_contains($tree, '└──')) {
+        fwrite(STDERR, sprintf("check-upgrade-exceptions: error: no exception-hierarchy tree (the first ```text block after **Exception hierarchy:** holds no hierarchy listing) found in %s\n", UPGRADE_EXCEPTIONS_FILE));
+        exit(1);
+    }
+
+    return $tree;
+}
+
 /**
- * Discover every type declared in src/Exception/ with its parent class and
- * directly implemented/extended interfaces (short names), using the
- * tokenizer so that "class"/"interface" inside comments or strings is never
- * mistaken for a declaration.
- *
+ * @return array{0: int, 1: string, 2: string|null}
+ */
+function checkUpgradeExceptionsParseTreeLine(string $line): array
+{
+    $ascii = str_replace(['│', '├──', '└──', '──'], ['|', '+--', '+--', '--'], $line);
+    $marker = strpos($ascii, '+--');
+
+    if ($marker === false) {
+        $depth = 0;
+        $rest = trim($ascii);
+    } else {
+        $depth = 1 + intdiv($marker, 4);
+        $rest = trim(substr($ascii, $marker + 3));
+    }
+
+    if (!preg_match('/^([A-Za-z_][A-Za-z0-9_]*)(?:\s*\(extends\s*([^)]+)\))?/', $rest, $m)) {
+        fwrite(STDERR, sprintf("check-upgrade-exceptions: error: cannot parse tree line: %s\n", $line));
+        exit(1);
+    }
+
+    $explicitParent = isset($m[2]) && trim($m[2]) !== '' ? checkUpgradeExceptionsShortName($m[2]) : null;
+
+    return [$depth, $m[1], $explicitParent];
+}
+
+/**
+ * @return array<string, true>
+ */
+function checkUpgradeExceptionsParseNamedTypes(string $path): array
+{
+    $scope = checkUpgradeExceptionsNamedTypeScope(checkUpgradeExceptionsReadUpgradeFile($path));
+    $names = [];
+
+    if (preg_match_all('/(?<!`)`([^`\n]+)`(?!`)/', $scope, $spans)) {
+        foreach ($spans[1] as $span) {
+            $span = trim($span);
+
+            if (preg_match('/^(\\\\?[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*)$/', $span)) {
+                checkUpgradeExceptionsAddNamedType($names, $span);
+            }
+        }
+    }
+
+    foreach (checkUpgradeExceptionsReferencedNames($scope) as $name) {
+        checkUpgradeExceptionsAddNamedType($names, $name);
+    }
+
+    return $names;
+}
+
+/**
+ * @return list<string>
+ */
+function checkUpgradeExceptionsReferencedNames(string $scope): array
+{
+    preg_match_all('/^\h*use\s+(?!function\s|const\s)((?:[A-Za-z_][A-Za-z0-9_]*\\\\)*[A-Za-z_][A-Za-z0-9_]*Exception)(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?\s*;/m', $scope, $uses);
+    preg_match_all('/\bcatch\s*\(([^)]*)\)/', $scope, $catchGroups);
+    preg_match_all('/\bnew\s+(\\\\?[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*Exception)\s*\(/', $scope, $news);
+
+    $caught = [];
+
+    foreach ($catchGroups[1] as $group) {
+        preg_match_all('/(\\\\?[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*Exception)\b/', $group, $catches);
+        $caught = [...$caught, ...$catches[1]];
+    }
+
+    return [...$uses[1], ...$caught, ...$news[1]];
+}
+
+function checkUpgradeExceptionsNamedTypeScope(string $source): string
+{
+    $markerPos = strpos($source, '**Exception hierarchy:**');
+
+    if ($markerPos === false) {
+        return $source;
+    }
+
+    $after = substr($source, $markerPos);
+
+    if (!preg_match('/```text\n(.*?)\n```/s', $after, $blocks)) {
+        return $source;
+    }
+
+    $blockPos = strpos($after, $blocks[0][0]);
+
+    if ($blockPos === false) {
+        return $source;
+    }
+
+    $start = $markerPos + $blockPos;
+
+    return substr($source, 0, $start) . substr($source, $start + strlen($blocks[0][0]));
+}
+
+/**
+ * @param array<string, true> $names
+ */
+function checkUpgradeExceptionsAddNamedType(array &$names, string $name): void
+{
+    $qualified = ltrim(trim($name), '\\');
+    $separator = strrpos($qualified, '\\');
+
+    if ($separator !== false) {
+        $namespace = substr($qualified, 0, $separator);
+
+        if ($namespace !== 'CrazyGoat\\WorkermanBundle' && !str_starts_with($namespace, 'CrazyGoat\\WorkermanBundle\\')) {
+            return;
+        }
+    } elseif (str_starts_with(ltrim($name), '\\')) {
+        return;
+    }
+
+    $short = checkUpgradeExceptionsShortName($name);
+
+    if ($short === 'Exception' || !str_ends_with($short, 'Exception')) {
+        return;
+    }
+
+    $names[$short] = true;
+}
+
+/**
  * @return array<string, array{parent: string|null, interfaces: list<string>}>
  */
 function checkUpgradeExceptionsDeclaredTypes(string $exceptionDir): array
@@ -215,87 +287,9 @@ function checkUpgradeExceptionsDeclaredTypes(string $exceptionDir): array
         }
 
         $source = (string) file_get_contents((string) $file->getRealPath());
-        $tokens = \token_get_all($source);
-        $count = \count($tokens);
 
-        for ($i = 0; $i < $count; ++$i) {
-            if (!\is_array($tokens[$i])) {
-                continue;
-            }
-
-            $id = $tokens[$i][0];
-
-            if (!\in_array($id, [\T_INTERFACE, \T_CLASS, \T_TRAIT], true) && (\defined('T_ENUM') === false || $id !== \T_ENUM)) {
-                continue;
-            }
-
-            for ($k = $i - 1; $k >= 0; --$k) {
-                if (\is_array($tokens[$k]) && \in_array($tokens[$k][0], [\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT], true)) {
-                    continue;
-                }
-
-                if (\is_array($tokens[$k]) && $tokens[$k][0] === \T_DOUBLE_COLON) {
-                    continue 2;
-                }
-
-                break;
-            }
-
-            $name = null;
-
-            for ($j = $i + 1; $j < $count; ++$j) {
-                if (!\is_array($tokens[$j])) {
-                    break;
-                }
-
-                if (\in_array($tokens[$j][0], [\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT], true)) {
-                    continue;
-                }
-
-                if ($tokens[$j][0] === \T_STRING) {
-                    $name = $tokens[$j][1];
-                }
-
-                $i = $j;
-
-                break;
-            }
-
-            if ($name === null) {
-                continue;
-            }
-
-            $parent = null;
-            $interfaces = [];
-
-            for ($j = $i + 1; $j < $count; ++$j) {
-                if (!\is_array($tokens[$j])) {
-                    if ($tokens[$j] === '{' || $tokens[$j] === ';') {
-                        $i = $j;
-
-                        break;
-                    }
-
-                    continue;
-                }
-
-                $tid = $tokens[$j][0];
-
-                if ($tid === \T_EXTENDS) {
-                    $parent = checkUpgradeExceptionsShortName(checkUpgradeExceptionsReadName($tokens, $j + 1, $count));
-                } elseif ($tid === \T_IMPLEMENTS) {
-                    $interfaces = array_map(
-                        checkUpgradeExceptionsShortName(...),
-                        checkUpgradeExceptionsReadNameList($tokens, $j + 1, $count),
-                    );
-                } elseif (\in_array($tid, [\T_CLASS, \T_INTERFACE, \T_TRAIT], true) || (\defined('T_ENUM') && $tid === \T_ENUM)) {
-                    $i = $j - 1;
-
-                    break;
-                }
-            }
-
-            $declared[$name] = ['parent' => $parent, 'interfaces' => $interfaces];
+        foreach (checkUpgradeExceptionsDeclaredTypesInTokens(\token_get_all($source)) as $name => $declaration) {
+            $declared[$name] = $declaration;
         }
     }
 
@@ -303,8 +297,112 @@ function checkUpgradeExceptionsDeclaredTypes(string $exceptionDir): array
 }
 
 /**
- * Read a single (possibly qualified) name starting at token $from.
- *
+ * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+ * @return array<string, array{parent: string|null, interfaces: list<string>}>
+ */
+function checkUpgradeExceptionsDeclaredTypesInTokens(array $tokens): array
+{
+    $declared = [];
+    $count = \count($tokens);
+
+    for ($i = 0; $i < $count; ++$i) {
+        if (!\is_array($tokens[$i]) || !checkUpgradeExceptionsIsTypeKeyword($tokens[$i][0])) {
+            continue;
+        }
+
+        if (checkUpgradeExceptionsFollowsDoubleColon($tokens, $i)) {
+            continue;
+        }
+
+        [$name, $i] = checkUpgradeExceptionsReadDeclaredName($tokens, $i, $count);
+
+        if ($name === null) {
+            continue;
+        }
+
+        [$declared[$name], $i] = checkUpgradeExceptionsReadHeritage($tokens, $i, $count);
+    }
+
+    return $declared;
+}
+
+function checkUpgradeExceptionsIsTypeKeyword(mixed $id): bool
+{
+    return \in_array($id, [\T_CLASS, \T_INTERFACE, \T_TRAIT], true) || (\defined('T_ENUM') && $id === \T_ENUM);
+}
+
+function checkUpgradeExceptionsIsTrivia(mixed $token): bool
+{
+    return \is_array($token) && \in_array($token[0], [\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT], true);
+}
+
+/**
+ * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+ */
+function checkUpgradeExceptionsFollowsDoubleColon(array $tokens, int $keyword): bool
+{
+    $k = $keyword - 1;
+
+    while ($k >= 0 && checkUpgradeExceptionsIsTrivia($tokens[$k])) {
+        --$k;
+    }
+
+    return $k >= 0 && \is_array($tokens[$k]) && $tokens[$k][0] === \T_DOUBLE_COLON;
+}
+
+/**
+ * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+ * @return array{0: string|null, 1: int}
+ */
+function checkUpgradeExceptionsReadDeclaredName(array $tokens, int $keyword, int $count): array
+{
+    for ($j = $keyword + 1; $j < $count && \is_array($tokens[$j]); ++$j) {
+        if (checkUpgradeExceptionsIsTrivia($tokens[$j])) {
+            continue;
+        }
+
+        return [$tokens[$j][0] === \T_STRING ? $tokens[$j][1] : null, $j];
+    }
+
+    return [null, $keyword];
+}
+
+/**
+ * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+ * @return array{0: array{parent: string|null, interfaces: list<string>}, 1: int}
+ */
+function checkUpgradeExceptionsReadHeritage(array $tokens, int $nameAt, int $count): array
+{
+    $parent = null;
+    $interfaces = [];
+
+    for ($j = $nameAt + 1; $j < $count; ++$j) {
+        $token = $tokens[$j];
+
+        if (!\is_array($token)) {
+            if ($token === '{' || $token === ';') {
+                return [['parent' => $parent, 'interfaces' => $interfaces], $j];
+            }
+
+            continue;
+        }
+
+        if ($token[0] === \T_EXTENDS) {
+            $parent = checkUpgradeExceptionsShortName(checkUpgradeExceptionsReadName($tokens, $j + 1, $count));
+        } elseif ($token[0] === \T_IMPLEMENTS) {
+            $interfaces = array_map(
+                checkUpgradeExceptionsShortName(...),
+                checkUpgradeExceptionsReadNameList($tokens, $j + 1, $count),
+            );
+        } elseif (checkUpgradeExceptionsIsTypeKeyword($token[0])) {
+            return [['parent' => $parent, 'interfaces' => $interfaces], $j - 1];
+        }
+    }
+
+    return [['parent' => $parent, 'interfaces' => $interfaces], $nameAt];
+}
+
+/**
  * @param list<mixed> $tokens
  */
 function checkUpgradeExceptionsReadName(array $tokens, int $from, int $count): string
@@ -339,11 +437,7 @@ function checkUpgradeExceptionsReadName(array $tokens, int $from, int $count): s
 }
 
 /**
- * Read a comma-separated list of (possibly qualified) names starting at
- * token $from.
- *
  * @param list<mixed> $tokens
- *
  * @return list<string>
  */
 function checkUpgradeExceptionsReadNameList(array $tokens, int $from, int $count): array
@@ -393,6 +487,121 @@ function checkUpgradeExceptionsReadNameList(array $tokens, int $from, int $count
 }
 
 /**
+ * @param list<string> $srcNames
+ * @param list<string> $docNames
+ * @return list<string>
+ */
+function checkUpgradeExceptionsNameFailures(array $srcNames, array $docNames): array
+{
+    $failures = [];
+
+    foreach (array_diff($srcNames, $docNames) as $missing) {
+        $failures[] = sprintf('check-upgrade-exceptions: error: %s is declared in %s but missing from the %s exception-hierarchy tree', $missing, UPGRADE_EXCEPTIONS_DIR_REL, UPGRADE_EXCEPTIONS_FILE);
+    }
+
+    foreach (array_diff($docNames, $srcNames) as $extra) {
+        $failures[] = sprintf('check-upgrade-exceptions: error: %s is listed in the %s exception-hierarchy tree but declares no type in %s', $extra, UPGRADE_EXCEPTIONS_FILE, UPGRADE_EXCEPTIONS_DIR_REL);
+    }
+
+    return $failures;
+}
+
+/**
+ * @param array{parent: string|null, interfaces: list<string>} $declaration
+ */
+function checkUpgradeExceptionsDescribeHeritage(array $declaration): string
+{
+    return ($declaration['parent'] ?? '(nothing)')
+        . ($declaration['interfaces'] === [] ? '' : ' implements ' . implode(', ', $declaration['interfaces']));
+}
+
+/**
+ * @param list<array{child: string, parent: string}> $edges
+ * @param array<string, array{parent: string|null, interfaces: list<string>}> $declared
+ * @return list<string>
+ */
+function checkUpgradeExceptionsEdgeFailures(array $edges, array $declared): array
+{
+    $failures = [];
+
+    foreach ($edges as $edge) {
+        $child = $edge['child'];
+        $parent = $edge['parent'];
+
+        if (!isset($declared[$child]) || !isset($declared[$parent])) {
+            continue;
+        }
+
+        $actual = $declared[$child];
+        $candidates = $actual['interfaces'];
+
+        if ($actual['parent'] !== null) {
+            $candidates[] = $actual['parent'];
+        }
+
+        if (!\in_array($parent, $candidates, true)) {
+            $failures[] = sprintf(
+                'check-upgrade-exceptions: error: %s is nested under %s in %s but extends %s',
+                $child,
+                $parent,
+                UPGRADE_EXCEPTIONS_FILE,
+                checkUpgradeExceptionsDescribeHeritage($actual),
+            );
+        }
+    }
+
+    return $failures;
+}
+
+/**
+ * @param list<array{child: string, parent: string}> $explicit
+ * @param array<string, array{parent: string|null, interfaces: list<string>}> $declared
+ * @return list<string>
+ */
+function checkUpgradeExceptionsExplicitParentFailures(array $explicit, array $declared): array
+{
+    $failures = [];
+
+    foreach ($explicit as $item) {
+        $child = $item['child'];
+
+        if (!isset($declared[$child])) {
+            continue;
+        }
+
+        if ($declared[$child]['parent'] !== $item['parent'] && !\in_array($item['parent'], $declared[$child]['interfaces'], true)) {
+            $failures[] = sprintf(
+                'check-upgrade-exceptions: error: %s says "(extends %s)" in %s but the declaration extends %s',
+                $child,
+                $item['parent'],
+                UPGRADE_EXCEPTIONS_FILE,
+                checkUpgradeExceptionsDescribeHeritage($declared[$child]),
+            );
+        }
+    }
+
+    return $failures;
+}
+
+/**
+ * @param array<string, true> $namedTypes
+ * @param array<string, array{parent: string|null, interfaces: list<string>}> $declared
+ * @return list<string>
+ */
+function checkUpgradeExceptionsNamedTypeFailures(array $namedTypes, array $declared): array
+{
+    $failures = [];
+
+    foreach (array_keys($namedTypes) as $named) {
+        if (!isset($declared[$named])) {
+            $failures[] = sprintf('check-upgrade-exceptions: error: %s is named in %s but declares no type in %s', $named, UPGRADE_EXCEPTIONS_FILE, UPGRADE_EXCEPTIONS_DIR_REL);
+        }
+    }
+
+    return $failures;
+}
+
+/**
  * @param array{root: string} $options
  */
 function checkUpgradeExceptionsMain(array $options): void
@@ -425,61 +634,12 @@ function checkUpgradeExceptionsMain(array $options): void
     $srcNames = array_keys($declared);
     sort($srcNames);
 
-    $failures = [];
-
-    foreach (array_diff($srcNames, $docNames) as $missing) {
-        $failures[] = sprintf('check-upgrade-exceptions: error: %s is declared in %s but missing from the %s exception-hierarchy tree', $missing, UPGRADE_EXCEPTIONS_DIR_REL, UPGRADE_EXCEPTIONS_FILE);
-    }
-
-    foreach (array_diff($docNames, $srcNames) as $extra) {
-        $failures[] = sprintf('check-upgrade-exceptions: error: %s is listed in the %s exception-hierarchy tree but declares no type in %s', $extra, UPGRADE_EXCEPTIONS_FILE, UPGRADE_EXCEPTIONS_DIR_REL);
-    }
-
-    foreach ($tree['edges'] as $edge) {
-        $child = $edge['child'];
-        $parent = $edge['parent'];
-
-        if (!isset($declared[$child]) || !isset($declared[$parent])) {
-            continue;
-        }
-
-        $actual = $declared[$child];
-        $candidates = $actual['interfaces'];
-
-        if ($actual['parent'] !== null) {
-            $candidates[] = $actual['parent'];
-        }
-
-        if (!\in_array($parent, $candidates, true)) {
-            $failures[] = sprintf(
-                'check-upgrade-exceptions: error: %s is nested under %s in %s but extends %s%s',
-                $child,
-                $parent,
-                UPGRADE_EXCEPTIONS_FILE,
-                $actual['parent'] ?? '(nothing)',
-                $actual['interfaces'] === [] ? '' : ' implements ' . implode(', ', $actual['interfaces']),
-            );
-        }
-    }
-
-    foreach ($tree['explicit'] as $item) {
-        $child = $item['child'];
-
-        if (!isset($declared[$child])) {
-            continue;
-        }
-
-        if ($declared[$child]['parent'] !== $item['parent'] && !\in_array($item['parent'], $declared[$child]['interfaces'], true)) {
-            $failures[] = sprintf(
-                'check-upgrade-exceptions: error: %s says "(extends %s)" in %s but the declaration extends %s%s',
-                $child,
-                $item['parent'],
-                UPGRADE_EXCEPTIONS_FILE,
-                $declared[$child]['parent'] ?? '(nothing)',
-                $declared[$child]['interfaces'] === [] ? '' : ' implements ' . implode(', ', $declared[$child]['interfaces']),
-            );
-        }
-    }
+    $failures = [
+        ...checkUpgradeExceptionsNameFailures($srcNames, $docNames),
+        ...checkUpgradeExceptionsEdgeFailures($tree['edges'], $declared),
+        ...checkUpgradeExceptionsExplicitParentFailures($tree['explicit'], $declared),
+        ...checkUpgradeExceptionsNamedTypeFailures(checkUpgradeExceptionsParseNamedTypes($upgradeFile), $declared),
+    ];
 
     if ($failures !== []) {
         foreach ($failures as $failure) {
@@ -490,7 +650,7 @@ function checkUpgradeExceptionsMain(array $options): void
         exit(1);
     }
 
-    fwrite(STDOUT, sprintf("check-upgrade-exceptions: OK — %s tree lists all %d type(s) declared in %s with matching parents\n", UPGRADE_EXCEPTIONS_FILE, \count($srcNames), $exceptionDir));
+    fwrite(STDOUT, sprintf("check-upgrade-exceptions: OK — %s tree lists all %d type(s) declared in %s with matching parents, and every type named outside the tree is declared\n", UPGRADE_EXCEPTIONS_FILE, \count($srcNames), $exceptionDir));
     exit(0);
 }
 

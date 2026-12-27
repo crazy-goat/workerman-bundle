@@ -41,6 +41,9 @@ In Docker, do not publish the port of the app.
 Only the proxy needs to reach it.
 See [Docker](deployment.md#docker).
 
+A TCP load balancer (for example HAProxy in `mode tcp`) cannot set these headers.
+Use the [PROXY protocol](http-server.md#proxy-protocol) there.
+
 ## Trusted proxies
 
 Behind a proxy, the server sees the address of the proxy as the client.
@@ -100,6 +103,8 @@ This nginx config is tested.
 In our test, the server was a Docker container, and `server` in `upstream` was `app:8080` instead of `127.0.0.1:8080`.
 It serves HTTPS with HTTP/2, files from `public/` and the rest from the server:
 
+Before you set `early_hints: true`, read [this](http-server.md#before-you-turn-it-on). Some nginx versions hang with a `103` and upstream keep-alive.
+
 ```nginx
 upstream app {
     server 127.0.0.1:8080;
@@ -142,6 +147,8 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Host $host;
         proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Sendfile-Type "";
+        proxy_set_header X-Accel-Mapping "";
         proxy_connect_timeout 5s;
         proxy_read_timeout 60s;
     }
@@ -161,6 +168,7 @@ What the directives do:
 - `location ~ \.php$` is important: `public/` of a Symfony app has `index.php`.
   Without this rule, `try_files` finds the file and nginx sends its source code.
   We saw this in a test.
+- The empty `X-Sendfile-Type` and `X-Accel-Mapping` remove these headers of the client. See [X-Sendfile-Type](#x-sendfile-type).
 - `deny all` for dotfiles keeps `.env` and similar files private.
   The `(?!well-known/)` part keeps `/.well-known/` open, which tools like certbot need.
 
@@ -176,7 +184,10 @@ This `Caddyfile` is tested in the same way (with `app:8080`, and `local_certs` f
 
 ```
 example.com {
-    reverse_proxy 127.0.0.1:8080
+    reverse_proxy 127.0.0.1:8080 {
+        header_up -X-Sendfile-Type
+        header_up -X-Accel-Mapping
+    }
 }
 ```
 
@@ -186,6 +197,84 @@ It ignores the values that a client sends, unless you list the client in the Cad
 We sent `X-Forwarded-For: 6.6.6.6` from outside, and the app still saw the real client address.
 Caddy does not send `X-Forwarded-Port`.
 Symfony then reads the port from the `Host` header, which is right when the client uses the port of the URL.
+
+## X-Sendfile-Type
+
+The `X-Sendfile-Type` and `X-Accel-Mapping` request headers are settings of a proxy, not of a client.
+The examples on this page remove them.
+If your application trusts this header, let the proxy set your own values, for example in nginx:
+
+```conf
+proxy_set_header X-Sendfile-Type X-Accel-Redirect;
+proxy_set_header X-Accel-Mapping /var/www/myapp/var/files/=/protected/;
+```
+
+Add an `internal` location for `/protected/`. Read [the security note](security.md#binaryfileresponse-and-the-x-sendfile-type-request-header) first.
+
+## Unix socket
+
+If the proxy runs on the same host, the server can listen on a Unix socket.
+A Unix socket is a file.
+It opens no network port, and the file permissions control who can connect.
+
+```yaml
+# config/packages/workerman.yaml
+workerman:
+  user: www-data
+  servers:
+    - name: web
+      listen: http+unix:///run/app/app.sock
+      socket_mode: '0660'
+      socket_group: www-data
+      processes: 4
+```
+
+nginx uses the socket in `upstream`.
+The rest of the [nginx config](#nginx) above does not change:
+
+```nginx
+upstream app {
+    server unix:/run/app/app.sock;
+    keepalive 16;
+    keepalive_timeout 20s;
+}
+```
+
+Without `upstream`, write `proxy_pass http://unix:/run/app/app.sock;`.
+
+To connect, nginx needs two permissions:
+
+- Write permission on the socket. Set `socket_group` to a group of the nginx user.
+- Search (`x`) permission on each directory of the path.
+
+Rules for the socket file:
+
+- The path must be absolute. The maximum length is 107 bytes on Linux and 103 bytes on macOS.
+- The directory must exist. The server does not create it. `/run` is empty after a reboot, so let your service manager create the directory (in systemd: `RuntimeDirectory=app`).
+- At start, the server removes an old socket file if no process listens on it.
+- At start, the server stops with an error if the path is not a socket, or if another server listens on it.
+  It writes this error to `log_file` and to STDERR, and `start` exits with code 1. See [A start that fails](commands.md#a-start-that-fails).
+- On Linux, a default ACL on the directory can make the mode narrower than `socket_mode`. The proxy can then fail to connect.
+- A reload keeps the socket. A stop removes the file.
+- After a crash, the file stays. The next start removes it, if no worker is still alive. If only the master stopped, the workers still answer on the socket. Stop them first.
+- `reuse_port` and TLS (`https+unix://`) do not work with a Unix socket. Do TLS at the proxy.
+- In a PHAR or a binary, the path must be outside of the archive. A path under `%kernel.project_dir%` moves to the [runtime directory](build-packaging.md).
+
+### Client address on a Unix socket
+
+A Unix socket has no IP address.
+The server gives Symfony `REMOTE_ADDR` = `127.0.0.1`, `REMOTE_PORT` = `0`, `SERVER_NAME` = `localhost` and `SERVER_PORT` = `80`.
+So trust the proxy with this address, as in [Trusted proxies](#trusted-proxies): `trusted_proxies: '127.0.0.1'`.
+
+Think about this before you use the socket:
+
+- Symfony then trusts the `X-Forwarded-*` headers of each process that can open the socket. Keep `socket_mode` and `socket_group` narrow.
+- Without `trusted_proxies`, each client has the address `127.0.0.1`. A rule in your app that allows `127.0.0.1` then allows each client. This is also true for a proxy that connects over TCP on the same host.
+- Symfony also has the value `REMOTE_ADDR` for `trusted_proxies`. It trusts each direct peer. On a Unix socket, write `127.0.0.1` instead. Symfony 6.4 reads `REMOTE_ADDR` once, before there is a request, so it then trusts no proxy.
+- In a middleware, do not call `getRemotePort()` on the Workerman connection of a Unix socket. It throws a `TypeError`. `getRemoteIp()` returns an empty string.
+
+In Docker, share the directory of the socket with a named volume between the two containers.
+On macOS, a bind mount does not carry a Unix socket.
 
 ## HTTPS and HTTP/2
 
@@ -241,12 +330,33 @@ We ran a route that sends one line per second.
 The client got all lines at the same time, also with `proxy_buffering off` in nginx and `flush_interval -1` in Caddy.
 So proxy settings do not make a response live.
 
+## Compression
+
+Let the proxy compress the responses. Then the PHP workers do not use CPU for it.
+Do not add the [compression middleware](middlewares.md#compression-middleware) of the bundle behind such a proxy.
+
+In nginx, add these lines to the `server` block of the config above. nginx always includes `text/html`.
+
+```
+gzip on;
+gzip_types text/plain text/css application/javascript application/json application/xml image/svg+xml;
+```
+
+In Caddy, add this line to the site block:
+
+```
+encode gzip
+```
+
+Compression in the proxy has the same [BREACH](security.md#compression-and-breach) risk.
+
 ## When the server is down
 
 During a restart, the proxy cannot reach the server.
 nginx answers with status 502 (or 504 if the connect times out).
 Caddy answers with status 502.
 See [Deployment](deployment.md#deploy-script) for restart and reload.
+If the new server cannot start, `restart` exits with a code other than 0. See [A start that fails](commands.md#a-start-that-fails).
 
 ## Check your setup
 

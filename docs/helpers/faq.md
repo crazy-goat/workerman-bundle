@@ -29,6 +29,7 @@ your diff, read only those `###` entries — never the whole file.
 - `docs` — FAQ-019
 - `download` — FAQ-003
 - `env` — FAQ-036
+- `flock` — FAQ-043
 - `gc` — FAQ-023
 - `gh` — FAQ-017
 - `git-hooks` — FAQ-015
@@ -36,13 +37,13 @@ your diff, read only those `###` entries — never the whole file.
 - `grpc` — FAQ-007
 - `head` — FAQ-001, FAQ-002
 - `headers` — FAQ-012, FAQ-025, FAQ-027
-- `http` — FAQ-001, FAQ-002, FAQ-012, FAQ-025, FAQ-027
+- `http` — FAQ-001, FAQ-002, FAQ-012, FAQ-025, FAQ-027, FAQ-041
 - `inotify` — FAQ-006
 - `jitter` — FAQ-020
 - `lint` — FAQ-015, FAQ-031, FAQ-037
 - `listen-scheme` — FAQ-019
 - `logging` — FAQ-008
-- `long-running` — FAQ-018
+- `long-running` — FAQ-018, FAQ-042
 - `macos` — FAQ-007
 - `master` — FAQ-016
 - `memory` — FAQ-023
@@ -50,18 +51,19 @@ your diff, read only those `###` entries — never the whole file.
 - `mocks` — FAQ-022
 - `permissions` — FAQ-005, FAQ-036, FAQ-040
 - `php-strings` — FAQ-027
-- `php82` — FAQ-037
+- `php82` — FAQ-037, FAQ-043
 - `php84` — FAQ-029
 - `phpbench` — FAQ-028
 - `phpstan` — FAQ-014, FAQ-029
 - `ports` — FAQ-009
-- `process` — FAQ-007, FAQ-030, FAQ-032, FAQ-038, FAQ-039
+- `process` — FAQ-007, FAQ-030, FAQ-032, FAQ-038, FAQ-039, FAQ-042, FAQ-043
 - `reflection` — FAQ-038
 - `response-strategy` — FAQ-001, FAQ-002
 - `runner` — FAQ-036
 - `scheduler` — FAQ-020, FAQ-021
-- `security` — FAQ-027
+- `security` — FAQ-027, FAQ-041
 - `sfx` — FAQ-003
+- `signals` — FAQ-042
 - `state` — FAQ-018
 - `static-files` — FAQ-004
 - `streamed-response` — FAQ-002
@@ -70,7 +72,7 @@ your diff, read only those `###` entries — never the whole file.
 - `timers` — FAQ-013
 - `triage` — FAQ-017
 - `upgrade` — FAQ-016
-- `vendor` — FAQ-025
+- `vendor` — FAQ-025, FAQ-041
 - `yaml` — FAQ-034
 <!-- kb-index:end -->
 
@@ -140,7 +142,7 @@ If `grpc` is loaded (Homebrew PHP), `grpc_shutdown()` **can hang indefinitely in
   ```bash
   pkill -9 -f 'tests/App/index.php'; rm -f var/run/workerman.pid*
   ```
-- A self-called `exit()` in a process service hangs the worker (no restarts). The bundle SIGKILLs worker/task children when grpc is loaded (`Util\ProcessTerminator`, #650); do not `exit()` — return. Same for **forked test children**: kill with `posix_kill(getmypid(), SIGKILL)`, never `exit()`.
+- A self-called `exit()` in a process service hangs the worker (no restarts). The bundle SIGKILLs worker children when grpc is loaded (`Util\ProcessTerminator`, #650); task children use a `php -n -r 'exit(<code>);'` hand-off instead. Do not `exit()` — return. Same for **forked test children**: kill with `posix_kill(getmypid(), SIGKILL)`, never `exit()`.
 - Expect **exactly one** start-up warning in `var/log/workerman.log`: `GRPC_ENABLE_FORK_SUPPORT` unset means "set it"; set means SIGKILL termination — mutually exclusive.
 
 CI (Linux, no grpc) exercises none of this. `pcntl_waitpid` answers only for **direct children**; on non-Linux the state comes from `ps`, and any inspection failure (exec disabled, `ps` 126/127) fails closed as alive with a warning.
@@ -161,14 +163,14 @@ inside `runAll()` (feof() on null).
 `Symfony\Runtime\GenericRuntime::__construct()` calls `umask(0o000)` in debug, and `Workerman\Worker::daemonize()` calls `umask(0)` before forking workers, so setting `umask(0077)` at the top of `tests/App/index.php` (or before starting the daemon) is overwritten before the kernel writes `var/cache`/`var/log`. `tests/App/bootstrap.php` pins the umask for the PHPUnit process and calls `harden_test_var_tree()` **after** `workerman_start()` to chmod the daemon's tree (drop group/other bits on dirs, group/other write on files). See #778.
 
 ### "Address already in use" when running `composer test`
-<!-- kb: id=FAQ-009 date=2026-08-08 tags=tests,ports,daemon trigger="composer test fails with connection errors on 8888/9999/9991" hits=0 status=promoted gate="AGENTS.md + docs/troubleshooting.md § Ports used by the test suite document 8888/9999/9991 and php tests/App/index.php stop" -->
+<!-- kb: id=FAQ-009 date=2026-11-07 tags=tests,ports,daemon trigger="composer test fails with connection errors or 'Address already in use' on the test ports" hits=0 status=promoted gate="AGENTS.md + CONTRIBUTING.md document WMB_PORT_HTTP/SECOND/THIRD and php tests/App/index.php stop; tests/TestPortsTest.php covers the resolution" -->
 
-Promoted — ports 8888/9999/9991 and `php tests/App/index.php stop` are documented in `AGENTS.md` and `docs/troubleshooting.md` § "Ports used by the test suite".
+Promoted — ports default to 8888/9999/9991 and are overridden with `WMB_PORT_HTTP`/`WMB_PORT_SECOND`/`WMB_PORT_THIRD` (resolved by `tests/App/TestPorts.php`); `php tests/App/index.php stop` clears a stale daemon.
 
 ### How the test suite works
 <!-- kb: id=FAQ-010 date=2026-08-08 tags=tests,coverage trigger="running or debugging the test suite" hits=0 status=promoted gate="composer.json test scripts + AGENTS.md" -->
 
-Promoted — the three scripts live in `composer.json`; ports 8888/9999/9991 and the daemon stop command in `AGENTS.md` / `docs/troubleshooting.md`. Gotcha that survives here: on slow hosts (grpc/macOS) Composer's 300 s process timeout can kill `phpunit` mid-run — raise it with `COMPOSER_PROCESS_TIMEOUT=1800 composer test`.
+Promoted — the three scripts live in `composer.json`; ports 8888/9999/9991 and the daemon stop command in `AGENTS.md`. Gotcha that survives here: on slow hosts (grpc/macOS) Composer's 300 s process timeout can kill `phpunit` mid-run — raise it with `COMPOSER_PROCESS_TIMEOUT=1800 composer test`.
 
 ### CI enforces an 80% line-coverage floor
 <!-- kb: id=FAQ-011 date=2026-08-08 tags=tests,coverage,ci trigger="adding logic that needs coverage" hits=0 status=promoted gate="composer.json coverage:check + tests/CoverageCiGateTest.php" -->
@@ -240,7 +242,7 @@ Workerman keeps the kernel and DI container alive across requests, so stateful s
 ### README used to list `tcp://` as a supported scheme, but `ListenScheme` rejects it
 <!-- kb: id=FAQ-019 date=2026-08-09 tags=docs,listen-scheme trigger="documenting or changing the supported listen schemes" hits=0 status=active -->
 
-Older README and the `listen` node's `info()` text listed `tcp://`, but `ListenScheme::fromListen()` throws `UnsupportedListenSchemeException` for it — `tests/Worker/ListenSchemeTest.php` asserts `tcp://0.0.0.0:9090` is *invalid*. Only `http://`, `https://`, `ws://`, `wss://` work; README and `info()` now match the enum (#590). Keep them in sync unless real `tcp://` support is added.
+Older README and the `listen` node's `info()` text listed `tcp://`, but `ListenScheme::fromListen()` throws `UnsupportedListenSchemeException` for it — `tests/Worker/ListenSchemeTest.php` asserts `tcp://0.0.0.0:9090` is *invalid*. Only `http://` and `https://` work; `ws://`/`wss://` are rejected with a dedicated message until WebSocket support lands (#908, #909). README and `info()` now match the enum (#590). Keep them in sync unless real `tcp://` or WebSocket support is added.
 
 ## Scheduler / date-time
 
@@ -285,7 +287,7 @@ Two closures capturing each other **by reference** cannot be freed by refcountin
 ### Changing a `->min()`/`->max()` bound needs an accept AND a reject test — and one field per `process()` call
 <!-- kb: id=FAQ-035 date=2026-08-20 tags=config,tests,symfony-config trigger="loosening or tightening a Symfony Config ->min()/->max() bound on a node, or writing a config validation test" hits=0 status=active -->
 
-When a bound changes (e.g. #625 loosened `connection_timeout`/`keepalive_timeout` from `min(1)` to `min(0)`), pin BOTH sides: one test asserting the new boundary value is accepted (and passed through unchanged), one asserting the just-out-of-range value still raises `InvalidConfigurationException`. Without the reject test, a later edit that drops `->min(0)` lets negative values pass silently into a runtime that treats them as "disabled" — the config-level guard erodes with no test failure. Second gotcha: Symfony's `Processor` throws on the FIRST invalid child node, so a single `process()` call feeding two out-of-range fields only exercises the first-declared node's bound. Feed one field per call — a `@dataProvider` yielding one override at a time, the other fields taking their tree defaults — so every constrained node is pinned independently (review rounds 2–3 of #625). The config tree being stricter than the runtime (negatives rejected while the runtime tolerates them) is fine and intentional; the tests just pin it.
+When a bound changes (e.g. #625 loosened `connection_timeout`/`keepalive_timeout` from `min(1)` to `min(0)`), pin BOTH sides: one test asserting the new boundary value is accepted (and passed through unchanged), one asserting the just-out-of-range value still raises `InvalidConfigurationException`. Without the reject test, a later edit that drops `->min(0)` lets negative values pass silently into a runtime that treats them as "disabled" — the config-level guard erodes with no test failure. Second gotcha: Symfony's `Processor` throws on the FIRST invalid child node, so a single `process()` call feeding two out-of-range fields only exercises the first-declared node's bound. Feed one field per call — a `#[DataProvider]` yielding one override at a time, the other fields taking their tree defaults — so every constrained node is pinned independently (review rounds 2–3 of #625). The config tree being stricter than the runtime (negatives rejected while the runtime tolerates them) is fine and intentional; the tests just pin it.
 
 ### `setDeprecated()` fires only when the key is actually present in config
 <!-- kb: id=FAQ-024 date=2026-08-10 tags=config,deprecation trigger="deprecating a node in the Symfony config tree" hits=0 status=active -->
@@ -306,10 +308,15 @@ Promoted — list every mask byte explicitly (`RequestConverter::HEADER_VALUE_CO
 
 Promoted — the four corrections are pinned by `testRawHeadMayHaveDuplicates*` in `tests/RequestConverterTest.php`: `rawHead()` drops the trailing CRLF (no `- 1`), `parseHeaders()` does not trim names, duplicates join with a bare `,`, and middleware-added headers need `Http\Request::addedHeaderCount()` (issue #557).
 
-### phpbench 1.x: only the `aggregate` report exists — and `@ParamProviders` sets arrive as one `array` argument
-<!-- kb: id=FAQ-028 date=2026-08-16 tags=benchmarks,tests,phpbench trigger="running a phpbench benchmark in this repo, or adding a parameterized benchmark method (@ParamProviders)" hits=0 status=active -->
+### The Workerman request cache skips `protocol::input()`
+<!-- kb: id=FAQ-041 date=2026-12-26 tags=http,security,vendor trigger="adding code that must see the first bytes of a connection, or every request" hits=0 status=active -->
 
-This repo defines only the `aggregate` report (`--report=average` errors with "Not found in known reports"; omit `--report` and `phpbench.json` picks the default). In phpbench 1.x a `@ParamProviders` set is injected as a single `array` argument: the bench method must declare `array $params` and read `$params['key']`. Typed named parameters (e.g. `string $value`) fail with a fatal "must not be accessed before initialization" or a TypeError, and the error messages give no hint about the correct shape. The expression generator only populates `variant_name` when the report sets an `aggregate` (partition) including `variant_index`; without it `params`/`variant` render null. `phpbench.json`'s `aggregate` now partitions by `variant_index` and shows a `set` column, so parameterised rows are self-identifying (#736) — `tests/RequestConverterTest` pins it. Discovered in #630 (PR #735).
+`TcpConnection::baseRead()` answers a request that it has seen before from a static cache. All connections of a worker share this cache, and Workerman reads it before it calls the protocol class. So a check for each connection or each request in a protocol class can be skipped. Do the check before Workerman reads from the socket, for example in `onConnect`, as `ProxyProtocol` does. Found in #1013 (PR #1287).
+
+### phpbench 1.x: only the `aggregate` report exists — and `#[ParamProviders]` sets arrive as one `array` argument
+<!-- kb: id=FAQ-028 date=2026-08-16 tags=benchmarks,tests,phpbench trigger="running a phpbench benchmark in this repo, or adding a parameterized benchmark method (#[ParamProviders])" hits=0 status=active -->
+
+This repo defines only the `aggregate` report (`--report=average` errors with "Not found in known reports"; omit `--report` and `phpbench.json` picks the default). In phpbench 1.x a `#[ParamProviders]` set is injected as a single `array` argument: the bench method must declare `array $params` and read `$params['key']`. Typed named parameters (e.g. `string $value`) fail with a fatal "must not be accessed before initialization" or a TypeError, and the error messages give no hint about the correct shape. The expression generator only populates `variant_name` when the report sets an `aggregate` (partition) including `variant_index`; without it `params`/`variant` render null. `phpbench.json`'s `aggregate` now partitions by `variant_index` and shows a `set` column, so parameterised rows are self-identifying (#736) — `tests/RequestConverterTest` pins it. Discovered in #630 (PR #735).
 
 ## PHP / PHPStan pitfalls
 
@@ -346,3 +353,13 @@ Mirror image of FAQ-029: `new readonly class` (anonymous readonly class) is PHP 
 <!-- kb: id=FAQ-038 date=2026-09-09 tags=tests,process,reflection trigger="needing to test an unreadable/edge branch of a final readonly class that reads real /proc for a live process" hits=0 status=active -->
 
 A fail-closed branch (e.g. unreadable UID / start time in `ProcessInspector::matchesFingerprint()`) cannot be reached through a real `/proc` read on a live process: a live process always yields readable values, and making `/proc` genuinely unreadable needs a `hidepid` mount. `final readonly` classes cannot be mocked, and public static readers (`MasterFingerprint::readUidForPid()`) cannot be monkey-patched. The seam that works: extract the branch decision into a private method taking a value DTO (`ProcessSnapshot`) and invoke it via reflection with a crafted snapshot — see the crafted-snapshot tests in `tests/ProcessInspectorTest.php`. Plan for Rector's `RemoveAlwaysElseRector` if the extraction makes the surrounding `if/else` always-return: flatten to early returns. Keep mismatch tests (real `/proc`, wrong values) alongside the crafted-snapshot unreadable tests — they are complementary, not redundant. Discovered in #567 (PR #801).
+
+### Check the inode of a lock file after `flock()`, and clear the stat cache first
+<!-- kb: id=FAQ-043 date=2026-12-26 tags=process,flock,php82 trigger="code that locks a file which another process can delete or replace" hits=0 status=active -->
+
+A lock on a deleted file protects nothing, so compare `fstat()` of the handle with `lstat()` of the path after the lock. On PHP 8.2 the path result can come from the stat cache: call `clearstatcache(true, $path)` before it. Never share the descriptor across a fork, because a lock belongs to the open file. See `SchedulerWorker::isPidFileInodeMismatch()` (#1230); the bug showed only in the PHP 8.2 leg of CI.
+
+### Workers run with async signals off
+<!-- kb: id=FAQ-042 date=2026-12-26 tags=process,signals,long-running trigger="pcntl_async_signals, pcntl_alarm or a signal handler in an HTTP worker" hits=0 status=active -->
+
+With async signals on, a reload or stop handler of Workerman can run in the middle of a request. `ExecutionTimeLimit` defers these signals and raises them again after the request. PHP also drops a pending signal when the interrupted internal call throws. A test that changes a handler must restore the previous one (`pcntl_signal_get_handler()`), because `tests/App/bootstrap.php` ignores `SIGUSR1`.

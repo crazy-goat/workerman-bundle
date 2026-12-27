@@ -5,13 +5,14 @@ It also shows what to watch in production.
 
 ## Where the logs go
 
-There are four places:
+There are five places:
 
 | What | Where | You set it with |
 |------|-------|-----------------|
 | Lines of the Workerman server: start, reload, stop, a worker that ended with an error | The Workerman log file, and also the console when the server runs in the foreground | `log_file` |
 | Output of your code: `echo`, `var_dump`, PHP warnings | The console in the foreground. The stdout file in daemon mode | `stdout_file` |
 | Logs of your app and Symfony: `$logger->info()`, exceptions of the kernel | Where Monolog sends them | `config/packages/monolog.yaml` |
+| One line for each request, off by default | The [access log](access-log.md) | `access_log` of a server |
 | Errors of tasks and processes | The Monolog channels `task` and `process` | `config/packages/monolog.yaml` |
 
 The paths `log_file` and `stdout_file` are in the [configuration reference](configuration.md#top-level-keys).
@@ -37,15 +38,16 @@ Each line has the time, the process ID and the message (a warning at the start h
   We killed a worker with `kill -9` and got status 9.
   A [process](supervisor.md) whose method returned ended with status 256.
   A normal reload does not write this line.
+  With the `grpc` extension, each worker that ends writes it with status 9, also after a normal reload (see [Troubleshooting](troubleshooting.md#grpc-extension-and-fork-safety)).
 - The scheduler and the supervisor also write lines to this file (see [Scheduler](scheduler.md) and [Supervisor](supervisor.md)).
 
 In the foreground, the server writes the same lines to the console.
 In daemon mode (`start -d`), it writes only to the file.
 
-Workerman 5.1.4 and newer cut the file by itself when it gets bigger than 10 MB.
-They keep the second half.
+The bundle requires Workerman 5.2 or newer.
+Workerman cuts the file by itself when it gets bigger than 10 MB.
+It keeps the second half.
 You cannot change this size in the bundle config.
-Older versions of Workerman 5 never cut the file, so rotate it.
 
 A process that fails again and again writes many lines.
 In our test, a process that threw an error at once wrote 2 MB in 30 seconds.
@@ -86,7 +88,12 @@ monolog:
 
 We ran this in Docker, and `docker logs` showed the lines of `$logger->info()` and the exception of a controller.
 
-Use a file when you run the server as a daemon:
+A handler that opens `php://stderr` after the daemon starts (Monolog opens it on the first record)
+writes to `stdout_file`.
+The bundle keeps file descriptor 2 on that file, so a Monolog stream handler does not
+break requests (see [issue 990](https://github.com/crazy-goat/workerman-bundle/issues/990)).
+A stream opened before `start -d` keeps the original stderr.
+Use a file when you want the app log separate from the stdout output:
 
 ```yaml
 # config/packages/monolog.yaml
@@ -97,9 +104,6 @@ monolog:
       path: '%kernel.logs_dir%/app.log'
       level: info
 ```
-
-Do not use `php://stderr` in daemon mode.
-Workerman closes stderr there, and each request after the first one fails with an empty reply (see [issue 990](https://github.com/crazy-goat/workerman-bundle/issues/990)).
 
 ### Tasks and processes
 
@@ -126,14 +130,15 @@ monolog:
 
 We ran a task and a process that throw an error.
 The lines went to `background.log`, with `task.CRITICAL` and `process.CRITICAL` in front.
-(The second handler writes to stderr, so use a file there if you run a daemon.)
+The second handler writes to stderr, which in daemon mode goes to `stdout_file`.
 
 ### PHP errors and `error_log()`
 
 Some errors of the bundle are written with the PHP function `error_log()`.
 It writes to stderr, unless you set the PHP setting `error_log`.
-In daemon mode, these lines are lost (see [issue 917](https://github.com/crazy-goat/workerman-bundle/issues/917)).
-So set `error_log` in daemon mode:
+In daemon mode, when `error_log` is empty, the bundle points it at `stdout_file`
+when a worker starts, so these lines are not lost.
+Set `error_log` yourself when you want them in a separate file:
 
 ```bash
 php -d error_log=/var/www/myapp/var/log/php-error.log bin/console workerman:server start -d
@@ -141,6 +146,8 @@ php -d error_log=/var/www/myapp/var/log/php-error.log bin/console workerman:serv
 
 We ran this, and the lines went to the file.
 You can also set `error_log` in `php.ini`.
+A warning written before the daemon starts, for example a config-cache permission
+warning from the launcher, goes to the terminal and not to `stdout_file`.
 
 ## Log rotation
 
@@ -173,8 +180,10 @@ Put it in `/etc/logrotate.d/myapp`:
   If the directory is group-writable, `logrotate` refuses to rotate. Then add `su www-data www-data` to the block.
 - Use `copytruncate` for `stdout_file` and for Monolog stream handlers.
   They keep the file open, so after `mv` they would still write to the moved file.
-- Workerman 5.1.4 and newer cut `workerman.log` at 10 MB, so there you only need rotation to keep old lines.
+- Workerman 5.2 or newer cuts `workerman.log` at 10 MB, so there you only need rotation to keep old lines.
 - For the Monolog files, you can also use the Monolog handler type `rotating_file`.
+
+- The [access log](access-log.md#rotation) does not need `copytruncate`. Put it into a different directory and give it its own block.
 
 We did not run `logrotate` itself.
 
@@ -215,12 +224,15 @@ See [Commands](commands.md#connections).
 
 The bundle has no metrics endpoint.
 The `status` output is text for people.
-Do not parse it in a script that runs every second: each call sends a signal to the master.
+For a script or a monitoring tool, use [`status --format=json`](commands.md#status-as-json).
+Do not run it every second: each call sends a signal to the master.
 
 ### A health check
 
 A load balancer, Docker or Kubernetes needs a cheap check.
-Make a route in your app:
+The bundle has a built-in [health check](health-check.md): set `health_check` on a server.
+It does not run your app.
+When the check must run your code, make a route in your app:
 
 ```php
 #[Route('/health')]
@@ -230,7 +242,6 @@ public function health(): Response
 }
 ```
 
-The bundle has no health route.
 Do not call a database in this route if the check only tells that the process is alive.
 
 Call it from the same machine:

@@ -121,6 +121,147 @@ final class MasterFingerprintTest extends TestCase
         $this->assertFileExists($path);
     }
 
+    public function testWriteToThrowsWhenDirectoryCannotBeCreated(): void
+    {
+        $readOnlyDir = $this->makeReadOnlyDir();
+        $path = $readOnlyDir . '/missing/test.fingerprint';
+
+        try {
+            $thrown = null;
+            try {
+                (new MasterFingerprint(1234, 5678, 1000))->writeTo($path);
+            } catch (\RuntimeException $e) {
+                $thrown = $e;
+            }
+
+            $this->assertNotNull($thrown, 'writeTo() must throw when the directory cannot be created');
+            $this->assertStringContainsString('Unable to create directory', $thrown->getMessage());
+            $this->assertSame([], $this->tempFilesIn($readOnlyDir));
+        } finally {
+            chmod($readOnlyDir, 0700);
+        }
+    }
+
+    public function testWriteToThrowsWhenTempFileCannotBeCreated(): void
+    {
+        $readOnlyDir = $this->makeReadOnlyDir();
+        $path = $readOnlyDir . '/test.fingerprint';
+
+        try {
+            $thrown = null;
+            try {
+                (new MasterFingerprint(1234, 5678, 1000))->writeTo($path);
+            } catch (\RuntimeException $e) {
+                $thrown = $e;
+            }
+
+            $this->assertNotNull($thrown, 'writeTo() must throw when the temp file cannot be created');
+            $this->assertStringContainsString('Unable to create fingerprint temp file', $thrown->getMessage());
+            $this->assertSame([], $this->tempFilesFor($path));
+        } finally {
+            chmod($readOnlyDir, 0700);
+        }
+    }
+
+    public function testWriteToRemovesTempFileWhenRenameFails(): void
+    {
+        $target = $this->tmpDir . '/existing-directory';
+        mkdir($target, 0700);
+
+        $thrown = null;
+        try {
+            (new MasterFingerprint(1234, 5678, 1000))->writeTo($target);
+        } catch (\RuntimeException $e) {
+            $thrown = $e;
+        }
+
+        $this->assertNotNull($thrown, 'writeTo() must throw when the target is an existing directory');
+        $this->assertStringContainsString('Unable to rename fingerprint temp file', $thrown->getMessage());
+        $this->assertSame([], $this->tempFilesFor($target));
+        $this->assertDirectoryExists($target);
+    }
+
+    public function testWriteToNamesTempFileWhenRenameAndUnlinkBothFail(): void
+    {
+        MasterFingerprintFailureStreamWrapper::register();
+        MasterFingerprintFailureStreamWrapper::reset(unlinkFails: true);
+
+        $logFile = $this->tmpDir . '/error.log';
+        ini_set('error_log', $logFile);
+        try {
+            try {
+                (new MasterFingerprint(1234, 5678, 1000))->writeTo('fingerprintfail://root/test.fingerprint');
+                self::fail('Expected a RuntimeException when rename and unlink both fail.');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString('Unable to rename fingerprint temp file', $e->getMessage());
+                self::assertMatchesRegularExpression(
+                    '#fingerprintfail://root/\.test\.fingerprint\.[0-9a-f]+\.tmp#',
+                    $e->getMessage(),
+                );
+            }
+        } finally {
+            ini_restore('error_log');
+        }
+
+        $logContent = @file_get_contents($logFile);
+        self::assertIsString($logContent, 'Failed to read error_log capture file.');
+        self::assertMatchesRegularExpression(
+            '#fingerprintfail://root/\.test\.fingerprint\.[0-9a-f]+\.tmp#',
+            $logContent,
+        );
+        self::assertCount(1, MasterFingerprintFailureStreamWrapper::unlinkedPaths());
+    }
+
+    public function testWriteToThrowsAndCleansTempFileWhenChmodFails(): void
+    {
+        MasterFingerprintFailureStreamWrapper::register();
+        MasterFingerprintFailureStreamWrapper::reset(chmodFails: true);
+
+        $thrown = null;
+        try {
+            (new MasterFingerprint(1234, 5678, 1000))->writeTo('fingerprintfail://root/test.fingerprint');
+        } catch (\RuntimeException $e) {
+            $thrown = $e;
+        }
+
+        $this->assertNotNull($thrown, 'writeTo() must throw when chmod() fails');
+        $this->assertStringContainsString('Unable to chmod fingerprint temp file', $thrown->getMessage());
+        $this->assertCleanedUpWrapperTempFile();
+    }
+
+    public function testWriteToThrowsAndCleansTempFileWhenWriteFails(): void
+    {
+        MasterFingerprintFailureStreamWrapper::register();
+        MasterFingerprintFailureStreamWrapper::reset(writeFails: true);
+
+        $thrown = null;
+        try {
+            (new MasterFingerprint(1234, 5678, 1000))->writeTo('fingerprintfail://root/test.fingerprint');
+        } catch (\RuntimeException $e) {
+            $thrown = $e;
+        }
+
+        $this->assertNotNull($thrown, 'writeTo() must throw when fwrite() writes fewer bytes than expected');
+        $this->assertStringContainsString('Unable to write fingerprint temp file', $thrown->getMessage());
+        $this->assertCleanedUpWrapperTempFile();
+    }
+
+    private function assertCleanedUpWrapperTempFile(): void
+    {
+        $this->assertSame([], MasterFingerprintFailureStreamWrapper::openFiles(), 'The temp stream must be closed');
+        $unlinked = MasterFingerprintFailureStreamWrapper::unlinkedPaths();
+        $this->assertCount(1, $unlinked, 'The inner catch must unlink the temp file exactly once');
+        $this->assertMatchesRegularExpression(
+            '#^fingerprintfail://root/\.test\.fingerprint\.[0-9a-f]+\.tmp$#',
+            $unlinked[0],
+        );
+        $this->assertSame(
+            [['close', $unlinked[0]], ['unlink', $unlinked[0]]],
+            MasterFingerprintFailureStreamWrapper::streamEvents(),
+            'The temp stream must be closed by the production fclose() before it is unlinked',
+        );
+    }
+
     public function testReadFromReturnsNullWhenFileDoesNotExist(): void
     {
         $path = $this->tmpDir . '/nonexistent.fingerprint';
@@ -185,6 +326,49 @@ final class MasterFingerprintTest extends TestCase
         $this->assertSame($captured->uid, $loaded->uid);
     }
 
+    private function makeReadOnlyDir(): string
+    {
+        if (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN') {
+            $this->markTestSkipped('Permission test requires POSIX');
+        }
+
+        if (\function_exists('posix_getuid') && \posix_getuid() === 0) {
+            $this->markTestSkipped('Permission test cannot work as root');
+        }
+
+        $dir = $this->tmpDir . '/read-only-' . \bin2hex(\random_bytes(4));
+        mkdir($dir, 0700, true);
+        chmod($dir, 0500);
+
+        if (is_writable($dir)) {
+            chmod($dir, 0700);
+            $this->markTestSkipped('Directory is still writable after chmod');
+        }
+
+        return $dir;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function tempFilesFor(string $path): array
+    {
+        return $this->tempFilesIn(\dirname($path), \basename($path));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function tempFilesIn(string $directory, ?string $basename = null): array
+    {
+        $pattern = $basename === null
+            ? $directory . '/.*.tmp'
+            : $directory . '/.' . $basename . '.*.tmp';
+        $files = \glob($pattern);
+
+        return \is_array($files) ? $files : [];
+    }
+
     private function removeDir(string $path): void
     {
         if (!is_dir($path)) {
@@ -205,5 +389,145 @@ final class MasterFingerprintTest extends TestCase
         }
 
         @rmdir($path);
+    }
+}
+
+final class MasterFingerprintFailureStreamWrapper
+{
+    private const PROTOCOL = 'fingerprintfail';
+
+    private static bool $registered = false;
+
+    private static bool $chmodFails = false;
+
+    private static bool $writeFails = false;
+
+    private static bool $unlinkFails = false;
+
+    /** @var array<string, true> */
+    private static array $openFiles = [];
+
+    /** @var list<string> */
+    private static array $unlinkedPaths = [];
+
+    /** @var list<array{0: string, 1: string}> */
+    private static array $streamEvents = [];
+
+    /**
+     * @var resource|null
+     */
+    public $context;
+
+    private string $path = '';
+
+    public static function register(): void
+    {
+        if (self::$registered) {
+            return;
+        }
+
+        if (!@\stream_wrapper_register(self::PROTOCOL, self::class)) {
+            throw new \RuntimeException('Unable to register the fingerprint failure stream wrapper.');
+        }
+
+        self::$registered = true;
+    }
+
+    public static function reset(bool $chmodFails = false, bool $writeFails = false, bool $unlinkFails = false): void
+    {
+        self::$chmodFails = $chmodFails;
+        self::$writeFails = $writeFails;
+        self::$unlinkFails = $unlinkFails;
+        self::$openFiles = [];
+        self::$unlinkedPaths = [];
+        self::$streamEvents = [];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function openFiles(): array
+    {
+        return \array_keys(self::$openFiles);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function unlinkedPaths(): array
+    {
+        return self::$unlinkedPaths;
+    }
+
+    /**
+     * @return list<array{0: string, 1: string}>
+     */
+    public static function streamEvents(): array
+    {
+        return self::$streamEvents;
+    }
+
+    /**
+     * @return array<int|string, int>|false
+     */
+    public function url_stat(string $path): array|false
+    {
+        if (!\str_starts_with($path, self::PROTOCOL . '://')) {
+            return false;
+        }
+
+        return ['mode' => 0040700] + \array_fill(0, 13, 0);
+    }
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        if (!\str_starts_with($mode, 'x')) {
+            return false;
+        }
+
+        $this->path = $path;
+        self::$openFiles[$path] = true;
+
+        if (($options & \STREAM_USE_PATH) === \STREAM_USE_PATH) {
+            $openedPath = $path;
+        }
+
+        return true;
+    }
+
+    public function stream_metadata(string $path, int $option, mixed $value): bool
+    {
+        if ($option === \STREAM_META_ACCESS) {
+            return !self::$chmodFails;
+        }
+
+        return true;
+    }
+
+    public function stream_write(string $data): int
+    {
+        if (self::$writeFails) {
+            return 0;
+        }
+
+        return \strlen($data);
+    }
+
+    public function stream_flush(): bool
+    {
+        return true;
+    }
+
+    public function stream_close(): void
+    {
+        self::$streamEvents[] = ['close', $this->path];
+        unset(self::$openFiles[$this->path]);
+    }
+
+    public function unlink(string $path): bool
+    {
+        self::$unlinkedPaths[] = $path;
+        self::$streamEvents[] = ['unlink', $path];
+        return !self::$unlinkFails;
     }
 }

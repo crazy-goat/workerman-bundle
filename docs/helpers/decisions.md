@@ -31,11 +31,11 @@ they never append (see [README.md](README.md)).
 - `memory` — DEC-004, DEC-005, DEC-014, DEC-018
 - `middleware` — DEC-018, DEC-022
 - `performance` — DEC-013, DEC-018, DEC-019
-- `policy` — DEC-006, DEC-007, DEC-008, DEC-009, DEC-016, DEC-017
+- `policy` — DEC-006, DEC-007, DEC-008, DEC-009, DEC-016, DEC-017, DEC-023
 - `pr` — DEC-011
 - `process` — DEC-009, DEC-011
-- `response-strategy` — DEC-001, DEC-002
-- `security` — DEC-005, DEC-006, DEC-010, DEC-013, DEC-015, DEC-016, DEC-017
+- `response-strategy` — DEC-001, DEC-002, DEC-023
+- `security` — DEC-005, DEC-006, DEC-010, DEC-013, DEC-015, DEC-016, DEC-017, DEC-023
 - `static-files` — DEC-004, DEC-022
 - `tests` — DEC-014, DEC-015
 - `timers` — DEC-003
@@ -127,6 +127,11 @@ fails closed: only unambiguous truthy values (`1`/`true`/`on`/`yes`) enable
 the downgrade; a typo must never silently unlock a guard. The strict default
 stays, and every degraded check keeps emitting its warning so the downgrade
 is never silent. (Implemented in #648/#758; `ConfigCacheGuardConfig`.)
+
+### `x_sendfile` has roots but no denylist (#1017)
+<!-- kb: id=DEC-023 date=2026-12-26 tags=security,policy,response-strategy trigger="changing XSendfile, or adding the static files denylist to it" hits=0 status=active -->
+
+The static files denylist of DEC-006 does not apply to `x_sendfile`: the application selects the file, not the URL, and a download of an uploaded `.php` file is a legitimate use. The limits are the `roots`, which each worker resolves one time at its start. The option is off by default, and a client can never select the file: the bundle removes `X-Sendfile-Type` and `X-Accel-Mapping` from the request, and both hand-off headers from the response.
 
 ### No-logger warning channels use `error_log()`, not `trigger_error(E_USER_WARNING)`
 <!-- kb: id=DEC-017 date=2026-08-22 tags=logging,security,policy trigger="adding or touching a no-logger warning/fallback path, or a trigger_error call" hits=0 status=active -->
@@ -298,15 +303,16 @@ per request (~0.12 us each, linear in middleware count); the dispatcher is
 one allocation per request regardless of count, with a +0.09 us fixed cost
 (crossover ~2 middlewares). Do not revert to nested closures: the shape is
 pinned by `tests/MiddlewareDispatcherTest.php` (registration order =
-outermost first, double-`$next` re-entrancy, fresh-instance isolation) and
-the handler's docblock documents the allocation model. `tests/MiddlewarePipelineTest.php`
+outermost first, double-`$next` re-entrancy, fresh-instance isolation); this
+entry is the only record of the allocation model (code carries no narrative
+comments, #1194). `tests/MiddlewarePipelineTest.php`
 intentionally re-implements the old nested composition — it is a
 contract-only test kept independent of the shipped implementation.
 
 ### `StaticFilesMiddleware` is intentionally the innermost pipeline layer (#730)
 <!-- kb: id=DEC-022 date=2026-09-24 tags=middleware,static-files,architecture,http trigger="changing HttpRequestHandler::withRootDirectory() middleware order, or considering hoisting StaticFilesMiddleware" hits=0 status=active -->
 
-`HttpRequestHandler::getPipeline()` appends `StaticFilesMiddleware` last (innermost), so user middleware runs first and may short-circuit, authenticate or decorate static-file responses (#730). Hoisting it outward would let static assets bypass those hooks. Do not reorder without a superseding decision and acceptance criteria; the `withRootDirectory()` docblock points here.
+`HttpRequestHandler::getPipeline()` appends `StaticFilesMiddleware` last (innermost), so user middleware runs first and may short-circuit, authenticate or decorate static-file responses (#730). Hoisting it outward would let static assets bypass those hooks. Do not reorder without a superseding decision and acceptance criteria.
 
 ### Upload structure is traversed once — validate-while-converting; do not reintroduce a separate validate() pass (#566)
 <!-- kb: id=DEC-019 date=2026-09-08 tags=http,performance,uploads,validation trigger="touching RequestConverter::processFileNode()/processFileEntry(), FileUploadValidator shape predicates, or thinking about adding a validate() call before conversion" hits=0 status=active -->

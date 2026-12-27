@@ -9,12 +9,14 @@ use CrazyGoat\WorkermanBundle\Attribute\AsTask;
 use CrazyGoat\WorkermanBundle\Command\BuildBinCommand;
 use CrazyGoat\WorkermanBundle\Command\BuildPathResolver;
 use CrazyGoat\WorkermanBundle\Command\BuildPharCommand;
+use CrazyGoat\WorkermanBundle\Command\DebugStateCommand;
 use CrazyGoat\WorkermanBundle\Command\WorkermanCommand;
 use CrazyGoat\WorkermanBundle\ConfigLoader;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\BinaryFileResponseReflector;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\BinaryFileResponseStrategy;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\DefaultResponseStrategy;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\StreamedResponseStrategy;
+use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use CrazyGoat\WorkermanBundle\Phar\BinaryComposer;
 use CrazyGoat\WorkermanBundle\Phar\PharBuilder;
 use CrazyGoat\WorkermanBundle\Phar\PharCapabilities;
@@ -25,6 +27,7 @@ use CrazyGoat\WorkermanBundle\Reboot\Strategy\AlwaysRebootStrategy;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\ExceptionRebootStrategy;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\MaxJobsRebootStrategy;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\MemoryRebootStrategy;
+use CrazyGoat\WorkermanBundle\Reboot\TimedReload;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskErrorListener;
 use CrazyGoat\WorkermanBundle\ServerManager;
 use CrazyGoat\WorkermanBundle\StatusFileReader;
@@ -45,10 +48,12 @@ final readonly class ServicesConfigurator
         $this->configureErrorListeners($container);
         $this->configureAutoConfiguration($container);
         $this->configureRebootStrategies($config, $container);
+        $this->configureTimedReload($config, $container);
         $this->configureCoreServices($container);
         $this->configureBuildServices($container);
         $this->configureBuildCommands($container);
         $this->configureResponseStrategies($container);
+        $this->configureXSendfile($config, $container);
     }
 
     /**
@@ -59,6 +64,8 @@ final readonly class ServicesConfigurator
         $container->setParameter('workerman.response_chunk_size', $config['response_chunk_size']);
         $container->setParameter('workerman.cache_warmup_timeout', $config['cache_warmup_timeout']);
         $container->setParameter('workerman.trusted_hosts', $config['trusted_hosts']);
+        $container->setParameter('workerman.integrations', $config['integrations']);
+        $container->setParameter('workerman.stop_timeout', $config['stop_timeout']);
     }
 
     /**
@@ -111,6 +118,9 @@ final readonly class ServicesConfigurator
                 'name' => $attribute->name,
                 'processes' => $attribute->processes,
                 'method' => $attribute->method,
+                'restart_delay' => $attribute->restartDelay,
+                'max_restart_delay' => $attribute->maxRestartDelay,
+                'async' => $attribute->async,
             ]);
         });
 
@@ -120,6 +130,8 @@ final readonly class ServicesConfigurator
                 'schedule' => $attribute->schedule,
                 'method' => $attribute->method,
                 'jitter' => $attribute->jitter,
+                'immediate' => $attribute->immediate,
+                'lock' => $attribute->lock,
             ]);
         });
     }
@@ -175,6 +187,28 @@ final readonly class ServicesConfigurator
         }
     }
 
+    /**
+     * @param array<string, mixed> $config
+     */
+    private function configureTimedReload(array $config, ContainerBuilder $container): void
+    {
+        $ttl = $config['reload_strategy']['ttl'] ?? ['active' => false];
+        $idle = $config['reload_strategy']['idle_ttl'] ?? ['active' => false];
+        if ($ttl['active'] !== true && $idle['active'] !== true) {
+            return;
+        }
+
+        $container
+            ->register(TimedReload::SERVICE_ID, TimedReload::class)
+            ->setPublic(true)
+            ->setArguments([
+                $ttl['active'] === true ? $ttl['seconds'] : null,
+                $ttl['active'] === true ? $ttl['jitter'] : 0,
+                $idle['active'] === true ? $idle['seconds'] : null,
+            ])
+        ;
+    }
+
     private function configureCoreServices(ContainerBuilder $container): void
     {
         $container
@@ -197,12 +231,21 @@ final readonly class ServicesConfigurator
             ->addTag('console.command')
             ->setAutowired(true)
         ;
+
+        if ($container->getParameter('kernel.debug') === true) {
+            $container
+                ->register(DebugStateCommand::class)
+                ->setArguments([[], $container->getParameter('kernel.project_dir')])
+                ->addTag('console.command')
+            ;
+        }
     }
 
     private function configureBuildServices(ContainerBuilder $container): void
     {
         $container
             ->register(PharCapabilities::class)
+            ->setFactory([PharCapabilities::class, 'probe'])
         ;
 
         $container
@@ -286,6 +329,27 @@ final readonly class ServicesConfigurator
         $container
             ->register('workerman.default_response_strategy', DefaultResponseStrategy::class)
             ->addTag('workerman.response_converter.strategy', ['priority' => 0])
+        ;
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    private function configureXSendfile(array $config, ContainerBuilder $container): void
+    {
+        $options = $config['x_sendfile'] ?? ['enabled' => false];
+        if ($options['enabled'] === false) {
+            return;
+        }
+
+        $container
+            ->register('workerman.x_sendfile', XSendfile::class)
+            ->setArguments([
+                $options['enabled'],
+                $options['header'],
+                $options['roots'],
+                new Reference('logger'),
+            ])
         ;
     }
 }

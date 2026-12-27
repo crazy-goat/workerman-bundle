@@ -2,30 +2,18 @@
 
 declare(strict_types=1);
 
-/**
- * Minimal Workerman HTTP server for the async signals E2E test (issue #987).
- *
- * Creating a Symfony Console Application turns on pcntl_async_signals(true),
- * like bin/console does before it starts the server. The server is started
- * through MasterWorker::runAll(), like Runner does.
- *
- * argv:
- *   1 = vendor/autoload.php path
- *   2 = listen port
- *   3 = ready file path (written from onWorkerStart)
- *   4 = work dir for Workerman pid/log/status files
- *
- * The route answers "done" after 3 seconds. stop_timeout is 10 seconds.
- */
-
 /** @var list<string> $argv */
 
 if (($argc ?? 0) < 5) {
-    fwrite(STDERR, "Usage: async_signals_e2e_runner.php <autoload> <port> <ready> <workdir>\n");
+    fwrite(STDERR, "Usage: async_signals_e2e_runner.php <autoload> <port> <ready> <workdir> [graceful] [stop_timeout] [graceful_stop_timeout]\n");
     exit(2);
 }
 
 [, $autoload, $port, $readyFile, $workDir] = $argv;
+$gracefulSigterm = ($argv[5] ?? '0') === '1';
+$stopTimeout = (int) ($argv[6] ?? 10);
+$gracefulStopTimeout = (int) ($argv[7] ?? 30);
+$blockingWorkerEnabled = ($argv[8] ?? '0') === '1';
 
 require $autoload;
 
@@ -41,7 +29,6 @@ if (!is_dir($workDir) && !mkdir($workDir, 0700, true) && !is_dir($workDir)) {
     exit(2);
 }
 
-// Same as bin/console: this turns on pcntl_async_signals(true).
 new Application();
 
 Worker::$pidFile = $workDir . '/workerman.pid';
@@ -50,9 +37,10 @@ Worker::$statusFile = $workDir . '/workerman.status';
 Worker::$stdoutFile = $workDir . '/stdout.log';
 Worker::$daemonize = false;
 Worker::$command = 'start';
-Worker::$stopTimeout = 10;
-// The bug shows on the Select loop only.
+Worker::$stopTimeout = $stopTimeout;
 Worker::$eventLoopClass = Select::class;
+
+MasterWorker::configureGracefulSigterm($gracefulSigterm, $gracefulStopTimeout);
 
 $worker = new Worker(sprintf('http://127.0.0.1:%d', (int) $port));
 $worker->name = 'async-signals-e2e';
@@ -61,8 +49,22 @@ $worker->reusePort = false;
 $worker->onWorkerStart = static function () use ($readyFile): void {
     file_put_contents($readyFile, (string) getmypid());
 };
+if ($blockingWorkerEnabled) {
+    $blockingWorker = new Worker();
+    $blockingWorker->name = 'blocking-e2e';
+    $blockingWorker->count = 1;
+    $blockingWorker->onWorkerStart = static function (): void {
+        for (;;) {
+            usleep(100_000);
+        }
+    };
+}
+
 $worker->onMessage = static function (TcpConnection $connection, Request $request): void {
-    sleep(3);
+    $deadline = microtime(true) + 3;
+    while (microtime(true) < $deadline) {
+        usleep(10_000);
+    }
     $connection->send('done');
 };
 

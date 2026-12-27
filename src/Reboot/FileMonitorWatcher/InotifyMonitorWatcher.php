@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher;
 
+use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use Workerman\Events\EventInterface;
 use Workerman\Worker;
 
@@ -15,9 +16,13 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
     private $fd;
     /** @var array<int, string> */
     private array $pathByWd = [];
-    /** @var array<string, true> */
+    /** @var array<string, int> */
     private array $watchedPaths = [];
-    /** @var array<string, true> Paths whose failed add_watch was already reported */
+    /** @var array<int, true> */
+    private array $treeWds = [];
+    /** @var array<int, array<string, true>> */
+    private array $fileNamesByWd = [];
+    /** @var array<string, true> */
     private array $loggedWatchFailures = [];
     private \Closure|null $reloadCallback = null;
 
@@ -30,15 +35,12 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
                 $fd = false;
             }
             if ($fd === false) {
-                // No free inotify instance (max_user_instances) or file descriptor.
-                // Degrade like the no-extension case: no file watching, no crash.
                 try {
-                    @Worker::log(
+                    @MasterWorker::log(
                         'InotifyMonitorWatcher: inotify_init() failed, files are not watched; '
                         . 'check /proc/sys/fs/inotify/max_user_instances and the open files limit',
                     );
                 } catch (\ErrorException) {
-                    // Advisory logging must not abort startup when no log fd is available.
                 }
 
                 return;
@@ -47,26 +49,20 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
             $this->fd = $fd;
             stream_set_blocking($this->fd, false);
 
-            // Phase 1: Watch only top-level directories for instant startup.
-            // Deep subdirectories are watched lazily after the event loop runs.
             foreach ($this->sourceDir as $dir) {
-                $this->watchDir($dir);
+                $this->watchTreeDir($dir);
             }
 
-            // Phase 2: Schedule a deferred recursive walk so existing subdirectories
-            // are still watched, but without blocking the event loop at boot.
+            foreach ($this->sourceFiles as $file) {
+                $this->watchFile($file);
+            }
+
             Worker::$globalEvent->delay(self::DEFERRED_WALK_DELAY, $this->deferredWalk(...));
 
             Worker::$globalEvent->onReadable($this->fd, $this->onNotify(...));
         }
     }
 
-    /**
-     * Deferred recursive walk that watches all existing subdirectories.
-     *
-     * Called once after the event loop starts. This avoids a synchronous
-     * full-directory walk at boot, which can be slow on very large source trees.
-     */
     private function deferredWalk(): void
     {
         foreach ($this->sourceDir as $dir) {
@@ -79,10 +75,35 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
             foreach ($iterator as $file) {
                 /** @var \SplFileInfo $file */
                 if ($file->isDir()) {
-                    $this->watchDir($file->getPathname());
+                    $this->watchTreeDir($file->getPathname());
                 }
             }
         }
+    }
+
+    private function watchFile(string $file): void
+    {
+        $wd = is_dir(dirname($file)) ? $this->watchDir(dirname($file)) : null;
+        if ($wd !== null) {
+            $this->fileNamesByWd[$wd][basename($file)] = true;
+        }
+    }
+
+    private function watchTreeDir(string $path): bool
+    {
+        $wd = $this->watchDir($path);
+        if ($wd === null) {
+            return false;
+        }
+
+        $this->treeWds[$wd] = true;
+
+        return true;
+    }
+
+    private function isWatchedName(int $wd, string $name): bool
+    {
+        return isset($this->fileNamesByWd[$wd][$name]) || (isset($this->treeWds[$wd]) && $this->checkPattern($name));
     }
 
     /**
@@ -95,12 +116,9 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
         foreach ($events as $event) {
             if ($this->isFlagSet($event['mask'], IN_IGNORED)) {
                 $path = $this->pathByWd[$event['wd']] ?? null;
-                unset($this->pathByWd[$event['wd']]);
+                unset($this->pathByWd[$event['wd']], $this->treeWds[$event['wd']], $this->fileNamesByWd[$event['wd']]);
                 if ($path !== null) {
                     unset($this->watchedPaths[$path]);
-                    // A reported failure is only relevant while the path is
-                    // tracked; if the directory reappears and fails again, the
-                    // new failure must be reported, not silently suppressed.
                     unset($this->loggedWatchFailures[$path]);
                 }
                 continue;
@@ -109,10 +127,6 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
             if ($this->isFlagSet($event['mask'], IN_MOVED_FROM | IN_ISDIR)) {
                 $parentPath = $this->pathByWd[$event['wd']] ?? null;
                 if ($parentPath !== null) {
-                    // The kernel watch follows the moved inode, so no
-                    // IN_IGNORED ever fires: drop the stale bookkeeping for
-                    // the old location (and the watched directories it
-                    // contained) instead.
                     $this->forgetWatchedTree($parentPath . '/' . $event['name']);
                 }
                 continue;
@@ -123,18 +137,17 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
                 || $this->isFlagSet($event['mask'], IN_MOVED_TO | IN_ISDIR)
             ) {
                 $parentPath = $this->pathByWd[$event['wd']] ?? null;
-                if ($parentPath !== null) {
-                    $this->watchDirTree($parentPath . '/' . $event['name']);
+                $path = $parentPath . '/' . $event['name'];
+                if ($parentPath !== null && (isset($this->treeWds[$event['wd']]) || in_array($path, $this->sourceDir, true))) {
+                    $this->watchDirTree($path);
                 }
                 continue;
             }
 
-            if (!$this->checkPattern($event['name'])) {
+            if (!$this->isWatchedName($event['wd'], $event['name'])) {
                 continue;
             }
 
-            // Bookkeeping above always runs, even while a reload is pending;
-            // only the reload scheduling is skipped once one is already armed.
             if ($this->reloadCallback instanceof \Closure) {
                 continue;
             }
@@ -148,17 +161,9 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
         }
     }
 
-    /**
-     * Watch a directory and any subdirectories it already contains.
-     *
-     * A directory moved into the tree (or created and populated in one step)
-     * can arrive with children already present; those children never produce
-     * events because no watch existed when they were created, so their
-     * watches have to be established by walking the subtree.
-     */
     private function watchDirTree(string $path): void
     {
-        if (!$this->watchDir($path)) {
+        if (!$this->watchTreeDir($path)) {
             return;
         }
 
@@ -169,43 +174,31 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
                 \RecursiveIteratorIterator::SELF_FIRST,
             );
         } catch (\UnexpectedValueException) {
-            // Directory disappeared between the event and this walk.
             return;
         }
 
         foreach ($iterator as $file) {
             /** @var \SplFileInfo $file */
             if ($file->isDir()) {
-                $this->watchDir($file->getPathname());
+                $this->watchTreeDir($file->getPathname());
             }
         }
     }
 
-    /**
-     * Drop the bookkeeping for a directory that left the watched tree.
-     *
-     * The kernel watch follows the inode across the move, so no IN_IGNORED
-     * fires for it or for the watched directories it contained; their
-     * entries are stale and must be forgotten here.
-     */
     private function forgetWatchedTree(string $path): void
     {
         unset($this->watchedPaths[$path], $this->loggedWatchFailures[$path]);
         foreach ($this->pathByWd as $wd => $watchedPath) {
             if ($watchedPath === $path || str_starts_with($watchedPath, $path . '/')) {
-                unset($this->pathByWd[$wd], $this->watchedPaths[$watchedPath], $this->loggedWatchFailures[$watchedPath]);
+                unset($this->pathByWd[$wd], $this->treeWds[$wd], $this->watchedPaths[$watchedPath], $this->loggedWatchFailures[$watchedPath]);
             }
         }
     }
 
-    /**
-     * Add a watch for one directory. Idempotent per path; safe to call from
-     * every entry point (start, deferred walk, event processing).
-     */
-    private function watchDir(string $path): bool
+    private function watchDir(string $path): ?int
     {
         if (isset($this->watchedPaths[$path])) {
-            return true;
+            return $this->watchedPaths[$path];
         }
 
         $wd = @\inotify_add_watch($this->fd, $path, IN_MODIFY | IN_CREATE | IN_DELETE | IN_MOVED_TO | IN_MOVED_FROM);
@@ -213,28 +206,25 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
         if ($wd === false) {
             if (!isset($this->loggedWatchFailures[$path])) {
                 $this->loggedWatchFailures[$path] = true;
-                Worker::log(sprintf(
+                MasterWorker::log(sprintf(
                     'InotifyMonitorWatcher: failed to watch "%s" (inotify_add_watch() returned false); '
                     . 'check /proc/sys/fs/inotify/max_user_watches if many directories are unwatched',
                     $path,
                 ));
             }
 
-            return false;
+            return null;
         }
 
-        // A watch surviving a move keeps its descriptor, so the descriptor may
-        // already be mapped to the old location of this directory: drop that
-        // stale path to keep both maps consistent.
         $previousPath = $this->pathByWd[$wd] ?? null;
         if ($previousPath !== null && $previousPath !== $path) {
             unset($this->watchedPaths[$previousPath]);
         }
 
         $this->pathByWd[$wd] = $path;
-        $this->watchedPaths[$path] = true;
+        $this->watchedPaths[$path] = $wd;
 
-        return true;
+        return $wd;
     }
 
     private function isFlagSet(int $check, int $flag): bool

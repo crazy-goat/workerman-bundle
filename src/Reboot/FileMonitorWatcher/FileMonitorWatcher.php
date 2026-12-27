@@ -5,20 +5,21 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher;
 
 use CrazyGoat\WorkermanBundle\Utils;
+use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use Workerman\Worker;
 
 abstract class FileMonitorWatcher
 {
-    /** Default seconds between polling sweeps (issue #734). */
     public const DEFAULT_POLLING_INTERVAL = 3;
 
-    /** Default maximum entries inspected per polling tick (issue #734). */
     public const DEFAULT_MAX_FILES_PER_TICK = 500;
 
     /** @var string[] */
     protected readonly array $sourceDir;
 
-    /** Compiled regex pattern (empty string when no patterns) */
+    /** @var list<string> */
+    protected array $sourceFiles = [];
+
     private readonly string $filePatternRegex;
 
     /**
@@ -44,7 +45,10 @@ abstract class FileMonitorWatcher
      */
     protected function __construct(protected readonly Worker $worker, array $sourceDir, array $filePattern)
     {
+        $sourceDir = array_map(static fn(string $path): string => rtrim($path, '/') ?: '/', $sourceDir);
         $this->sourceDir = array_filter($sourceDir, is_dir(...));
+        $this->sourceFiles = array_values(array_diff($sourceDir, $this->sourceDir));
+        $this->warnAboutMissingEntries();
         $this->filePatternRegex = $this->compilePatterns($filePattern);
     }
 
@@ -62,6 +66,19 @@ abstract class FileMonitorWatcher
         }
 
         return $result === 1;
+    }
+
+    private function warnAboutMissingEntries(): void
+    {
+        foreach ($this->sourceFiles as $path) {
+            if (!file_exists($path) && !str_starts_with(basename($path), '.env')) {
+                MasterWorker::log(sprintf(
+                    'FileMonitorWatcher: the source_dir entry "%s" does not exist. If it is a file, it is watched '
+                    . 'when you create it. If it is a directory, create it and restart the server.',
+                    $path,
+                ));
+            }
+        }
     }
 
     /**
@@ -143,15 +160,8 @@ abstract class FileMonitorWatcher
     }
 
     /**
-     * Create a recursive directory iterator with the given flags and mode.
-     *
-     * Both PollingMonitorWatcher and InotifyMonitorWatcher need this same
-     * boilerplate; centralising it here means traversal behaviour (skip
-     * dot-dirs, follow symlinks, etc.) can be changed in one place.
-     *
-     * @param int<0, max> $flags FilesystemIterator flags (e.g. SKIP_DOTS | UNIX_PATHS)
-     * @param 0|1|2       $mode  RecursiveIteratorIterator mode (LEAVES_ONLY=0, SELF_FIRST=1, CHILD_FIRST=2)
-     *
+     * @param int<0, max> $flags
+     * @param 0|1|2       $mode
      * @return \RecursiveIteratorIterator<\RecursiveDirectoryIterator>
      */
     protected function createRecursiveIterator(string $dir, int $flags, int $mode): \RecursiveIteratorIterator

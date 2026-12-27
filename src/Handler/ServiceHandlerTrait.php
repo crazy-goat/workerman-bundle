@@ -7,25 +7,22 @@ namespace CrazyGoat\WorkermanBundle\Handler;
 use CrazyGoat\WorkermanBundle\Util\ServiceMethod;
 
 /**
- * Shared __invoke body for TaskHandler and ProcessHandler.
- *
- * Both classes have identical dispatch+invoke logic that differs only
- * in the dispatched event classes. This trait owns that common flow.
- *
  * @internal
  */
 trait ServiceHandlerTrait
 {
     /**
-     * @param class-string $startEventClass FQCN of the start event (e.g. TaskStartEvent::class)
-     * @param class-string $errorEventClass FQCN of the error event (e.g. TaskErrorEvent::class)
+     * @param class-string $startEventClass
+     * @param class-string $errorEventClass
+     * @param list<object> $arguments
      */
     private function dispatchAndInvoke(
         ServiceMethod $serviceMethod,
         string $name,
         string $startEventClass,
         string $errorEventClass,
-    ): void {
+        array $arguments = [],
+    ): bool {
         /** @var array<string, bool> $methodExistsCache */
         static $methodExistsCache = [];
 
@@ -48,9 +45,13 @@ trait ServiceHandlerTrait
                     \sprintf('Method "%s" does not exist on service "%s" (class "%s").', $method, $serviceMethod->serviceId, $class),
                 );
             }
-            $serviceInstance->{$method}();
+            $serviceInstance->{$method}(...$arguments);
+
+            return true;
         } catch (\Throwable $e) {
             $this->eventDispatcher->dispatch(new $errorEventClass($e, $serviceInstance::class, $name));
+
+            return false;
         }
     }
 }

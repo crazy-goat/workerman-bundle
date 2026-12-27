@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\App;
 
+use CrazyGoat\WorkermanBundle\Middleware\CompressionMiddleware;
 use CrazyGoat\WorkermanBundle\WorkermanBundle;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
@@ -17,6 +18,16 @@ use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
 final class Kernel extends BaseKernel
 {
     use MicroKernelTrait;
+
+    public function getCacheDir(): string
+    {
+        $cacheDir = $_SERVER['APP_CACHE_DIR'] ?? null;
+        if (\is_string($cacheDir) && $cacheDir !== '') {
+            return $cacheDir . '/' . $this->environment;
+        }
+
+        return parent::getCacheDir();
+    }
 
     public function registerBundles(): iterable
     {
@@ -35,21 +46,26 @@ final class Kernel extends BaseKernel
                     'resource' => 'kernel::loadRoutes',
                     'type' => 'service',
                 ],
+                'session' => [
+                    'enabled' => true,
+                    'storage_factory_id' => 'session.storage.factory.mock_file',
+                ],
             ]);
 
             $container->loadFromExtension('workerman', [
                 'servers' => [
                     [
                         'name' => 'Test server with files',
-                        'listen' => 'http://' . (getenv('WMB_LISTEN_ADDR') ?: '127.0.0.1') . ':8888',
+                        'listen' => TestPorts::listen(TestPorts::http()),
                         'processes' => 1,
                         'serve_files' => true,
                         'root_dir' => '%kernel.project_dir%/tests/data/',
                     ],
                     [
                         'name' => 'Test server no files',
-                        'listen' => 'http://' . (getenv('WMB_LISTEN_ADDR') ?: '127.0.0.1') . ':9999',
+                        'listen' => TestPorts::listen(TestPorts::second()),
                         'processes' => 1,
+                        'early_hints' => true,
                         'serve_files' => false,
                         'middlewares' => [
                             'first_middleware', 'second_middleware', 'third_middleware',
@@ -57,19 +73,17 @@ final class Kernel extends BaseKernel
                     ],
                     [
                         'name' => 'Test server middleware dispatch contract',
-                        'listen' => 'http://' . (getenv('WMB_LISTEN_ADDR') ?: '127.0.0.1') . ':9991',
+                        'listen' => TestPorts::listen(TestPorts::third()),
                         'processes' => 1,
                         'serve_files' => false,
                         'middlewares' => [
+                            'compression_middleware',
                             'dispatch_count_middleware',
                         ],
                     ],
                 ],
             ]);
 
-            // Prevent log messages from leaking into HTTP responses.
-            // The default Logger uses error_log() which writes to STDOUT,
-            // which Workerman routes to the client socket.
             $container->register('logger', NullLogger::class)
                 ->setPublic(false);
 
@@ -79,8 +93,11 @@ final class Kernel extends BaseKernel
             ;
 
             $container->autowire(ResponseTestController::class)->setAutoconfigured(true);
+            $container->autowire(SessionTestController::class)->setAutoconfigured(true);
             $container->autowire(RequestTestController::class)->setAutoconfigured(true);
+            $container->autowire(RuntimeModeTestController::class)->setAutoconfigured(true)->addTag('controller.service_arguments');
             $container->autowire(TestTask::class)->setAutoconfigured(true);
+            $container->autowire(SlowTestTask::class)->setAutoconfigured(true);
             $container->autowire(TestProcess::class)->setAutoconfigured(true);
             $container->autowire(TestErrorProcess::class)->setAutoconfigured(true);
             $container->autowire(ProcessEventRecorder::class)->setAutoconfigured(true)->setPublic(true);
@@ -90,6 +107,9 @@ final class Kernel extends BaseKernel
             $container->setDefinition('dispatch_count_middleware', (new Definition(DispatchCountMiddleware::class))
                 ->setArguments(['%kernel.project_dir%/var/dispatch_count'])
                 ->setAutoconfigured(true)
+                ->setPublic(true));
+            $container->setDefinition('compression_middleware', (new Definition(CompressionMiddleware::class))
+                ->setArguments(['$minSize' => 0])
                 ->setPublic(true));
         });
     }

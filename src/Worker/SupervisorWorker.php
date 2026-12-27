@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
+use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
 use CrazyGoat\WorkermanBundle\KernelFactory;
+use CrazyGoat\WorkermanBundle\Supervisor\EventLoopProcess;
 use CrazyGoat\WorkermanBundle\Supervisor\ProcessHandler;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
 use CrazyGoat\WorkermanBundle\Util\ServiceMethod;
@@ -16,9 +18,16 @@ final readonly class SupervisorWorker
 
     /**
      * @param mixed[] $processConfig
+     * @param mixed[] $restartConfig
      */
-    public function __construct(KernelFactory $kernelFactory, ?string $user, ?string $group, array $processConfig)
-    {
+    public function __construct(
+        KernelFactory $kernelFactory,
+        ?string $user,
+        ?string $group,
+        array $processConfig,
+        array $restartConfig = [],
+        string $runtimeDir = '',
+    ) {
         foreach ($processConfig as $serviceId => $serviceConfig) {
             if (!is_array($serviceConfig)) {
                 continue;
@@ -32,22 +41,56 @@ final readonly class SupervisorWorker
             assert(is_string($taskName));
             $processes = $serviceConfig['processes'] ?? 1;
             assert(is_int($processes));
-            $worker = new Worker();
+            $method = empty($serviceConfig['method']) ? '__invoke' : $serviceConfig['method'];
+            assert(is_string($method));
+            $async = $serviceConfig['async'] ?? false;
+            if (!is_bool($async)) {
+                throw new \InvalidArgumentException(sprintf('Process "%s" has an "async" value that is not a boolean.', $taskName));
+            }
+            $restartDelay = isset($serviceConfig['restart_delay']) ? (int) $serviceConfig['restart_delay'] : null;
+            $maxRestartDelay = isset($serviceConfig['max_restart_delay']) ? (int) $serviceConfig['max_restart_delay'] : null;
+            if ($restartDelay !== null && $restartDelay < 0) {
+                throw new \InvalidArgumentException(sprintf('Process "%s" has a negative restart_delay.', $taskName));
+            }
+            if ($maxRestartDelay !== null && $maxRestartDelay < 0) {
+                throw new \InvalidArgumentException(sprintf('Process "%s" has a negative max_restart_delay.', $taskName));
+            }
+            $backoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig, $restartDelay, $maxRestartDelay);
+            $stateKey = sprintf('process:%s::%s', $serviceId, $method);
+            $worker = new MasterWorker();
             $worker->name = self::PROCESS_TITLE;
             $worker->user = $user ?? '';
             $worker->group = $group ?? '';
             $worker->count = $processes;
-            $worker->onWorkerStart = function (Worker $worker) use ($kernelFactory, $serviceId, $serviceConfig, $taskName): never {
+            $worker->onWorkerReload = static function (Worker $worker) use ($backoff, $stateKey): void {
+                $backoff->forget(sprintf('%s:%d', $stateKey, $worker->id));
+            };
+            $worker->onWorkerStart = function (Worker $worker) use ($kernelFactory, $serviceId, $taskName, $method, $stateKey, $backoff, $async): void {
+                WorkerAccount::assertApplied($worker);
+                $backoff->beforeStart(
+                    sprintf('%s:%d', $stateKey, $worker->id),
+                    'Process',
+                    $taskName,
+                    static fn(string $message) => $worker->log($message),
+                );
                 $worker->log(sprintf('%s "%s" started', $worker->name, $taskName));
-                $kernel = $kernelFactory->createKernel();
-                $kernel->boot();
+                $kernel = $kernelFactory->bootKernel();
+                $spans = OpenTelemetryFlusher::fromContainer($kernel->getContainer());
                 /** @var ProcessHandler $handler */
                 $handler = $kernel->getContainer()->get('workerman.process_handler');
-                $method = empty($serviceConfig['method']) ? '__invoke' : $serviceConfig['method'];
-                $handler(new ServiceMethod($serviceId, $method), $taskName);
+                $serviceMethod = new ServiceMethod($serviceId, $method);
+                $returned = $handler($serviceMethod, $taskName, $async ? $worker : null);
+                if ($async && $returned) {
+                    $spans?->sendOnStop($worker);
+                    EventLoopProcess::attach(
+                        $worker,
+                        static fn(\Throwable $error) => $handler->reportError($serviceMethod, $taskName, $error),
+                    );
+
+                    return;
+                }
+                $spans?->shutdown();
                 $worker->log("Process \"$taskName\" (service: $serviceId::$method) finished unexpectedly");
-                // SIGKILL instead of exit() when grpc is loaded: its shutdown
-                // handler deadlocks in forked children (see ProcessTerminator).
                 ProcessTerminator::terminate(1);
             };
         }

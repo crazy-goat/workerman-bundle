@@ -5,19 +5,14 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\Util\Wait;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 /**
- * E2E test for issue #987.
- *
- * Symfony Console turns on pcntl_async_signals(true) and the workers inherit
- * it. A stop or reload signal then runs the Workerman handler in the middle
- * of a request, on the Select loop. The request must end first.
- *
  * @see https://github.com/crazy-goat/workerman-bundle/issues/987
- *
- * @group e2e
+ * @see https://github.com/crazy-goat/workerman-bundle/issues/910
  */
+#[Group('e2e')]
 final class AsyncSignalsE2ETest extends TestCase
 {
     private const RUNNER = __DIR__ . '/Fixtures/async_signals_e2e_runner.php';
@@ -73,6 +68,77 @@ final class AsyncSignalsE2ETest extends TestCase
         );
     }
 
+    public function testGracefulSigtermLetsRequestFinishPastStopTimeout(): void
+    {
+        $masterPid = $this->startServer(gracefulSigterm: true, stopTimeout: 1, gracefulStopTimeout: 10);
+
+        $body = $this->requestDuring(fn(): bool => \posix_kill($masterPid, SIGTERM));
+
+        $this->assertStringContainsString('200 OK', $body);
+        $this->assertStringContainsString('done', $body);
+    }
+
+    public function testGracefulSigtermKillsAfterGracefulStopTimeout(): void
+    {
+        $masterPid = $this->startServer(gracefulSigterm: true, stopTimeout: 1, gracefulStopTimeout: 1);
+
+        $body = $this->requestDuring(fn(): bool => \posix_kill($masterPid, SIGTERM));
+
+        $this->assertStringNotContainsString('200 OK', $body, 'The graceful stop backstop must cut the request');
+        $this->assertTrue(
+            Wait::until(fn(): bool => !\proc_get_status($this->processResource())['running'], 10),
+            'The server must stop after the graceful stop timeout',
+        );
+    }
+
+    public function testSigtermWithoutGracefulOptionKeepsFastStop(): void
+    {
+        $masterPid = $this->startServer(gracefulSigterm: false, stopTimeout: 1);
+
+        $body = $this->requestDuring(fn(): bool => \posix_kill($masterPid, SIGTERM));
+
+        $this->assertStringNotContainsString('200 OK', $body, 'The default SIGTERM handling must stay a fast stop');
+        $this->assertTrue(
+            Wait::until(fn(): bool => !\proc_get_status($this->processResource())['running'], 10),
+            'The server must stop after stop_timeout',
+        );
+    }
+
+    public function testGracefulSigquitLetsRequestFinishPastStopTimeout(): void
+    {
+        $masterPid = $this->startServer(stopTimeout: 1, gracefulStopTimeout: 10);
+
+        $body = $this->requestDuring(fn(): bool => \posix_kill($masterPid, SIGQUIT));
+
+        $this->assertStringContainsString('200 OK', $body);
+        $this->assertStringContainsString('done', $body);
+    }
+
+    public function testGracefulSigquitBackstopKillsAfterGracefulStopTimeout(): void
+    {
+        $masterPid = $this->startServer(stopTimeout: 1, gracefulStopTimeout: 1);
+
+        $body = $this->requestDuring(fn(): bool => \posix_kill($masterPid, SIGQUIT));
+
+        $this->assertStringNotContainsString('200 OK', $body, 'The graceful stop backstop must cut the request');
+        $this->assertTrue(
+            Wait::until(fn(): bool => !\proc_get_status($this->processResource())['running'], 10),
+            'The server must stop after the graceful stop timeout',
+        );
+    }
+
+    public function testGracefulSigquitBackstopKillsBlockingWorker(): void
+    {
+        $masterPid = $this->startServer(stopTimeout: 1, gracefulStopTimeout: 1, blocking: true);
+
+        \posix_kill($masterPid, SIGQUIT);
+
+        self::assertTrue(
+            Wait::until(fn(): bool => !\proc_get_status($this->processResource())['running'], 10),
+            'The backstop must end a worker whose onWorkerStart never returns',
+        );
+    }
+
     public function testRunningRequestEndsBeforeReload(): void
     {
         $masterPid = $this->startServer();
@@ -84,8 +150,6 @@ final class AsyncSignalsE2ETest extends TestCase
     }
 
     /**
-     * Send the slow request, run $signal after 0.5 s and return the reply.
-     *
      * @param callable(): mixed $signal
      */
     private function requestDuring(callable $signal): string
@@ -103,8 +167,12 @@ final class AsyncSignalsE2ETest extends TestCase
         return $response;
     }
 
-    private function startServer(): int
-    {
+    private function startServer(
+        bool $gracefulSigterm = false,
+        int $stopTimeout = 10,
+        int $gracefulStopTimeout = 30,
+        bool $blocking = false,
+    ): int {
         $readyFile = $this->tempDir . '/ready';
         $process = \proc_open(
             [
@@ -114,6 +182,10 @@ final class AsyncSignalsE2ETest extends TestCase
                 (string) $this->port,
                 $readyFile,
                 $this->tempDir . '/wm',
+                $gracefulSigterm ? '1' : '0',
+                (string) $stopTimeout,
+                (string) $gracefulStopTimeout,
+                $blocking ? '1' : '0',
             ],
             [0 => ['pipe', 'r'], 1 => ['file', $this->tempDir . '/out.log', 'a'], 2 => ['file', $this->tempDir . '/err.log', 'a']],
             $pipes,

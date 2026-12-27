@@ -54,33 +54,6 @@ class Kernel extends BaseKernel
         });
     }
 
-    public function getProjectDir(): string
-    {
-        if (defined('IN_PHAR') && IN_PHAR) {
-            return dirname(\Phar::running(false));
-        }
-
-        return parent::getProjectDir();
-    }
-
-    public function getCacheDir(): string
-    {
-        if (defined('IN_PHAR') && IN_PHAR) {
-            return $this->getProjectDir() . '/var/cache/' . $this->environment;
-        }
-
-        return parent::getCacheDir();
-    }
-
-    public function getLogDir(): string
-    {
-        if (defined('IN_PHAR') && IN_PHAR) {
-            return $this->getProjectDir() . '/var/log';
-        }
-
-        return parent::getLogDir();
-    }
-
     protected function configureRoutes(RoutingConfigurator $routes): void
     {
         $routes->import(__DIR__ . '/Controller/', 'attribute');

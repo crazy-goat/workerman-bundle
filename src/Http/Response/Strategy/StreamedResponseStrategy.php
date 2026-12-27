@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Http\Response\Strategy;
 
+use CrazyGoat\WorkermanBundle\Exception\StreamAbortedException;
 use CrazyGoat\WorkermanBundle\Http\Response\RequestMethodAwareResponseConverterStrategyInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -12,25 +13,16 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 use Workerman\Connection\TcpConnection;
 use Workerman\Protocols\Http\Response as WorkermanResponse;
 
-/**
- * Strategy for converting Symfony StreamedResponse to Workerman Response.
- *
- * Streams content in chunks via ob_start callback, forwarding each flushed
- * chunk directly to $connection->send(). This avoids buffering the entire
- * response body in memory, which is critical for long-running event-loop workers.
- *
- * The chunks are written in one event-loop tick, so a slow client cannot drain
- * the send buffer in between. When Workerman refuses a chunk because the send
- * buffer is full (`maxSendBufferSize`, 1 MB by default), the stream is stopped
- * and the connection is destroyed. The client then sees a broken chunked body
- * instead of a body that looks complete (issue #900).
- */
 final readonly class StreamedResponseStrategy implements RequestMethodAwareResponseConverterStrategyInterface
 {
     private const MIN_CHUNK_SIZE = 8192;
 
+    private const ABORT_GUARD_SIZE = 4194304;
+
+    private const SINGLE_WRITE_FUNCTIONS = ['ob_flush', 'ob_end_flush', 'ob_get_flush', 'printf', 'vprintf', 'fwrite', 'fputs', 'fputcsv'];
+
     public function __construct(
-        private int $chunkSize = 2048,
+        private int $chunkSize = self::MIN_CHUNK_SIZE,
         private LoggerInterface $logger = new NullLogger(),
     ) {
     }
@@ -42,24 +34,20 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
 
     public function convert(SymfonyResponse $response, array $headers, TcpConnection $connection, string $protocolVersion, string $requestMethod = 'GET', bool $shouldClose = false): WorkermanResponse
     {
-        // A HEAD request must not carry a body (RFC 9110 §9.3.2). Symfony's
-        // prepare() sets the streamed flag for HEAD so sendContent() would emit
-        // nothing, but the regular path still sends the chunked terminator
-        // ("0\r\n\r\n") — a 5-byte message body. Emit the same head the GET
-        // would carry with no body and no terminator instead (issue #683). A
-        // StreamedResponse has no known content length, so HeadResponse (which
-        // rewrites Content-Length) does not apply; mirroring the GET framing
-        // satisfies RFC 9110 §9.3.2 "same header fields".
-        if (strcasecmp($requestMethod, 'HEAD') === 0) {
-            return $this->convertHead($response, $headers, $connection, $protocolVersion, $shouldClose);
+        if ($connection->context instanceof \stdClass) {
+            $connection->context->directStatus = $response->getStatusCode();
+            $connection->context->directBytes = 0;
+        }
+
+        $headOnlyResponse = $this->convertBodylessOrHead($response, $headers, $connection, $protocolVersion, $requestMethod, $shouldClose);
+        if ($headOnlyResponse instanceof \Workerman\Protocols\Http\Response) {
+            return $headOnlyResponse;
         }
 
         $isHttp10 = $protocolVersion === '1.0';
         $sendChunkSize = max($this->chunkSize, self::MIN_CHUNK_SIZE);
 
         $dropped = false;
-        // Sends data unless an earlier send was refused. Workerman returns false
-        // when it drops the data (full send buffer or closed connection).
         $send = static function (string $data) use ($connection, &$dropped): void {
             if ($dropped) {
                 return;
@@ -69,47 +57,45 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
             }
         };
 
-        $head = $this->buildHeaderString($headers, $response->getStatusCode(), $protocolVersion, $shouldClose);
+        $head = $this->buildHeaderString($this->withSessionCookie($headers, $connection), $response->getStatusCode(), $protocolVersion, $shouldClose);
         $send($head);
 
-        // From here the response is on the wire. If the callback throws,
-        // HttpRequestHandler sees this flag and does not write a second
-        // response into the open body (issue #901).
         if ($connection->context instanceof \stdClass) {
             $connection->context->responseSentDirectly = true;
         }
 
-        // HTTP/1.0 has no chunked transfer encoding; the body is streamed raw
-        // and the connection is closed by HttpRequestHandler (the head carries
-        // Connection: close). For HTTP/1.1 each flushed chunk is hex-framed.
         $frame = static fn(string $chunk): string => $isHttp10
             ? $chunk
             : dechex(strlen($chunk)) . "\r\n{$chunk}\r\n";
 
         $initialLevel = ob_get_level();
-        $obStarted = ob_start(static function (string $chunk) use ($send, $frame): string {
+
+        $this->startOutputBuffers(static function (string $chunk) use ($connection, $send, $frame, &$dropped): bool {
             if ($chunk !== '') {
                 $send($frame($chunk));
+                if (!$dropped && $connection->context instanceof \stdClass) {
+                    $connection->context->directBytes += \strlen($chunk);
+                }
             }
 
-            return '';
+            return $dropped;
         }, $sendChunkSize);
-
-        if (!$obStarted) {
-            throw new \RuntimeException('Failed to start output buffering');
-        }
 
         try {
             $response->sendContent();
-        } catch (\Throwable $e) {
-            while (ob_get_level() > $initialLevel) {
-                ob_end_clean();
-            }
-            throw $e;
-        }
 
-        while (ob_get_level() > $initialLevel) {
-            ob_end_flush();
+            while (ob_get_level() > $initialLevel) {
+                ob_end_flush();
+            }
+        } catch (\Throwable $e) {
+            try {
+                $this->rethrowUnlessAbort($e);
+                unset($e);
+            } finally {
+                while (ob_get_level() > $initialLevel) {
+                    ob_end_clean();
+                }
+            }
         }
 
         if (!$isHttp10) {
@@ -120,26 +106,96 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
             $connection->context->responseSentDirectly = true;
         }
 
-        if ($dropped) {
-            $this->logger->warning('Streamed response was cut: the send buffer is full or the connection is closed. The connection is closed.');
-            $connection->destroy();
-        }
+        $this->failDroppedConnection($dropped, $connection);
 
         return new WorkermanResponse($response->getStatusCode(), $headers, '');
     }
 
     /**
-     * Send only the head for a HEAD request: the same status line and headers
-     * the GET would carry (Transfer-Encoding: chunked for HTTP/1.1,
-     * Connection: close for HTTP/1.0, and Connection: close for HTTP/1.1 when
-     * the request asks for it — issue #621), with no body and no chunked
-     * terminator.
-     *
+     * @param \Closure(string): bool $sendChunk
+     */
+    private function startOutputBuffers(\Closure $sendChunk, int $sendChunkSize): void
+    {
+        $guardSize = max(self::ABORT_GUARD_SIZE, 2 * $sendChunkSize);
+
+        $handler = static function (string $chunk, int $phase) use ($sendChunk, $guardSize): string {
+            $isCut = $sendChunk($chunk);
+            $isLastCall = ($phase & (PHP_OUTPUT_HANDLER_CLEAN | PHP_OUTPUT_HANDLER_FINAL)) !== 0;
+
+            if ($isCut && !$isLastCall && strlen($chunk) < $guardSize && self::canThrowFromHandler()) {
+                throw new StreamAbortedException();
+            }
+
+            return '';
+        };
+
+        if (!ob_start(static fn(): string => '', 1) || !ob_start(null, $guardSize) || !ob_start($handler, $sendChunkSize)) {
+            throw new \RuntimeException('Failed to start output buffering');
+        }
+    }
+
+    private static function canThrowFromHandler(): bool
+    {
+        $trace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3);
+        if (isset($trace[1]['file'])) {
+            return true;
+        }
+
+        return !isset($trace[2]['class']) && in_array($trace[2]['function'] ?? '', self::SINGLE_WRITE_FUNCTIONS, true);
+    }
+
+    private function rethrowUnlessAbort(\Throwable $e): void
+    {
+        for ($cause = $e; $cause instanceof \Throwable; $cause = $cause->getPrevious()) {
+            if ($cause instanceof StreamAbortedException) {
+                if ($cause !== $e) {
+                    $this->logger->warning('The stream callback threw after the response was cut.', ['exception' => $e]);
+                }
+
+                return;
+            }
+        }
+
+        throw $e;
+    }
+
+    /**
      * @param array<string, string|list<string|null>> $headers
      */
-    private function convertHead(SymfonyResponse $response, array $headers, TcpConnection $connection, string $protocolVersion, bool $shouldClose = false): WorkermanResponse
+    private function convertBodylessOrHead(SymfonyResponse $response, array $headers, TcpConnection $connection, string $protocolVersion, string $requestMethod, bool $shouldClose): ?WorkermanResponse
     {
-        $head = $this->buildHeaderString($headers, $response->getStatusCode(), $protocolVersion, $shouldClose);
+        if ($this->isBodylessStatus($response->getStatusCode())) {
+            return $this->convertBodyless($response, $headers, $connection, $protocolVersion, $shouldClose);
+        }
+
+        if (strcasecmp($requestMethod, 'HEAD') === 0) {
+            return $this->convertHead($response, $headers, $connection, $protocolVersion, $shouldClose);
+        }
+
+        return null;
+    }
+
+    private function failDroppedConnection(bool $dropped, TcpConnection $connection): void
+    {
+        if (!$dropped) {
+            return;
+        }
+
+        $this->logger->warning('Streamed response was cut: the send buffer is full or the connection is closed. The connection is closed.');
+        $connection->destroy();
+    }
+
+    private function isBodylessStatus(int $statusCode): bool
+    {
+        return $statusCode < 200 || $statusCode === 204 || $statusCode === 304;
+    }
+
+    /**
+     * @param array<string, string|list<string|null>> $headers
+     */
+    private function convertBodyless(SymfonyResponse $response, array $headers, TcpConnection $connection, string $protocolVersion, bool $shouldClose = false): WorkermanResponse
+    {
+        $head = $this->buildHeaderString($this->withSessionCookie($headers, $connection), $response->getStatusCode(), $protocolVersion, $shouldClose, false);
         $connection->send($head, true);
 
         if ($connection->context instanceof \stdClass) {
@@ -152,7 +208,39 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
     /**
      * @param array<string, string|list<string|null>> $headers
      */
-    private function buildHeaderString(array $headers, int $statusCode, string $protocolVersion, bool $shouldClose = false): string
+    private function convertHead(SymfonyResponse $response, array $headers, TcpConnection $connection, string $protocolVersion, bool $shouldClose = false): WorkermanResponse
+    {
+        $head = $this->buildHeaderString($this->withSessionCookie($headers, $connection), $response->getStatusCode(), $protocolVersion, $shouldClose);
+        $connection->send($head, true);
+
+        if ($connection->context instanceof \stdClass) {
+            $connection->context->responseSentDirectly = true;
+        }
+
+        return new WorkermanResponse($response->getStatusCode(), $headers, '');
+    }
+
+    /**
+     * @param array<string, string|list<string|null>> $headers
+     * @return array<string, string|list<string|null>>
+     */
+    private function withSessionCookie(array $headers, TcpConnection $connection): array
+    {
+        $cookies = (array) ($connection->headers['Set-Cookie'] ?? []);
+        unset($connection->headers['Set-Cookie']);
+        if ($cookies === []) {
+            return $headers;
+        }
+
+        $headers['Set-Cookie'] = [...array_values((array) ($headers['Set-Cookie'] ?? [])), ...array_values(array_filter($cookies, is_string(...)))];
+
+        return $headers;
+    }
+
+    /**
+     * @param array<string, string|list<string|null>> $headers
+     */
+    private function buildHeaderString(array $headers, int $statusCode, string $protocolVersion, bool $shouldClose = false, bool $chunked = true): string
     {
         $reason = WorkermanResponse::PHRASES[$statusCode] ?? 'Unknown';
         $head = "HTTP/{$protocolVersion} {$statusCode} {$reason}\r\n";
@@ -161,21 +249,12 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
             if (strpbrk($name, ":\r\n") !== false) {
                 continue;
             }
-            // Belt-and-braces: ResponseConverter already strips these, but keep
-            // the guards so a future caller cannot reintroduce them.
             if (strcasecmp($name, 'Content-Length') === 0) {
                 continue;
             }
             if (strcasecmp($name, 'Transfer-Encoding') === 0) {
                 continue;
             }
-            // This strategy owns the Connection header: the body framing
-            // (chunked for HTTP/1.1, close-delimited for HTTP/1.0) and the
-            // connection close decision are both strategy-controlled here, so
-            // never emit a conflicting app-provided value — for HTTP/1.0
-            // (close-delimited) and for HTTP/1.1 close replies alike
-            // (issue #621). An app-set `Connection: keep-alive` would otherwise
-            // be emitted verbatim while the handler closes the socket.
             if (strcasecmp($name, 'Connection') === 0) {
                 continue;
             }
@@ -188,14 +267,10 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
         }
 
         if ($protocolVersion === '1.0' || $shouldClose) {
-            // HTTP/1.0 has no chunked transfer encoding (close-delimited), and
-            // an HTTP/1.1 close reply carries Connection: close alongside
-            // Transfer-Encoding: chunked (issue #621). Both cases close the
-            // socket via HttpRequestHandler::shouldCloseConnection().
             $head .= "Connection: close\r\n";
         }
 
-        if ($protocolVersion !== '1.0') {
+        if ($protocolVersion !== '1.0' && $chunked) {
             $head .= "Transfer-Encoding: chunked\r\n";
         }
 
