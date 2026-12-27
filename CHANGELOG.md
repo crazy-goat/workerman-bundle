@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The error messages of Messenger consumers and scheduled tasks in the Workerman log hide passwords (#1354)
 - `servers[].processes` and `servers[].body_size_cap` now accept an explicit `null`. It gives the default (#1269)
 - `StaticFilesMiddleware` now serves a pre-compressed file for `Accept-Encoding: *` (#1255)
+- `start` and `restart` now warn when a server ignores `local_cert`, `local_pk`, `socket_mode`, `socket_user` or `socket_group` because of its `listen` scheme (#1259)
 
 ### Internal
 

@@ -20,7 +20,7 @@ use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\FileMonitorWorker;
-use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
+use CrazyGoat\WorkermanBundle\Worker\IgnoredServerOptions;
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use CrazyGoat\WorkermanBundle\Worker\MessengerWorker;
 use CrazyGoat\WorkermanBundle\Worker\MiddlewareCheck;
@@ -162,14 +162,6 @@ readonly class Runner implements RunnerInterface
     }
 
     /**
-     * @param mixed[] $server
-     */
-    private function listenScheme(#[\SensitiveParameter] array $server): ListenScheme
-    {
-        return ListenScheme::fromListen(\is_string($server['listen'] ?? null) ? $server['listen'] : '');
-    }
-
-    /**
      * @param mixed[] $config
      */
     private function logIgnoredServerOptions(#[\SensitiveParameter] array $config): void
@@ -179,28 +171,11 @@ readonly class Runner implements RunnerInterface
         }
 
         foreach ($this->servers($config) as $server) {
-            if (($server['ssl_options'] ?? []) !== [] && !$this->listenScheme($server)->requiresSslContext()) {
-                $this->logStartupWarning(\sprintf('[WARN] The server "%s" ignores "ssl_options": it does not listen with https://, so it uses no TLS.', $server['name'] ?? ''));
-            }
-
-            if (isset($server['socket']['ipv6_v6only']) && $this->listensWithoutIpv6($server)) {
-                $this->logStartupWarning(\sprintf('[WARN] The server "%s" ignores "socket.ipv6_v6only": it does not listen on an IPv6 address.', $server['name'] ?? ''));
+            $warning = IgnoredServerOptions::warning($server);
+            if ($warning !== null) {
+                $this->logStartupWarning($warning);
             }
         }
-    }
-
-    /**
-     * @param mixed[] $server
-     */
-    private function listensWithoutIpv6(#[\SensitiveParameter] array $server): bool
-    {
-        if ($this->listenScheme($server) === ListenScheme::HttpUnix) {
-            return true;
-        }
-
-        $host = \parse_url(\is_string($server['listen'] ?? null) ? $server['listen'] : '', \PHP_URL_HOST);
-
-        return \filter_var($host, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4) !== false;
     }
 
     /**
