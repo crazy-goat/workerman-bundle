@@ -141,28 +141,30 @@ final class ServerCommandsE2ETest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{string, string}>
+     * @return iterable<string, array{int, string}>
      */
     public static function unwritableReports(): iterable
     {
-        yield 'status' => ['status', 'workerman.status'];
-        yield 'connections' => ['connections', 'workerman.status.connection'];
+        yield 'status' => [\SIGIOT, 'workerman.status'];
+        yield 'connections' => [\SIGIO, 'workerman.status.connection'];
     }
 
     /**
      * @see https://github.com/crazy-goat/workerman-bundle/issues/1368
      */
     #[DataProvider('unwritableReports')]
-    public function testAReportFileThatCannotBeWrittenDoesNotEndTheMaster(string $action, string $report): void
+    public function testAReportFileThatCannotBeWrittenDoesNotEndTheMaster(int $signal, string $report): void
     {
         $this->startDaemonThroughTheFrontController();
         $master = (int) \file_get_contents($this->dir . '/workerman.pid');
         \mkdir($this->dir . '/' . $report);
 
-        $this->runScript(self::CONSOLE, ['workerman:server', $action]);
-
+        \posix_kill($master, $signal);
+        self::assertTrue(
+            Wait::until(fn(): bool => \str_contains((string) \file_get_contents($this->dir . '/stdout.log'), $report), 10),
+            'The master must report the failed write',
+        );
         $this->reloadAndWait($master);
-        self::assertStringContainsString($report, (string) \file_get_contents($this->dir . '/stdout.log'));
         [$code, $output, $errors] = $this->runScript(self::APP, ['stop']);
         self::assertSame(0, $code, $output . $errors);
         $this->assertNoServerProcess();
