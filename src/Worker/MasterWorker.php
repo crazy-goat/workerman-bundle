@@ -436,7 +436,7 @@ class MasterWorker extends Worker
 
     public static function resetStd(): void
     {
-        self::closeStartChannel(self::$masterPid === \posix_getpid() ? StartReport::STARTED : null);
+        self::closeStartChannel(self::$masterPid === \getmypid() ? StartReport::STARTED : null);
 
         foreach (self::$stdioStreams as $stream) {
             if (is_resource($stream)) {
