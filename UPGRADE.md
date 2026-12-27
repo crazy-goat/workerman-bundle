@@ -41,6 +41,33 @@ Then it sends `SIGKILL` to itself.
 
 See [troubleshooting.md](docs/troubleshooting.md#grpc-extension-and-fork-safety).
 
+### A start that fails gives an exit code
+
+Before, `start` and `restart` exited with code 0 when the server could not listen.
+Now they exit with a code other than 0, also through `public/index.php`.
+`start` through `public/index.php` when the server already runs now exits with code 1.
+
+With `-d`, the command now waits until the master has started the workers, at most 30 seconds.
+
+Check the scripts that run `start` or `restart`.
+A supervisor with `Restart=on-failure` or `on-failure` now starts the server again after a failed start.
+See [A start that fails](docs/commands.md#a-start-that-fails).
+
+### Start checks the middlewares
+
+`start` and `restart` create each service of the `middlewares` lists one time, before the workers start.
+A constructor that throws stops the command. Before, the workers started again and again.
+
+A service that does not implement `MiddlewareInterface` now fails the build of the container.
+See [The check of the middlewares](docs/middlewares.md#the-check-of-the-middlewares).
+
+A middleware that connects to a service in its constructor now stops `start` when that service is down.
+Connect at the first request, or let the supervisor start the server again, for example with `Restart=on-failure` and `RestartSec=` in systemd, or `restart: on-failure` in Docker.
+See [A dependency that starts later](docs/deployment.md#a-dependency-that-starts-later).
+
+A worker that cannot boot now throws `WorkerStartException`. Its message hides passwords.
+`restart --zero-downtime` through `public/index.php` now needs `-d` and a running server.
+
 ### `.env` files next to a PHAR or BIN file are read
 
 Before, the file ignored a `.env` file in its runtime directory.
@@ -890,7 +917,8 @@ WorkermanExceptionInterface
 │   │   ├── ServerStopFailedException
 │   │   ├── UnixSocketException
 │   │   ├── ProxyProtocolException
-│   │   └── ZeroDowntimeRestartException
+│   │   ├── ZeroDowntimeRestartException
+│   │   └── WorkerStartException
 │   ├── KernelException
 │   │   ├── KernelCreationException
 │   │   ├── InvalidCacheDirectoryException
