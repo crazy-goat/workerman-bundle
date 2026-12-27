@@ -10,7 +10,7 @@ The page lists the main differences, not all of them.
 |--------|-----------|----------|
 | PHP | `^8.2` | `>=8.1` |
 | Symfony | `^6.4`, `^7.0` or `^8.0` | `^6.4` or `^7.0` |
-| Workerman | `^5.2` | `^5.0` |
+| Workerman | `^5.2.3` | `^5.0` |
 | PSR-7 bridge | Not needed | Needed (`psr/http-factory`, `psr/http-message`, `symfony/psr-http-message-bridge`) |
 
 ## HTTP

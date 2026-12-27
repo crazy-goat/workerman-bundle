@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App;
 
+use App\Controller\TestController;
 use CrazyGoat\WorkermanBundle\WorkermanBundle;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
@@ -46,6 +47,10 @@ class Kernel extends BaseKernel
                     ],
                 ],
             ]);
+
+            $container->register(TestController::class)
+                ->setArguments(['%kernel.cache_dir%', '%kernel.logs_dir%'])
+                ->addTag('controller.service_arguments');
 
             $container->register('kernel', self::class)
                 ->addTag('controller.service_arguments')

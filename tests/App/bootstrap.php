@@ -36,8 +36,9 @@ if (\extension_loaded('pcntl') && \defined('SIGUSR1')) {
     \pcntl_signal(\SIGUSR1, \SIG_IGN);
 }
 
-\register_shutdown_function(\workerman_stop(...));
-\workerman_start();
+if (\CrazyGoat\WorkermanBundle\Test\App\DaemonOwner::claim(\workerman_stop(...))) {
+    \workerman_start();
+}
 \harden_test_var_tree();
 
 function harden_test_var_tree(): void

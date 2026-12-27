@@ -27,3 +27,7 @@
 # README.md links to bin/README.md; all executable tooling is development-only.
 /bin/* export-ignore
 /bin/README.md -export-ignore
+
+# Local directories. Composer skips them when it copies the checkout as a path package (e2e/).
+/vendor export-ignore
+/var export-ignore

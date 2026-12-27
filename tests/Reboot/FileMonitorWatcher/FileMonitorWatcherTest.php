@@ -199,27 +199,6 @@ final class FileMonitorWatcherTest extends TestCase
     {
         $worker = $this->createMock(Worker::class);
 
-        $reflection = new \ReflectionClass(PollingMonitorWatcher::class);
-        $instance = $reflection->newInstanceWithoutConstructor();
-
-        $parentClass = $reflection->getParentClass();
-        if (!$parentClass instanceof \ReflectionClass) {
-            throw new \RuntimeException('Cannot get parent class reflection for ' . PollingMonitorWatcher::class);
-        }
-
-        $workerProp = $parentClass->getProperty('worker');
-        $workerProp->setValue($instance, $worker);
-
-        $sourceDirProp = $parentClass->getProperty('sourceDir');
-        $sourceDirProp->setValue($instance, ['/tmp']);
-
-        $regexProp = $parentClass->getProperty('filePatternRegex');
-        $compilePatterns = new \ReflectionMethod(FileMonitorWatcher::class, 'compilePatterns');
-        $regexProp->setValue($instance, $compilePatterns->invoke($instance, $filePattern));
-
-        $reflection->getProperty('pollingInterval')->setValue($instance, PollingMonitorWatcher::DEFAULT_POLLING_INTERVAL);
-        $reflection->getProperty('maxFilesPerTick')->setValue($instance, PollingMonitorWatcher::DEFAULT_MAX_FILES_PER_TICK);
-
-        return $instance;
+        return new PollingMonitorWatcher($worker, [\sys_get_temp_dir()], $filePattern);
     }
 }

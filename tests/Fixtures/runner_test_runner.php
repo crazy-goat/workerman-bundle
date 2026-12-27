@@ -50,6 +50,31 @@ final readonly class UnexpectedSignalRunner extends Runner
     }
 }
 
+final readonly class GatedChildRunner extends Runner
+{
+    protected function fork(): int
+    {
+        $pair = \stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
+        if ($pair === false) {
+            return -1;
+        }
+
+        [$release, $gate] = $pair;
+        $pid = \pcntl_fork();
+        if ($pid === 0) {
+            \fclose($release);
+            \fread($gate, 1);
+            \posix_kill((int) \getmypid(), \SIGKILL);
+            exit(0);
+        }
+
+        \fclose($gate);
+        $GLOBALS['wmbReleaseChild'] = $release;
+
+        return $pid;
+    }
+}
+
 final readonly class InvalidPidRunner extends Runner
 {
     protected function fork(): int
@@ -77,6 +102,7 @@ match ($testName) {
     'warmup_unexpected_signal' => testWarmupUnexpectedSignal(),
     'warmup_wait_failed' => testWarmupWaitFailed(),
     'warmup_timeout_kicks_in' => testWarmupTimeoutKicksIn(),
+    'warmup_fast_child' => testWarmupFastChild(),
     default => (function () use ($testName): never {
         fwrite(STDERR, "Unknown test: $testName\n");
         exit(2);
@@ -178,6 +204,48 @@ function testWarmupWaitFailed(): void
         }
     } finally {
         removeDir($tmpDir);
+    }
+
+    pass();
+}
+
+function testWarmupFastChild(): void
+{
+    eval(<<<'PHP'
+        namespace CrazyGoat\WorkermanBundle\Util;
+
+        function usleep(int $microseconds): void
+        {
+            $GLOBALS['wmbSleeps'][] = $microseconds;
+
+            if (isset($GLOBALS['wmbReleaseChild'])) {
+                \fclose($GLOBALS['wmbReleaseChild']);
+                unset($GLOBALS['wmbReleaseChild']);
+            }
+
+            \usleep($microseconds);
+        }
+        PHP);
+
+    $tmpDir = sys_get_temp_dir() . '/workerman_warmup_fast_' . uniqid();
+    mkdir($tmpDir, 0700, true);
+
+    try {
+        runWarmup(new GatedChildRunner(unusedKernelFactory(), 5), makeConfigLoader($tmpDir));
+    } finally {
+        removeDir($tmpDir);
+    }
+
+    $sleeps = $GLOBALS['wmbSleeps'] ?? [];
+    if ($sleeps === []) {
+        fail('The parent did not wait through Wait::until()');
+    }
+
+    foreach ($sleeps as $poll => $microseconds) {
+        $expected = min(10_000 << min($poll, 5), 250_000);
+        if ($microseconds !== $expected) {
+            fail(sprintf('Poll %d slept %d us, expected %d us', $poll, $microseconds, $expected));
+        }
     }
 
     pass();

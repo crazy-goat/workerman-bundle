@@ -12,7 +12,6 @@ if ($tempDir === '' || $autoloadPath === '' || !is_dir($tempDir)) {
 
 require $autoloadPath;
 
-use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\PollingMonitorWatcher;
 
 $watchedFile = $tempDir . '/app.php';
@@ -22,31 +21,12 @@ touch($watchedFile, time() - 10);
 $worker = new Workerman\Worker();
 $worker->name = 'e2e-test';
 
+$watcher = new PollingMonitorWatcher($worker, [$tempDir], ['*.php']);
+
 $watcherClass = new ReflectionClass(PollingMonitorWatcher::class);
-$watcher = $watcherClass->newInstanceWithoutConstructor();
-
-$parentClass = $watcherClass->getParentClass();
-if (!$parentClass instanceof ReflectionClass) {
-    fprintf(STDERR, "FAIL: Cannot get parent class reflection\n");
-    exit(4);
-}
-
-$workerProp = $parentClass->getProperty('worker');
-$workerProp->setValue($watcher, $worker);
-
-$sourceDirProp = $parentClass->getProperty('sourceDir');
-$sourceDirProp->setValue($watcher, [$tempDir]);
-
-$regexProp = $parentClass->getProperty('filePatternRegex');
-$compilePatterns = new ReflectionMethod(FileMonitorWatcher::class, 'compilePatterns');
-$regexProp->setValue($watcher, $compilePatterns->invoke($watcher, ['*.php']));
-
 $lastMTimeProp = $watcherClass->getProperty('lastMTime');
 $expectedBefore = time() - 5;
 $lastMTimeProp->setValue($watcher, $expectedBefore);
-
-$watcherClass->getProperty('pollingInterval')->setValue($watcher, FileMonitorWatcher::DEFAULT_POLLING_INTERVAL);
-$watcherClass->getProperty('maxFilesPerTick')->setValue($watcher, FileMonitorWatcher::DEFAULT_MAX_FILES_PER_TICK);
 
 $checkMethod = $watcherClass->getMethod('checkFileSystemChanges');
 $checkMethod->invoke($watcher);
