@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The zero-downtime test waits until the slow request runs before it starts the restart (#1351)
 - `bin/check-upgrade-exceptions.php` no longer reads type names from the exception hierarchy tree (#1235)
 - A failed test of the runtime files no longer leaves a running server (#1339)
+- The timeout tests of `ServerWorkerTest` leave no open connection (#1239)
 
 ## [0.37.0] - 2026-12-27
 
