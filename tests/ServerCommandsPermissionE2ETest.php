@@ -19,7 +19,8 @@ final class ServerCommandsPermissionE2ETest extends TestCase
             self::markTestSkipped('pcntl, posix and root are required.');
         }
 
-        $user = \posix_getpwnam('nobody');
+        $owner = (int) \fileowner(__FILE__);
+        $user = ($owner === 0 ? false : \posix_getpwuid($owner)) ?: \posix_getpwnam('nobody');
         self::assertIsArray($user);
         $dir = \sys_get_temp_dir() . '/wmb1317r-' . \bin2hex(\random_bytes(4));
         \mkdir($dir);
