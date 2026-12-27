@@ -40,6 +40,13 @@ It keeps the `X-Request-Id` header of the request only when both of these are tr
 In all other cases the server replaces the header.
 So your application never reads an ID that an unknown client chose.
 
+On a Unix socket, the peer counts as `127.0.0.1`.
+If `127.0.0.1` is a trusted proxy, every local process that can open the socket can choose the ID.
+
+With [`proxy_protocol`](http-server.md#proxy-protocol), the peer is the client address from the PROXY header.
+The load balancer is not the peer. So the server replaces the header of the load balancer.
+It keeps the header only when the client address is itself a trusted proxy.
+
 A proxy often passes the header of the client to the server.
 Set the header in your proxy, or remove it there.
 In nginx, for example: `proxy_set_header X-Request-Id $request_id;`.

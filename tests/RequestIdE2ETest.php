@@ -58,6 +58,15 @@ final class RequestIdE2ETest extends TestCase
         self::assertSame(['edge-42', $this->id($unsafe)], $this->loggedIds(2));
     }
 
+    public function testAUnixSocketCountsAsTheLocalAddress(): void
+    {
+        $this->start(['WMB_PROBE_REQUEST_ID' => '1', 'WMB_PROBE_TRUSTED' => '127.0.0.1'], true);
+
+        $response = $this->request('GET', '/request-id', "X-Request-Id: from-socket\r\n");
+
+        self::assertSame('from-socket', $this->id($response));
+    }
+
     public function testResponsesThatDoNotComeFromAControllerHaveTheId(): void
     {
         \file_put_contents($this->dir . '/public/small.txt', 'a');

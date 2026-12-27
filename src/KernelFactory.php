@@ -24,7 +24,7 @@ final class KernelFactory
         $application = $this->application();
 
         if (!$application instanceof KernelInterface) {
-            throw new KernelCreationException();
+            throw new KernelCreationException($application === null ? null : get_debug_type($application));
         }
 
         return $application;

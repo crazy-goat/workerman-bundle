@@ -6,6 +6,8 @@ namespace CrazyGoat\WorkermanBundle;
 
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use CrazyGoat\WorkermanBundle\Worker\StartReport;
+use Symfony\Component\Console\Application;
+use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Runtime\RunnerInterface;
 
 /**
@@ -28,7 +30,7 @@ final readonly class FrontControllerRunner extends Runner
     {
         try {
             $other = $this->application->otherApplication();
-            if ($other === null) {
+            if (!$this->isForSymfonyRuntime($other)) {
                 return parent::run();
             }
         } catch (\Exception $e) {
@@ -42,5 +44,16 @@ final readonly class FrontControllerRunner extends Runner
         }
 
         return ($this->otherRunner)($other)->run();
+    }
+
+    /**
+     * @phpstan-assert-if-true object $application
+     */
+    private function isForSymfonyRuntime(?object $application): bool
+    {
+        return $application instanceof Application
+            || $application instanceof Command
+            || $application instanceof RunnerInterface
+            || $application instanceof \Closure;
     }
 }
