@@ -23,7 +23,7 @@ final class RouteCacheStartE2ETest extends TestCase
         \mkdir($dir);
         \chmod($dir, 0755);
         $mask = \umask(0022);
-        $env = [...\getenv(), 'APP_ENV' => 'test', 'APP_DEBUG' => '0', 'WMB_START_DIR' => $dir, 'WMB_START_LISTEN' => 'http+unix://' . $dir . '/app.sock', 'WMB_START_USER' => 'nobody', 'WMB_START_NO_MIDDLEWARE' => '1', 'APP_CACHE_DIR' => $dir . '/cache'];
+        $env = [...\getenv(), 'APP_ENV' => 'test', 'APP_DEBUG' => '0', 'WMB_START_DIR' => $dir, 'WMB_START_LISTEN' => 'http+unix://' . $dir . '/app.sock', 'WMB_START_USER' => $this->sourceOwner(), 'WMB_START_NO_MIDDLEWARE' => '1', 'APP_CACHE_DIR' => $dir . '/cache'];
 
         try {
             [$code, $output] = $this->console($dir, $env, 'workerman:server', 'start', '-d');
@@ -54,6 +54,13 @@ final class RouteCacheStartE2ETest extends TestCase
             \exec('rm -rf ' . \escapeshellarg($dir));
             \umask($mask);
         }
+    }
+
+    private function sourceOwner(): string
+    {
+        $owner = \posix_getpwuid((int) \fileowner(__DIR__));
+
+        return \is_array($owner) && $owner['uid'] !== 0 ? $owner['name'] : 'nobody';
     }
 
     /**
