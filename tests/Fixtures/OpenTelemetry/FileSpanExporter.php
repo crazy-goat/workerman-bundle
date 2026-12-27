@@ -18,6 +18,10 @@ final readonly class FileSpanExporter implements SpanExporterInterface
     public function export(iterable $batch, ?CancellationInterface $cancellation = null): FutureInterface
     {
         $end = is_file($this->dir . '/slow') ? time() + 60 : 0;
+        if ($end !== 0) {
+            Spans::record('export');
+        }
+
         while (time() < $end) {
             sleep(1);
         }
