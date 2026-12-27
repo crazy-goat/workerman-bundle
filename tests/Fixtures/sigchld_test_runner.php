@@ -79,6 +79,42 @@ function fail(string $message): never
     exit(1);
 }
 
+function forkSleepingChild(): int
+{
+    $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    if ($pair === false) {
+        fail('Cannot create the socket pair of the child');
+    }
+
+    $pid = pcntl_fork();
+    if ($pid === 0) {
+        fwrite($pair[1], '1');
+        sleep(60);
+        exit(0);
+    }
+    if ($pid === -1) {
+        fail('Fork failed');
+    }
+
+    fclose($pair[1]);
+    $ready = \CrazyGoat\WorkermanBundle\Util\Wait::until(
+        static function () use ($pair): bool {
+            pcntl_signal_dispatch();
+            $read = [$pair[0]];
+            $write = $except = null;
+
+            return @stream_select($read, $write, $except, 0, 10_000) === 1;
+        },
+        5,
+    );
+    if (!$ready || fread($pair[0], 1) !== '1') {
+        fail('The child did not say that it runs');
+    }
+    fclose($pair[0]);
+
+    return $pid;
+}
+
 /**
  * @param array<mixed> $arr
  */
@@ -163,16 +199,7 @@ function testSignalKill(): void
     global $logMessages;
     installSigchldHandler($logMessages);
 
-    $pid = pcntl_fork();
-    if ($pid === 0) {
-        sleep(60);
-        exit(0);
-    }
-    if ($pid === -1) {
-        fail('Fork failed');
-    }
-
-    \CrazyGoat\WorkermanBundle\Util\Wait::until(static fn(): bool => \posix_kill($pid, 0), 2);
+    $pid = forkSleepingChild();
 
     posix_kill($pid, SIGTERM);
 
@@ -322,16 +349,7 @@ function testSchedulerWorkerHandler(): void
     }
 
     $logCountBefore = count($readLogs());
-    $pid3 = pcntl_fork();
-    if ($pid3 === 0) {
-        sleep(60);
-        exit(0);
-    }
-    if ($pid3 === -1) {
-        fail('Fork failed for signal kill test');
-    }
-
-    \CrazyGoat\WorkermanBundle\Util\Wait::until(static fn(): bool => \posix_kill($pid3, 0), 2);
+    $pid3 = forkSleepingChild();
     posix_kill($pid3, SIGTERM);
 
     $foundKill = \CrazyGoat\WorkermanBundle\Util\Wait::until(
@@ -706,15 +724,7 @@ function testSigkillNormalWhenGrpc(): void
         fail('SIGKILL completion must not be logged as a crash on grpc hosts');
     }
 
-    $pid2 = pcntl_fork();
-    if ($pid2 === 0) {
-        sleep(60);
-        exit(0);
-    }
-    if ($pid2 === -1) {
-        fail('Fork failed');
-    }
-    \CrazyGoat\WorkermanBundle\Util\Wait::until(static fn(): bool => \posix_kill($pid2, 0), 2);
+    $pid2 = forkSleepingChild();
     \posix_kill($pid2, \SIGTERM);
 
     $found = \CrazyGoat\WorkermanBundle\Util\Wait::until(

@@ -53,6 +53,7 @@ final class StartFailureE2ETest extends TestCase
             return;
         }
 
+        @\unlink($this->dir . '/noboot');
         if (\is_file($this->dir . '/workerman.pid')) {
             $this->runScript(self::CONSOLE, ['workerman:server', 'stop']);
         }
@@ -347,11 +348,101 @@ final class StartFailureE2ETest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string}>
+     */
+    public static function restartDelays(): iterable
+    {
+        yield 'no restart delay' => ['0'];
+        yield 'restart delay' => ['1'];
+    }
+
+    #[DataProvider('restartDelays')]
+    public function testBackgroundWorkersThatCannotBootWaitLongerAndRecover(string $delay): void
+    {
+        $this->env['WMB_START_BACKGROUND'] = '1';
+        $this->env['WMB_START_RESTART_DELAY'] = $delay;
+        $this->startFrontController();
+        \touch($this->dir . '/noboot');
+
+        $this->reloadMaster();
+
+        foreach (['Worker "scheduler"', 'Process "watched"'] as $worker) {
+            self::assertTrue(Wait::until(fn(): bool => \count($this->failureTimes($worker)) >= 4, 30), $this->log());
+            $times = $this->failureTimes($worker);
+            self::assertGreaterThanOrEqual(3, $times[3] - $times[2], 'The wait must grow');
+        }
+        self::assertStringNotContainsString('topsecret', $this->log());
+
+        \unlink($this->dir . '/noboot');
+        $runs = $this->bytes('runs');
+        $ticks = $this->bytes('ticks');
+        self::assertTrue(Wait::until(fn(): bool => $this->bytes('runs') > $runs && $this->bytes('ticks') > $ticks, 40), $this->log());
+    }
+
+    public function testBackgroundWorkersEndTheirWaitAtAReloadAndAtAStop(): void
+    {
+        $this->env['WMB_START_BACKGROUND'] = '1';
+        $this->startFrontController();
+        \touch($this->dir . '/noboot');
+        $this->reloadMaster();
+        self::assertTrue(Wait::until(fn(): bool => \count($this->failureTimes('Process "watched"')) >= 4, 30), $this->log());
+        \unlink($this->dir . '/noboot');
+        $runs = $this->bytes('runs');
+        $ticks = $this->bytes('ticks');
+
+        $this->reloadMaster();
+
+        self::assertTrue(Wait::until(fn(): bool => $this->bytes('runs') > $runs && $this->bytes('ticks') > $ticks, 5), $this->log());
+
+        \touch($this->dir . '/noboot');
+        $failures = \count($this->failureTimes('Worker "scheduler"'));
+        $this->reloadMaster();
+        self::assertTrue(Wait::until(fn(): bool => \count($this->failureTimes('Worker "scheduler"')) >= $failures + 4, 30), $this->log());
+        $started = \microtime(true);
+
+        self::assertSame(0, $this->runScript(self::APP, ['stop'])[0]);
+
+        self::assertLessThan(6.0, \microtime(true) - $started);
+        $this->assertNoServerProcess();
+    }
+
+    public function testAProcessThatEndsByItselfStillStartsAgainAtOnce(): void
+    {
+        $this->env['WMB_START_BACKGROUND'] = '1';
+        \touch($this->dir . '/crash');
+
+        $this->startFrontController();
+
+        self::assertTrue(Wait::until(fn(): bool => $this->bytes('runs') >= 6, 12), $this->log());
+        self::assertStringNotContainsString('cannot start', $this->log());
+    }
+
+    private function startFrontController(): void
+    {
+        [$code, $output, $errors] = $this->runScript(self::APP, ['start', '-d']);
+
+        self::assertSame(0, $code, $output . $errors);
+        self::assertTrue(Wait::until(fn(): bool => $this->bytes('runs') > 0, 10), $this->log());
+    }
+
+    private function reloadMaster(): void
+    {
+        self::assertTrue(\posix_kill((int) \file_get_contents($this->dir . '/workerman.pid'), \SIGUSR1));
+    }
+
+    private function bytes(string $file): int
+    {
+        \clearstatcache();
+
+        return (int) @\filesize($this->dir . '/' . $file);
+    }
+
+    /**
      * @return list<int>
      */
-    private function failureTimes(): array
+    private function failureTimes(string $worker = 'HTTP server "main"'): array
     {
-        \preg_match_all('/^(\S+ \S+) pid:\d+ \[ERROR\] HTTP server "main" cannot start/m', $this->log(), $matches);
+        \preg_match_all('/^(\S+ \S+) pid:\d+ \[ERROR\] ' . $worker . ' cannot start/m', $this->log(), $matches);
 
         return \array_map(static fn(string $time): int => (int) \strtotime($time), $matches[1]);
     }
