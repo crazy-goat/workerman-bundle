@@ -4,22 +4,19 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Http;
 
-use CrazyGoat\WorkermanBundle\Handover\Handover;
 use Workerman\Connection\TcpConnection;
-use Workerman\Protocols\Http\Response;
 
 /**
  * @internal
  */
 final class FileStream
 {
-    public static function track(TcpConnection $connection, Response $response): void
+    public static function track(TcpConnection $connection): void
     {
         if (!$connection->context instanceof \stdClass) {
             return;
         }
 
-        $connection->context->sentFile = $response->file !== null;
         if (!self::isSending($connection)) {
             return;
         }
@@ -35,29 +32,53 @@ final class FileStream
 
     public static function closeAfter(TcpConnection $connection): void
     {
-        if ($connection->getStatus() !== TcpConnection::STATUS_ESTABLISHED
-            || !$connection->context instanceof \stdClass
-            || (($connection->context->sentFile ?? false) !== true && !Handover::isDraining())
-        ) {
+        if ($connection->getStatus() !== TcpConnection::STATUS_ESTABLISHED || !$connection->context instanceof \stdClass) {
             $connection->close();
 
             return;
         }
 
-        $connection->context->closeAfterStream = true;
-        if (self::isSending($connection)) {
-            $connection->pauseRecv();
+        if (!self::closeAtTheEnd($connection)) {
+            self::closeInStages($connection);
+        }
+    }
 
-            return;
+    public static function closeAtTheEnd(TcpConnection $connection): bool
+    {
+        if (!$connection->context instanceof \stdClass) {
+            return false;
         }
 
-        self::closeInStages($connection);
+        $connection->context->closeAfterStream = true;
+        if (!self::isSending($connection)) {
+            return false;
+        }
+
+        $connection->pauseRecv();
+
+        return true;
     }
 
     public static function closeInStages(TcpConnection $connection): void
     {
+        if ($connection->transport === 'ssl' && $connection->getStatus() === TcpConnection::STATUS_ESTABLISHED) {
+            if ($connection->getSendBufferQueueSize() > 0) {
+                self::closeWhenSent($connection);
+
+                return;
+            }
+
+            @stream_socket_enable_crypto($connection->getSocket(), false);
+        }
+
         $connection->end();
         $connection->resumeRecv();
+    }
+
+    private static function closeWhenSent(TcpConnection $connection): void
+    {
+        $connection->pauseRecv();
+        $connection->onBufferDrain = self::closeInStages(...);
     }
 
     private static function isSending(TcpConnection $connection): bool

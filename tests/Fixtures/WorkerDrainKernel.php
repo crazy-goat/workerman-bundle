@@ -15,6 +15,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Kernel;
 use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
+use Workerman\Worker;
 
 final class WorkerDrainKernel extends Kernel
 {
@@ -55,6 +56,26 @@ final class WorkerDrainKernel extends Kernel
     public function body(Request $request): Response
     {
         return new Response((string) \strlen($request->getContent()));
+    }
+
+    public function overrun(): Response
+    {
+        \pcntl_alarm(0);
+        $until = \microtime(true) + 1.2;
+        Wait::until(static fn(): bool => \microtime(true) > $until, 3);
+
+        return new Response((string) \getmypid());
+    }
+
+    public function gap(): Response
+    {
+        $loop = Worker::$globalEvent;
+        $loop?->onSignal(\SIGWINCH, static function (): void {
+            \posix_kill((int) \getmypid(), \SIGQUIT);
+        });
+        \posix_kill((int) \getmypid(), \SIGWINCH);
+
+        return new Response((string) \getmypid());
     }
 
     public function slow(): Response
@@ -105,7 +126,8 @@ final class WorkerDrainKernel extends Kernel
             'pid_file' => $this->runtimeDir . '/workerman.pid',
             'log_file' => $this->runtimeDir . '/workerman.log',
             'stdout_file' => $this->runtimeDir . '/stdout.log',
-            'stop_timeout' => 15,
+            'stop_timeout' => (int) (\getenv('WMB_DRAIN_STOP_TIMEOUT') ?: 15),
+            'max_package_size' => (int) (\getenv('WMB_DRAIN_MAX_PACKAGE') ?: 10 * 1024 * 1024),
             'graceful_stop_timeout' => 20,
             'keepalive_timeout' => 60,
             'reload_strategy' => [
@@ -118,6 +140,7 @@ final class WorkerDrainKernel extends Kernel
                 'processes' => 1,
                 'reuse_port' => (bool) \getenv('WMB_DRAIN_REUSE_PORT'),
                 'health_check' => '/health',
+                'max_execution_time' => (int) \getenv('WMB_DRAIN_MAX_EXECUTION_TIME'),
                 ...$tls,
             ]],
         ]);
@@ -125,7 +148,7 @@ final class WorkerDrainKernel extends Kernel
 
     private function configureRoutes(RoutingConfigurator $routes): void
     {
-        foreach (['pid', 'body', 'slow', 'stream', 'file'] as $name) {
+        foreach (['pid', 'body', 'slow', 'stream', 'file', 'overrun', 'gap'] as $name) {
             $routes->add($name, '/' . $name)->controller('kernel::' . $name);
         }
     }

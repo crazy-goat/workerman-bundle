@@ -8,6 +8,8 @@ use CrazyGoat\WorkermanBundle\MasterFingerprint;
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Workerman\Events\EventInterface;
+use Workerman\Events\Select;
 use Workerman\Worker;
 
 final class MasterWorkerTest extends TestCase
@@ -206,6 +208,17 @@ final class MasterWorkerTest extends TestCase
             Worker::$logFile = $previousLogFile;
             $masterPidProp->setValue(null, $previousMasterPid);
         }
+    }
+
+    public function testOnlyTheSelectLoopGetsATimerThatWakesItForSignals(): void
+    {
+        $select = new Select();
+        MasterWorker::wakeForSignals($select);
+        $other = $this->createMock(EventInterface::class);
+        $other->expects(self::never())->method('repeat');
+        MasterWorker::wakeForSignals($other);
+
+        self::assertSame(1, $select->getTimerCount());
     }
 
     private function removeDir(string $path): void

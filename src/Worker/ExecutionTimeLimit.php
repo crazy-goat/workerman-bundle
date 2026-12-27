@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
+use CrazyGoat\WorkermanBundle\Http\FileStream;
 use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
@@ -160,7 +161,7 @@ final class ExecutionTimeLimit
     private function stopAfterOverrun(TcpConnection $connection, Request $request, Worker $worker): void
     {
         $this->log($request, $worker, 'none, the request has ended');
-        $connection->close();
+        FileStream::closeAfter($connection);
         Worker::stopAll();
     }
 

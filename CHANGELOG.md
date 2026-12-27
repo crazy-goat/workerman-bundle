@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking**: a plain `stop` or `reload` and a reload strategy no longer cut a running file download. The worker finishes it, for at most `stop_timeout`. A request that ends too late for `max_execution_time`, and pipelined input above `max_package_size`, no longer cut it either. See [UPGRADE.md](UPGRADE.md#a-plain-stop-or-reload-finishes-what-already-arrived) (#1345)
+- A plain `stop` or `reload` answers a request that already arrived but that the worker has not read, also without `reuse_port` (#1358)
+- **Breaking**: a response with `Connection: close` and a health check no longer reset the connection when input is unread. Over TLS the server sends `close_notify`. See [UPGRADE.md](UPGRADE.md#the-server-ends-its-side-first-before-it-closes-a-connection) (#1344)
+- A worker with the `select` event loop no longer misses a stop or reload signal until its next timer or network event. It wakes once a second (#1360)
 - **Breaking**: with `ext-grpc`, HTTP, scheduler, supervisor and Messenger workers no longer hang or crash when they end, for example after an exception, `max_requests`, `reload` or `stop`. They now end with `SIGKILL` after their shutdown functions. See [UPGRADE.md](UPGRADE.md#with-ext-grpc-each-worker-ends-with-sigkill) (#1306) (#1265)
 - `StaticFilesMiddleware` now serves a pre-compressed file when the plain file passed `$allowedExtensions`. `br` and `gz` are not necessary in the list (#1231)
 - **Breaking**: with a `pid_file` without the `.pid` suffix, `status` and `connections` no longer delete the PID file. The status file is now `<pid_file>.server-status`, see [UPGRADE.md](UPGRADE.md#status-file-of-a-pid_file-without-the-pid-suffix) (#1311)

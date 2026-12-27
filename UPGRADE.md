@@ -24,6 +24,31 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.38
+
+### A plain stop or reload finishes what already arrived
+
+Before, a plain `stop`, `reload` or a reload strategy closed each connection at once.
+A file download was cut, and a request that the worker had not read got no answer.
+Now the worker finishes them, for at most `stop_timeout` (default 2 seconds).
+
+- A plain stop or reload can now take up to `stop_timeout` when a client reads slowly.
+  Set the stop time of your platform to at least `stop_timeout` plus 3 seconds.
+- A request that the worker answers during a stop has `Connection: close`. A health check in it gets `503`.
+
+See [a plain stop or reload](docs/deployment.md#a-plain-stop-or-reload).
+
+### The server ends its side first before it closes a connection
+
+After each response with `Connection: close`, and after a health check, the server now ends its side of the connection.
+It closes the connection when the client closes its side, at most 1 second later.
+Before, unread input could reset the connection.
+
+A client that does not close its side keeps the connection open for this second.
+The connection counts for `max_connections` during this time.
+
+---
+
 ## Upgrading to 0.37
 
 The changes about `.env` files and the cache of a build apply to a PHAR or BIN file only. Build the file again to get them.

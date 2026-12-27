@@ -24,7 +24,7 @@ Each server has its own setting.
 | State of the worker | Status | Body |
 |---------------------|--------|------|
 | The worker runs | 200 | `OK` and a line break |
-| The worker stops gracefully | 503 and `Connection: close` | `Stopping` and a line break |
+| The worker stops | 503 and `Connection: close` | `Stopping` and a line break |
 
 The server answers `GET` and `HEAD` only.
 `HEAD` gets the same headers without the body.
@@ -74,9 +74,10 @@ A worker with [`max_connections`](http-server.md#connection-limit) accepts no ne
 A worker that stops accepts no new connections.
 So a probe on a new connection goes to another worker, or it gets no answer when all workers stop.
 A probe gets 503 only on a connection that was open before the stop.
-A graceful stop closes an idle connection at once, so the probe must arrive before the close.
-The stop must also be graceful: `SIGQUIT`, `stop -g`, `reload -g`, `graceful_sigterm` or `restart -d --zero-downtime`.
-During a fast stop (`SIGINT`, or `SIGTERM` without `graceful_sigterm`) the answer stays 200 until the worker ends, usually after about one second.
+Each stop closes an idle connection at once, so the probe must arrive before the close.
+A graceful stop (`SIGQUIT`, `stop -g`, `reload -g`, `graceful_sigterm` or `restart -d --zero-downtime`) keeps it for a short time.
+In the foreground a fast stop (`SIGINT`, or `SIGTERM` without `graceful_sigterm`) reaches the workers after about one second.
+Until then the answer stays 200.
 Treat no answer in the same way as 503.
 
 Kubernetes stops a container with `SIGTERM`. Set [`graceful_sigterm: true`](configuration.md), so that the worker finishes its requests.

@@ -191,7 +191,8 @@ With `restart.delay: 0`, the new worker starts at once. Then a server where each
 
 One worker handles one request at a time, so the other requests of this worker wait behind the slow one. When the worker exits:
 
-- Its other connections are closed. A client that sent a request there gets no answer, not a `503`.
+- Its other connections are closed, and a response that is not fully sent after 1 second is cut.
+  A client that sent a request there gets no answer, not a `503`.
   We tested 10 clients, one worker and a limit of 1 second.
   60 requests gave 12 expiries (`503`) and 12 more requests without any answer.
 - Requests after the slow one on the same connection (pipelining) get no answer.

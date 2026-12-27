@@ -10,12 +10,16 @@ use CrazyGoat\WorkermanBundle\Handover\HandoverWorker;
 use CrazyGoat\WorkermanBundle\Handover\Predecessor;
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
+use Workerman\Events\EventInterface;
+use Workerman\Events\Select;
 use Workerman\Timer;
 use Workerman\Worker;
 
 class MasterWorker extends Worker
 {
     private const OPEN_STDERR = '/dev/fd/2';
+
+    private const SIGNAL_CHECK_SECONDS = 1.0;
 
     /** @internal */
     public ?bool $hardExit = null;
@@ -61,6 +65,16 @@ class MasterWorker extends Worker
     public static function stopGracefully(): void
     {
         self::$gracefulStop = true;
+    }
+
+    public static function stopAtOnce(): void
+    {
+        self::$gracefulStop = false;
+    }
+
+    public static function stopTimeout(): float
+    {
+        return self::$stopTimeout;
     }
 
     /**
@@ -123,7 +137,7 @@ class MasterWorker extends Worker
             return;
         }
 
-        if (self::refusesReload($signal)) {
+        if (self::isRepeatedStop($signal) || self::refusesReload($signal)) {
             return;
         }
 
@@ -335,9 +349,21 @@ class MasterWorker extends Worker
         }
     }
 
+    public static function wakeForSignals(EventInterface $loop): void
+    {
+        if ($loop instanceof Select) {
+            $loop->repeat(self::SIGNAL_CHECK_SECONDS, static function (): void {
+            });
+        }
+    }
+
     protected static function reinstallSignal(): void
     {
         parent::reinstallSignal();
+
+        if (self::$globalEvent instanceof EventInterface) {
+            self::wakeForSignals(self::$globalEvent);
+        }
 
         if (self::$daemonize) {
             self::$globalEvent?->onSignal(\SIGURG, self::signalHandler(...));
@@ -416,6 +442,11 @@ class MasterWorker extends Worker
             throw new \RuntimeException(\sprintf('Cannot listen on %s: %s', $probe, $error));
         }
         \fclose($server);
+    }
+
+    private static function isRepeatedStop(int $signal): bool
+    {
+        return \in_array($signal, [\SIGINT, \SIGTERM, \SIGHUP, \SIGTSTP], true) && WorkerDrain::isFinishing();
     }
 
     private static function refusesReload(int $signal): bool

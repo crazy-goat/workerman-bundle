@@ -13,6 +13,10 @@ use PHPUnit\Framework\TestCase;
 /**
  * @see https://github.com/crazy-goat/workerman-bundle/issues/1267
  * @see https://github.com/crazy-goat/workerman-bundle/issues/1322
+ * @see https://github.com/crazy-goat/workerman-bundle/issues/1344
+ * @see https://github.com/crazy-goat/workerman-bundle/issues/1345
+ * @see https://github.com/crazy-goat/workerman-bundle/issues/1358
+ * @see https://github.com/crazy-goat/workerman-bundle/issues/1360
  */
 #[Group('e2e')]
 final class WorkerDrainE2ETest extends TestCase
@@ -26,6 +30,8 @@ final class WorkerDrainE2ETest extends TestCase
     private string $dir = '';
 
     private string $address = '';
+
+    private int $workerPid = 0;
 
     /** @var resource|null */
     private $server;
@@ -237,8 +243,222 @@ final class WorkerDrainE2ETest extends TestCase
         $this->assertNoKill();
     }
 
-    private function start(bool $reusePort = false, int $maxRequests = 0, string $scheme = 'http'): void
+    #[TestWith([\SIGINT])]
+    #[TestWith([\SIGUSR1])]
+    public function testAPlainStopOrReloadAnswersTheRequestThatIsNotReadYet(int $signal): void
     {
+        $this->start();
+        $clients = [];
+        for ($i = 0; $i < self::QUEUED; ++$i) {
+            $clients[] = $this->keptAlive();
+        }
+        $idle = $this->keptAlive();
+        $slow = $this->connect();
+        $this->request($slow, '/slow');
+        $this->waitForRunningRequest();
+        foreach ($clients as $client) {
+            $this->request($client, '/pid');
+        }
+
+        $old = $this->signalWorker($signal);
+        \touch($this->dir . '/release');
+
+        self::assertSame($old, $this->pidIn($this->readResponse($slow)));
+        foreach ($clients as $client) {
+            $response = $this->readResponse($client);
+            self::assertStringContainsString('Connection: close', $response);
+            self::assertSame($old, $this->pidIn($response));
+        }
+        $this->assertClosed($idle);
+        $this->assertReplaced($old);
+    }
+
+    #[TestWith([\SIGINT])]
+    #[TestWith([\SIGUSR1])]
+    public function testAPlainStopOrReloadOfTheWorkerFinishesARunningDownload(int $signal): void
+    {
+        $this->start();
+        $idle = $this->keptAlive();
+        [$download, $received] = $this->startDownload();
+
+        $old = $this->signalWorker($signal);
+        $this->assertClosed($idle);
+        \posix_kill($old, $signal);
+
+        $this->assertDownloaded($received . $this->readToEnd($download));
+        $this->assertReplaced($old);
+    }
+
+    #[TestWith(['stop'])]
+    #[TestWith(['reload'])]
+    public function testAPlainStopOrReloadCommandFinishesARunningDownload(string $command): void
+    {
+        $this->start();
+        $idle = $this->keptAlive();
+        [$download, $received] = $this->startDownload();
+
+        $this->command($command);
+        $this->assertClosed($idle);
+
+        $this->assertDownloaded($received . $this->readToEnd($download));
+        $this->assertNoKill();
+    }
+
+    public function testAReloadByAStrategyFinishesADownloadOfAnotherClient(): void
+    {
+        $this->start(maxRequests: 3);
+        $idle = $this->keptAlive();
+        [$download, $received] = $this->startDownload();
+
+        $last = $this->connect();
+        $this->request($last, '/pid');
+        $old = $this->pidIn($this->readResponse($last));
+        $this->assertClosed($idle);
+
+        $this->assertDownloaded($received . $this->readToEnd($download));
+        $this->assertReplaced($old);
+    }
+
+    public function testAnOverrunOfMaxExecutionTimeFinishesADownloadOfAnotherClient(): void
+    {
+        $this->start(maxExecutionTime: 1);
+        $idle = $this->keptAlive();
+        [$download, $received] = $this->startDownload();
+
+        $overrun = $this->connect();
+        $this->request($overrun, '/overrun');
+        $old = $this->pidIn($this->readResponse($overrun));
+        $this->assertClosed($idle);
+
+        $this->assertDownloaded($received . $this->readToEnd($download));
+        $this->assertReplaced($old);
+    }
+
+    public function testTheAlarmOfMaxExecutionTimeCutsADownloadOfAnotherClient(): void
+    {
+        $this->start(maxExecutionTime: 1);
+        $this->keptAlive();
+        $old = $this->workerPid;
+        [$download, $received] = $this->startDownload();
+
+        $slow = $this->connect();
+        $this->request($slow, '/slow');
+
+        self::assertStringContainsString('503', $this->readToEnd($slow));
+        self::assertTrue(Wait::until(static fn(): bool => !\posix_kill($old, 0), self::END_WITHIN));
+        self::assertLessThan(WorkerDrainKernel::DOWNLOAD_BYTES, \strlen($received . $this->readToEnd($download)));
+    }
+
+    public function testAClientThatDoesNotReadHoldsTheWorkerNoLongerThanTheStopTimeout(): void
+    {
+        $this->start(stopTimeout: 2);
+        $this->keptAlive();
+        [$download] = $this->startDownload();
+
+        $old = $this->signalWorker(\SIGUSR1);
+
+        $this->assertReplaced($old);
+        $this->assertNoKill();
+        \fclose($download);
+    }
+
+    public function testTooMuchPipelinedInputDoesNotCutARunningDownload(): void
+    {
+        $this->start(maxPackage: 1000);
+        $download = $this->connect();
+        \fwrite($download, "GET /file HTTP/1.1\r\nHost: localhost\r\n\r\n" . \str_repeat('x', 4000));
+        $this->keptAlive();
+
+        $this->assertDownloaded($this->readToEnd($download));
+    }
+
+    #[TestWith(['/pid'])]
+    #[TestWith(['/health'])]
+    public function testACloseWithUnreadInputIsNotAReset(string $path): void
+    {
+        $this->start();
+        $client = $this->connect();
+        \fwrite($client, "GET {$path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" . \str_repeat("\r\n", 200_000));
+
+        self::assertStringContainsString('200 OK', $this->readToEnd($client));
+        self::assertSame(2, @\fwrite($client, "\r\n"), 'The server reset the connection');
+    }
+
+    #[TestWith(['/stream'])]
+    #[TestWith(['/pid'])]
+    public function testACloseOverTlsEndsTheTlsSession(string $path): void
+    {
+        if (!\extension_loaded('curl')) {
+            self::markTestSkipped('The curl extension is required.');
+        }
+
+        TlsTestCertificates::create($this->dir, 'secret');
+        $this->start(scheme: 'https');
+        \touch($this->dir . '/release');
+        $curl = \curl_init(\str_replace('tcp://', 'https://', $this->address) . $path);
+        \curl_setopt_array($curl, [
+            \CURLOPT_HTTP_VERSION => \CURL_HTTP_VERSION_1_0,
+            \CURLOPT_RETURNTRANSFER => true,
+            \CURLOPT_SSL_VERIFYPEER => false,
+            \CURLOPT_SSL_VERIFYHOST => 0,
+            \CURLOPT_CONNECTTIMEOUT => self::END_WITHIN,
+            \CURLOPT_TIMEOUT => self::END_WITHIN,
+        ]);
+
+        self::assertNotFalse(\curl_exec($curl), \curl_error($curl));
+    }
+
+    public function testAStopSignalThatArrivesBeforeTheWaitForEventsStopsTheWorker(): void
+    {
+        $this->start();
+        $client = $this->connect();
+
+        $start = \microtime(true);
+        $this->request($client, '/gap');
+        $old = $this->pidIn($this->readResponse($client));
+
+        self::assertTrue(Wait::until(static fn(): bool => !\posix_kill($old, 0), self::END_WITHIN), 'The worker still runs');
+        self::assertLessThan(4, \microtime(true) - $start);
+    }
+
+    private function signalWorker(int $signal): int
+    {
+        $client = $this->workerPid;
+        self::assertGreaterThan(0, $client);
+        self::assertTrue(\posix_kill($client, $signal));
+
+        return $client;
+    }
+
+    private function assertReplaced(int $old): void
+    {
+        self::assertTrue(Wait::until(fn(): bool => !\in_array($this->newPid(), [0, $old], true), self::END_WITHIN), 'No new worker answers');
+    }
+
+    /**
+     * @return array{resource, string}
+     */
+    private function startDownload(): array
+    {
+        $download = $this->connect();
+        $this->request($download, '/file');
+
+        return [$download, (string) \fread($download, 8192)];
+    }
+
+    private function assertDownloaded(string $received): void
+    {
+        self::assertSame(WorkerDrainKernel::DOWNLOAD_BYTES, \strlen(\substr($received, (int) \strpos($received, "\r\n\r\n") + 4)));
+    }
+
+    private function start(
+        bool $reusePort = false,
+        int $maxRequests = 0,
+        string $scheme = 'http',
+        int $stopTimeout = 0,
+        int $maxExecutionTime = 0,
+        int $maxPackage = 0,
+    ): void {
         $probe = \stream_socket_server('tcp://127.0.0.1:0');
         self::assertIsResource($probe);
         $name = (string) \stream_socket_get_name($probe, false);
@@ -255,6 +475,9 @@ final class WorkerDrainE2ETest extends TestCase
             'WMB_DRAIN_LISTEN' => $scheme . '://' . $name,
             'WMB_DRAIN_REUSE_PORT' => $reusePort ? '1' : '',
             'WMB_DRAIN_MAX_REQUESTS' => (string) $maxRequests,
+            'WMB_DRAIN_STOP_TIMEOUT' => (string) $stopTimeout,
+            'WMB_DRAIN_MAX_EXECUTION_TIME' => (string) $maxExecutionTime,
+            'WMB_DRAIN_MAX_PACKAGE' => (string) $maxPackage,
         ]);
         self::assertIsResource($server);
         $this->server = $server;
@@ -269,6 +492,7 @@ final class WorkerDrainE2ETest extends TestCase
             'stop -g' => \SIGQUIT,
             'reload -g' => \SIGUSR2,
             'reload' => \SIGUSR1,
+            'stop' => \SIGINT,
             default => self::fail('Unknown command'),
         };
         self::assertTrue(\posix_kill($master, $signal));
@@ -318,7 +542,9 @@ final class WorkerDrainE2ETest extends TestCase
     {
         $client = $this->connect();
         $this->request($client, '/pid');
-        self::assertStringNotContainsString('Connection: close', $this->readResponse($client));
+        $response = $this->readResponse($client);
+        self::assertStringNotContainsString('Connection: close', $response);
+        $this->workerPid = $this->pidIn($response);
 
         return $client;
     }

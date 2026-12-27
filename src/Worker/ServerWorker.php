@@ -10,6 +10,7 @@ use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Handover\HandoverWorker;
 use CrazyGoat\WorkermanBundle\Http\AccessLog;
 use CrazyGoat\WorkermanBundle\Http\EarlyHints;
+use CrazyGoat\WorkermanBundle\Http\FileStream;
 use CrazyGoat\WorkermanBundle\Http\HealthCheck;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
@@ -337,7 +338,9 @@ final readonly class ServerWorker
         }
 
         if ($connection->getRecvBufferQueueSize() > $connection->maxPackageSize) {
-            $connection->end();
+            if (!FileStream::closeAtTheEnd($connection)) {
+                $connection->end();
+            }
 
             return;
         }

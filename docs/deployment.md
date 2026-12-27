@@ -511,8 +511,9 @@ Docker and Kubernetes stop a container with `SIGTERM`.
 By default the master handles `SIGTERM` like `SIGINT`: a fast stop.
 In the foreground the master tells the workers to stop about 1 second after the signal;
 in daemon mode it tells them at once.
-A worker then takes no new requests; a running request goes on until it ends,
+A worker then takes no new connections; a running request goes on until it ends,
 or until `stop_timeout` is over.
+The worker also [finishes what already arrived](#a-plain-stop-or-reload).
 `stop_timeout` is the time a running request gets to end.
 It counts from the stop signal.
 Then the master kills the worker with `SIGKILL`, and the client gets an empty reply.
@@ -611,7 +612,35 @@ A `stop -g` has a limit for all of them: `graceful_stop_timeout`.
 These rules apply to the HTTP servers of the bundle.
 For supervised processes, see [Supervisor](supervisor.md#stop-and-reload).
 
-A plain `stop` and `reload` do not wait in this way.
+### A plain stop or reload
+
+A plain `stop` or `reload`, and a reload by a [reload strategy](reload-strategies.md), close an idle HTTP connection at once.
+The worker first finishes these:
+
+- A request that already arrived, also one that the worker has not read yet. The response has `Connection: close`.
+- An upload that is in progress.
+- A response that is not fully sent, for example a file download or a large response.
+
+`stop_timeout` is the limit of this work.
+The worker closes the rest of its connections 0.5 seconds before this time ends.
+So a client that reads slowly, or not at all, loses the end of its response.
+Set `stop_timeout` above the time of your longest download, or use a graceful stop or reload.
+
+The server starts the new worker only after the old one ends.
+With one worker, new connections wait in the queue of the socket during this time.
+
+A `stop` does not answer connections that the worker has not accepted yet.
+A reload leaves them in the shared socket for the other workers (see also [`reuse_port`](http-server.md#reuse_port)).
+
+These cases still cut a response:
+
+- `stop_timeout` ends.
+- The alarm of [`max_execution_time`](configuration.md#max-execution-time) stops a request. The worker sends its buffered data for up to 1 second, then exits.
+  After a request that ends too late without the alarm, the worker finishes as at a plain reload.
+- The worker crashes.
+
+In the foreground, a `Ctrl+C` sends `SIGINT` to the master and to each worker.
+A second stop signal does not cut the work that a worker finishes; `stop_timeout` still limits it.
 
 ## Kubernetes
 

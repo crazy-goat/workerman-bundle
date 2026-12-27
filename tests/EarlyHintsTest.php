@@ -231,6 +231,7 @@ final class EarlyHintsCaptureConnection extends TcpConnection
     /** @var list<string> */
     public array $sentData = [];
     public bool $closed = false;
+    public float $lingerTimeout = 0.0;
 
     public function __construct()
     {
