@@ -192,6 +192,32 @@ final class UpgradeExceptionsLintTest extends LintScriptTestCase
         self::assertStringContainsString('GhostException is named in UPGRADE.md but declares no type in src/Exception', $result['err']);
     }
 
+    public function testTheHierarchyTreeIsNotScannedForTypeNames(): void
+    {
+        $this->writeException('BaseException', "abstract class BaseException extends \\RuntimeException\n{\n}\n");
+        $this->writeException('ChildException', "final class ChildException extends BaseException\n{\n}\n");
+        $this->writeUpgrade(<<<'MD'
+            # Upgrade Guide
+
+            Catch `BeforeException` no more.
+
+            **Exception hierarchy:**
+
+            ```text
+            BaseException
+            └── ChildException - replaces `GhostException`
+            ```
+
+            Catch `AfterException` no more.
+            MD);
+
+        $result = $this->runChecked();
+
+        self::assertStringNotContainsString('GhostException', $result['err']);
+        self::assertStringContainsString('BeforeException is named in UPGRADE.md', $result['err']);
+        self::assertStringContainsString('AfterException is named in UPGRADE.md', $result['err']);
+    }
+
     public function testExternalTypesInTableAndProseAreIgnored(): void
     {
         $this->writeException('BaseException', "abstract class BaseException extends \\RuntimeException\n{\n}\n");

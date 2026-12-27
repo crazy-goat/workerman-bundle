@@ -190,10 +190,10 @@ final class MaxRequestsReloadE2ETest extends TestCase
         $status = \proc_get_status($this->process);
         if ($status['running']) {
             $masterPid = $status['pid'];
-            @\posix_kill($masterPid, SIGTERM);
-
             $childPid = $this->readWorkerPid();
-            if ($childPid > 0) {
+            $ownChild = WorkerProcess::isChildOf($childPid, $masterPid);
+            @\posix_kill($masterPid, SIGTERM);
+            if ($ownChild) {
                 @\posix_kill($childPid, SIGTERM);
             }
 

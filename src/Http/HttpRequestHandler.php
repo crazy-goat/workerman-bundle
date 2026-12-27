@@ -120,12 +120,13 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
         $response = $this->withoutBodyForHead($this->withoutContentForStatus(clone $response), $request);
         $response->withProtocolVersion($request->protocolVersion());
+        DateHeader::addTo($response);
         if ($this->shouldCloseConnection($request)) {
             $response->header('Connection', 'close');
         }
 
         $connection->send(Http::encode($response, $connection), true);
-        FileStream::track($connection, $response);
+        FileStream::track($connection);
         $this->accessLog?->record($response);
 
         if ($connection->context instanceof \stdClass
@@ -259,6 +260,17 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         }
     }
 
+    private function abandon(TcpConnection $connection, Request $request): void
+    {
+        if ($request->protocolVersion() === '1.0') {
+            $connection->close();
+
+            return;
+        }
+
+        FileStream::closeAfter($connection);
+    }
+
     private function handle(TcpConnection $connection, Request $request): void
     {
         $this->accessLog?->begin($connection);
@@ -275,13 +287,13 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
             try {
                 if ($connection->context instanceof \stdClass && isset($connection->context->responseSentDirectly)) {
                     unset($connection->context->responseSentDirectly);
-                    $connection->close();
+                    $this->abandon($connection, $request);
                 } else {
                     $this->sendResponse($connection, $this->buildErrorResponse($clientError), $request);
                 }
             } catch (\Throwable $sendError) {
                 $this->logThrowable($sendError, false);
-                $connection->close();
+                $this->abandon($connection, $request);
             }
         }
 

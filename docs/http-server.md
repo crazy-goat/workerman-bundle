@@ -89,9 +89,12 @@ The server closes the connection after the response when:
 
 The response then has the header `Connection: close`.
 A file of 2 MB or more is sent in parts. The server closes the connection after the last part.
-After a file of any size, it first ends its side of the connection.
-For 1 second it then reads and discards what the client still sends.
+The server first ends its side of the connection.
+For up to 1 second it then reads and discards what the client still sends.
+So input that the server did not read does not reset the connection.
+The connection closes at once when the client closes its side.
 The timeouts still close a connection when the client does not read.
+An HTTP/1.0 response that fails after a part of it was sent closes at once: a clean end would look like a complete response.
 
 A timer looks at all connections.
 It runs every quarter of the shortest timeout that is not `0`, but not more than once per second.
@@ -143,6 +146,7 @@ A worker never has more than `max_connections` connections.
 
 Every open connection counts: a busy one, an idle keep-alive one, and one that has not finished the TLS handshake.
 A connection that sends the last data of a response also counts.
+A connection that the server closes after a response counts for up to 1 more second, until the client closes its side.
 The close frees the slot at once.
 If your code replaces the `onClose` callback of a connection, a check that runs each second frees the slot.
 
@@ -503,6 +507,8 @@ The server sends a Symfony response in the way that fits its type.
   The hand-off reply keeps the `Content-Length` of the file that `prepare()` set.
 - A `204` or `304` response has no `Content-Length` and no default `Content-Type`.
   A `304` response keeps a `Content-Length` that the application sets after `prepare()`.
+- Each response has a `Date` header. The server adds it when the response has none.
+  The `400`, `413` and `431` answers that Workerman sends for a bad request have no `Date`.
 
 ### X-Sendfile and X-Accel-Redirect
 

@@ -22,6 +22,8 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
     private array $treeWds = [];
     /** @var array<int, array<string, true>> */
     private array $fileNamesByWd = [];
+    /** @var array<int, array<string, true>> */
+    private array $matchingFilesByWd = [];
     /** @var array<string, true> */
     private array $loggedWatchFailures = [];
     private \Closure|null $reloadCallback = null;
@@ -51,6 +53,7 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
 
             foreach ($this->sourceDir as $dir) {
                 $this->watchTreeDir($dir);
+                $this->watchFile($dir);
             }
 
             foreach ($this->sourceFiles as $file) {
@@ -66,18 +69,7 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
     private function deferredWalk(): void
     {
         foreach ($this->sourceDir as $dir) {
-            $iterator = $this->createRecursiveIterator(
-                $dir,
-                \FilesystemIterator::SKIP_DOTS,
-                \RecursiveIteratorIterator::SELF_FIRST,
-            );
-
-            foreach ($iterator as $file) {
-                /** @var \SplFileInfo $file */
-                if ($file->isDir()) {
-                    $this->watchTreeDir($file->getPathname());
-                }
-            }
+            $this->watchDirTree($dir);
         }
     }
 
@@ -116,7 +108,7 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
         foreach ($events as $event) {
             if ($this->isFlagSet($event['mask'], IN_IGNORED)) {
                 $path = $this->pathByWd[$event['wd']] ?? null;
-                unset($this->pathByWd[$event['wd']], $this->treeWds[$event['wd']], $this->fileNamesByWd[$event['wd']]);
+                unset($this->pathByWd[$event['wd']], $this->treeWds[$event['wd']], $this->fileNamesByWd[$event['wd']], $this->matchingFilesByWd[$event['wd']]);
                 if ($path !== null) {
                     unset($this->watchedPaths[$path]);
                     unset($this->loggedWatchFailures[$path]);
@@ -124,47 +116,70 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
                 continue;
             }
 
-            if ($this->isFlagSet($event['mask'], IN_MOVED_FROM | IN_ISDIR)) {
-                $parentPath = $this->pathByWd[$event['wd']] ?? null;
-                if ($parentPath !== null) {
-                    $this->forgetWatchedTree($parentPath . '/' . $event['name']);
-                }
+            $parentPath = $this->pathByWd[$event['wd']] ?? null;
+            if ($parentPath !== null && $this->onDirectoryMoved($event['wd'], $parentPath, $event['name'], $event['mask'])) {
                 continue;
             }
 
-            if (
-                $this->isFlagSet($event['mask'], IN_CREATE | IN_ISDIR)
-                || $this->isFlagSet($event['mask'], IN_MOVED_TO | IN_ISDIR)
-            ) {
-                $parentPath = $this->pathByWd[$event['wd']] ?? null;
-                $path = $parentPath . '/' . $event['name'];
-                if ($parentPath !== null && (isset($this->treeWds[$event['wd']]) || in_array($path, $this->sourceDir, true))) {
-                    $this->watchDirTree($path);
-                }
-                continue;
+            if ($this->isWatchedName($event['wd'], $event['name'])) {
+                $this->rememberFile($event['wd'], $event['name'], ($event['mask'] & (IN_DELETE | IN_MOVED_FROM)) === 0);
+                $this->scheduleReload();
             }
-
-            if (!$this->isWatchedName($event['wd'], $event['name'])) {
-                continue;
-            }
-
-            if ($this->reloadCallback instanceof \Closure) {
-                continue;
-            }
-
-            $this->reloadCallback = function (): void {
-                $this->reloadCallback = null;
-                $this->reload();
-            };
-
-            $this->worker::$globalEvent?->delay(self::RELOAD_DELAY, $this->reloadCallback);
         }
     }
 
-    private function watchDirTree(string $path): void
+    private function onDirectoryMoved(int $wd, string $parentPath, string $name, int $mask): bool
+    {
+        $path = rtrim($parentPath, '/') . '/' . $name;
+        $isSourceDir = in_array($path, $this->sourceDir, true);
+        $isTreeDir = $this->isFlagSet($mask, IN_ISDIR) && isset($this->treeWds[$wd]);
+        if (!$isSourceDir && !$isTreeDir) {
+            return false;
+        }
+
+        if (($mask & (IN_CREATE | IN_MOVED_TO)) !== 0) {
+            if (isset($this->watchedPaths[$path])) {
+                $this->forgetWatchedTree($path);
+            }
+            $hasWatchedFile = ($this->isFlagSet($mask, IN_ISDIR) || is_dir($path)) && $this->watchDirTree($path);
+            if ($isSourceDir || $hasWatchedFile) {
+                $this->scheduleReload();
+            }
+
+            return true;
+        }
+
+        if ($this->isFlagSet($mask, IN_MOVED_FROM)) {
+            $hadWatchedFile = $this->hasWatchedFile($path);
+            $this->forgetWatchedTree($path);
+            if ($isSourceDir || $hadWatchedFile) {
+                $this->scheduleReload();
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private function scheduleReload(): void
+    {
+        if ($this->reloadCallback instanceof \Closure) {
+            return;
+        }
+
+        $this->reloadCallback = function (): void {
+            $this->reloadCallback = null;
+            $this->reload();
+        };
+
+        $this->worker::$globalEvent?->delay(self::RELOAD_DELAY, $this->reloadCallback);
+    }
+
+    private function watchDirTree(string $path): bool
     {
         if (!$this->watchTreeDir($path)) {
-            return;
+            return false;
         }
 
         try {
@@ -174,15 +189,44 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
                 \RecursiveIteratorIterator::SELF_FIRST,
             );
         } catch (\UnexpectedValueException) {
-            return;
+            return false;
         }
 
+        $hasWatchedFile = false;
         foreach ($iterator as $file) {
             /** @var \SplFileInfo $file */
             if ($file->isDir()) {
                 $this->watchTreeDir($file->getPathname());
+            } elseif ($this->checkPattern($file->getFilename())) {
+                $wd = $this->watchedPaths[$file->getPath()] ?? null;
+                if ($wd !== null) {
+                    $this->rememberFile($wd, $file->getFilename(), true);
+                }
+                $hasWatchedFile = true;
             }
         }
+
+        return $hasWatchedFile;
+    }
+
+    private function rememberFile(int $wd, string $name, bool $exists): void
+    {
+        if (!$exists) {
+            unset($this->matchingFilesByWd[$wd][$name]);
+        } elseif (isset($this->treeWds[$wd]) && $this->checkPattern($name)) {
+            $this->matchingFilesByWd[$wd][$name] = true;
+        }
+    }
+
+    private function hasWatchedFile(string $path): bool
+    {
+        foreach ($this->pathByWd as $wd => $watchedPath) {
+            if (($watchedPath === $path || str_starts_with($watchedPath, $path . '/')) && !empty($this->matchingFilesByWd[$wd])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function forgetWatchedTree(string $path): void
@@ -190,7 +234,7 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
         unset($this->watchedPaths[$path], $this->loggedWatchFailures[$path]);
         foreach ($this->pathByWd as $wd => $watchedPath) {
             if ($watchedPath === $path || str_starts_with($watchedPath, $path . '/')) {
-                unset($this->pathByWd[$wd], $this->treeWds[$wd], $this->watchedPaths[$watchedPath], $this->loggedWatchFailures[$watchedPath]);
+                unset($this->pathByWd[$wd], $this->treeWds[$wd], $this->matchingFilesByWd[$wd], $this->watchedPaths[$watchedPath], $this->loggedWatchFailures[$watchedPath]);
             }
         }
     }

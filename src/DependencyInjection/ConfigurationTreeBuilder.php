@@ -43,7 +43,8 @@ final readonly class ConfigurationTreeBuilder
     {
         $node
             ->scalarNode('runtime_dir')
-                ->info('Writable directory for cache, logs, and PID files. In PHAR/BIN mode the default is the directory containing the PHAR/BIN file (the archive cannot be written to at runtime), and subdirectories are created with 0700 permissions. Override via the WORKERMAN_RUNTIME_DIR env var.')
+                ->info('Deprecated, has no effect. To move the runtime files, set the WORKERMAN_RUNTIME_DIR env var.')
+                ->setDeprecated('crazy-goat/workerman-bundle', '0.38.0', 'The "%path%" option has no effect and will be removed in 1.0. Remove it. To move the runtime files, set the WORKERMAN_RUNTIME_DIR env var.')
                 ->defaultValue('%kernel.project_dir%')
                 ->end()
             ->scalarNode('user')
@@ -209,7 +210,7 @@ final readonly class ConfigurationTreeBuilder
                             ->end()
                         ->end()
                     ->booleanNode('sentry')
-                        ->info('Needs sentry/sentry-symfony. Gives each HTTP request its own Sentry scope and flushes the client when a worker stops.')
+                        ->info('Needs sentry/sentry-symfony. Gives each HTTP request its own Sentry scope and flushes the client before a process ends.')
                         ->defaultTrue()
                         ->end()
                     ->booleanNode('opentelemetry')
@@ -349,12 +350,12 @@ final readonly class ConfigurationTreeBuilder
                 ->prototype('array')
                     ->addDefaultsIfNotSet()
                     ->beforeNormalization()
-                        ->ifTrue(static fn(mixed $server): bool => is_array($server) && array_key_exists('max_connections', $server) && $server['max_connections'] === null)
-                        ->then(static function (array $server): array {
-                            unset($server['max_connections']);
-
-                            return $server;
-                        })
+                        ->ifArray()
+                        ->then(static fn(array $server): array => array_filter(
+                            $server,
+                            static fn(mixed $value, string|int $key): bool => $value !== null || !\in_array($key, ['processes', 'body_size_cap', 'max_connections'], true),
+                            \ARRAY_FILTER_USE_BOTH,
+                        ))
                     ->end()
                     ->children()
                         ->scalarNode('name')
@@ -368,8 +369,8 @@ final readonly class ConfigurationTreeBuilder
                             ->example('http://0.0.0.0:80')
                             ->end()
                         ->scalarNode('socket_mode')
-                            ->info('Only for http+unix://. File mode of the socket, a string with an octal number.')
-                            ->defaultValue('0660')
+                            ->info('Only for http+unix://. File mode of the socket, a string with an octal number. Default: "0660".')
+                            ->defaultNull()
                             ->end()
                         ->scalarNode('socket_user')
                             ->info('Only for http+unix://. Owner of the socket file. A different user than the current one needs root. Default: the "user" option when root starts the server, else the current user.')

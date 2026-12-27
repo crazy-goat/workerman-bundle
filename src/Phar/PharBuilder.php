@@ -161,9 +161,13 @@ final readonly class PharBuilder
         return array_values(array_filter($raw, static fn(string $f): bool => $f !== ''));
     }
 
-    public static function isExcluded(string $relativePath): bool
+    public static function isExcluded(string $relativePath, bool $includeTests = false): bool
     {
-        if (preg_match('#^(build/|\\.git/|\\.github/|tests/|docs/|var/)#', $relativePath)) {
+        if (preg_match('#^(build/|\\.git/|\\.github/|docs/|var/)#', $relativePath)) {
+            return true;
+        }
+
+        if (!$includeTests && str_starts_with($relativePath, 'tests/')) {
             return true;
         }
 

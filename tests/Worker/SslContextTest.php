@@ -169,6 +169,64 @@ final class SslContextTest extends TestCase
         self::assertSame('refused', $output);
     }
 
+    public function testAKeyThatIsTooSmallForTheSecurityLevelIsRefused(): void
+    {
+        $this->writeCertificate('small', ['private_key_bits' => 1024, 'private_key_type' => \OPENSSL_KEYTYPE_RSA]);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('/OpenSSL refuses the SSL certificate or private key.*small\.pem.*ee key too small/');
+
+        SslContext::fromServerConfig(['local_cert' => self::$dir . '/small.pem', 'local_pk' => self::$dir . '/small.key', 'ssl_options' => ['ciphers' => 'DEFAULT@SECLEVEL=2']]);
+    }
+
+    public function testALowerSecurityLevelInTheCiphersAllowsASmallKey(): void
+    {
+        $this->writeCertificate('low', ['private_key_bits' => 1024, 'private_key_type' => \OPENSSL_KEYTYPE_RSA]);
+
+        $context = SslContext::fromServerConfig(['local_cert' => self::$dir . '/low.pem', 'local_pk' => self::$dir . '/low.key', 'ssl_options' => ['ciphers' => 'DEFAULT@SECLEVEL=0']]);
+
+        self::assertSame('DEFAULT@SECLEVEL=0', $context['ssl']['ciphers']);
+    }
+
+    public function testAnEllipticCurveCertificateIsAccepted(): void
+    {
+        $this->writeCertificate('ec', ['curve_name' => 'prime256v1', 'private_key_type' => \OPENSSL_KEYTYPE_EC]);
+
+        $context = SslContext::fromServerConfig(['local_cert' => self::$dir . '/ec.pem', 'local_pk' => self::$dir . '/ec.key']);
+
+        self::assertSame(self::$dir . '/ec.pem', $context['ssl']['local_cert']);
+    }
+
+    public function testWithoutALocalSocketTheCertificateIsNotChecked(): void
+    {
+        $log = self::$dir . '/certificate.log';
+        $previous = (string) \ini_set('error_log', $log);
+
+        try {
+            (new \ReflectionMethod(SslContext::class, 'assertOpenSslAcceptsCertificate'))->invoke(null, ['local_cert' => 'a', 'local_pk' => 'b'], 'tcp://192.0.2.1:0');
+        } finally {
+            \ini_set('error_log', $previous);
+        }
+
+        self::assertStringContainsString('The SSL certificate is not checked', (string) \file_get_contents($log));
+    }
+
+    /**
+     * @param array<string, int|string> $keyOptions
+     */
+    private function writeCertificate(string $name, array $keyOptions): void
+    {
+        $options = ['config' => self::$dir . '/openssl.cnf', 'digest_alg' => 'sha256', 'x509_extensions' => 'server'];
+        $key = \openssl_pkey_new($keyOptions);
+        self::assertNotFalse($key);
+        $request = \openssl_csr_new(['commonName' => $name], $key, $options);
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $request);
+        $certificate = \openssl_csr_sign($request, null, $key, 1, $options);
+        self::assertNotFalse($certificate);
+        \openssl_x509_export_to_file($certificate, self::$dir . '/' . $name . '.pem');
+        \openssl_pkey_export_to_file($key, self::$dir . '/' . $name . '.key');
+    }
+
     /**
      * @return iterable<string, array{string, string}>
      */

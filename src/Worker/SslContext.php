@@ -86,6 +86,7 @@ final class SslContext
         if ($ciphers !== null) {
             self::assertOpenSslAcceptsCiphers($ciphers);
         }
+        self::assertOpenSslAcceptsCertificate($context);
 
         return ['ssl' => $context];
     }
@@ -260,26 +261,7 @@ final class SslContext
      */
     private static function assertOpenSslAcceptsCiphers(string $ciphers, string $loopback = 'tcp://127.0.0.1:0'): void
     {
-        $warnings = [];
-        set_error_handler(static function (int $type, string $message) use (&$warnings): bool {
-            $warnings[] = preg_replace('/\s+/', ' ', $message);
-
-            return true;
-        });
-
-        try {
-            $server = stream_socket_server($loopback);
-            $client = $server === false ? false : stream_socket_client(
-                'tcp://' . stream_socket_get_name($server, false),
-                timeout: 5,
-                context: stream_context_create(['ssl' => ['ciphers' => $ciphers]]),
-            );
-            $result = $client !== false && stream_set_blocking($client, false)
-                ? stream_socket_enable_crypto($client, true, \STREAM_CRYPTO_METHOD_TLS_CLIENT)
-                : null;
-        } finally {
-            restore_error_handler();
-        }
+        [$result, $warnings] = self::enableCryptoOnLoopback(['ciphers' => $ciphers], false, $loopback);
 
         if ($result === null) {
             error_log(sprintf('[WARN] "ssl_options.ciphers" is not checked, no local socket for the check: %s', implode(' ', $warnings)));
@@ -294,5 +276,78 @@ final class SslContext
                 $warnings === [] ? 'no cipher match, the list selects no cipher for TLS 1.2 or older.' : implode(' ', $warnings),
             ));
         }
+    }
+
+    /**
+     * @param array<string, bool|int|string> $context
+     * @throws \InvalidArgumentException
+     */
+    private static function assertOpenSslAcceptsCertificate(
+        #[\SensitiveParameter]
+        array $context,
+        string $loopback = 'tcp://127.0.0.1:0',
+    ): void {
+        while (\openssl_error_string() !== false) {
+        }
+
+        $options = array_intersect_key($context, ['local_cert' => true, 'local_pk' => true, 'passphrase' => true, 'ciphers' => true]);
+        [$result, $reasons] = self::enableCryptoOnLoopback($options, true, $loopback);
+
+        if ($result === null) {
+            error_log(sprintf('[WARN] The SSL certificate is not checked, no local socket for the check: %s', implode(' ', $reasons)));
+
+            return;
+        }
+
+        if ($result !== false) {
+            return;
+        }
+
+        while (($error = \openssl_error_string()) !== false) {
+            $reasons[] = $error;
+        }
+
+        throw new \InvalidArgumentException(sprintf(
+            'OpenSSL refuses the SSL certificate or private key, so each TLS handshake would fail: %s and %s: %s',
+            $context['local_cert'],
+            $context['local_pk'],
+            implode(' ', $reasons),
+        ));
+    }
+
+    /**
+     * @param array<string, bool|int|string> $options
+     * @return array{int|bool|null, list<string>}
+     */
+    private static function enableCryptoOnLoopback(
+        #[\SensitiveParameter]
+        array $options,
+        bool $asServer,
+        string $loopback,
+    ): array {
+        $warnings = [];
+        set_error_handler(static function (int $type, string $message) use (&$warnings): bool {
+            $warnings[] = (string) preg_replace('/\s+/', ' ', $message);
+
+            return true;
+        });
+
+        try {
+            $context = stream_context_create(['ssl' => $options]);
+            $server = stream_socket_server($loopback, context: $context);
+            $client = $server === false ? false : stream_socket_client(
+                'tcp://' . stream_socket_get_name($server, false),
+                timeout: 5,
+                context: $asServer ? null : $context,
+            );
+            $peer = $client !== false && $asServer ? stream_socket_accept($server, 5) : $client;
+            $result = $peer !== false && stream_set_blocking($peer, false)
+                ? stream_socket_enable_crypto($peer, true, $asServer ? \STREAM_CRYPTO_METHOD_TLS_SERVER : \STREAM_CRYPTO_METHOD_TLS_CLIENT)
+                : null;
+        } finally {
+            restore_error_handler();
+        }
+
+        return [$result, $warnings];
     }
 }

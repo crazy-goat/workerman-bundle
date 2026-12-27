@@ -47,7 +47,13 @@ A new worker that replaces an old one has the same number.
 `WorkerStoppingEvent` is sent when the worker stops: at `stop`, `restart` and `reload`, and when a
 [reload strategy](reload-strategies.md) (for example `max_requests`) replaces the worker.
 After the event, the worker shuts the kernel down.
-The event is not sent when the signal of [`max_execution_time`](configuration.md#max-execution-time) ends a worker.
+
+A worker that stops can still [finish requests](deployment.md#a-plain-stop-or-reload).
+The event comes after the last of them, so the worker never boots the kernel again after the shutdown.
+With nothing to finish, the event comes at once.
+
+A request that the signal of [`max_execution_time`](configuration.md#max-execution-time) ends sends no event.
+The exception is a worker that already stops and waits to finish requests: it sends the event when it exits.
 
 A listener that throws does not stop the worker.
 The worker writes an `[ERROR]` line to the Workerman log file.
@@ -58,13 +64,12 @@ Keep these listeners short:
 
 - The worker accepts no request while a listener runs.
 - At a stop or reload that is not graceful, the worker has `stop_timeout` seconds (default 2). Then it is killed.
+  When the worker finishes requests until the limit, the listeners and the kernel shutdown have only the last 0.5 seconds.
 - A worker that replaces itself (reload strategy) has no such limit. A listener that hangs blocks it.
 
 No stopping event is sent when the process is killed, ends with a fatal error or calls `exit()`.
 
-At a graceful stop or reload (`-g`), an open connection can still send a request after the event.
-The kernel then boots again for that request.
-No second `WorkerStartedEvent` is sent, and the [`warm`](configuration.md#warm) services are not built in advance again.
+The event does not come when the master kills the worker with `SIGKILL`.
 
 ### Example: flush a buffer before the worker stops
 
