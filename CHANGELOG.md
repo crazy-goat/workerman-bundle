@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Internal
+
+- The timeout tests of `ServerWorkerTest` leave no open connection (#1239)
+
 ## [0.37.0] - 2026-12-27
 
 ### Changed
