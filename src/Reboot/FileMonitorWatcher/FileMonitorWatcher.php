@@ -123,29 +123,13 @@ abstract class FileMonitorWatcher
                     break;
 
                 case '[':
-                    $class = '';
-                    $j = $i + 1;
+                    $class = $this->bracketExpression($glob, $i);
 
-                    if ($j < $length && $glob[$j] === '!') {
-                        $class .= '^';
-                        $j++;
-                    }
-
-                    if ($j < $length && $glob[$j] === ']') {
-                        $class .= ']';
-                        $j++;
-                    }
-
-                    while ($j < $length && $glob[$j] !== ']') {
-                        $class .= $glob[$j] === '-' ? '-' : \preg_quote($glob[$j], '/');
-                        $j++;
-                    }
-
-                    if ($j < $length) {
-                        $regex .= '[' . $class . ']';
-                        $i = $j;
-                    } else {
+                    if ($class === null) {
                         $regex .= \preg_quote($char, '/');
+                    } else {
+                        [$translated, $i] = $class;
+                        $regex .= $translated;
                     }
                     break;
 
@@ -157,6 +141,33 @@ abstract class FileMonitorWatcher
         }
 
         return $regex;
+    }
+
+    /**
+     * @return array{string, int}|null
+     */
+    private function bracketExpression(string $glob, int $start): ?array
+    {
+        $class = '';
+        $length = \strlen($glob);
+        $j = $start + 1;
+
+        if ($j < $length && $glob[$j] === '!') {
+            $class .= '^';
+            $j++;
+        }
+
+        if ($j < $length && $glob[$j] === ']') {
+            $class .= ']';
+            $j++;
+        }
+
+        while ($j < $length && $glob[$j] !== ']') {
+            $class .= $glob[$j] === '-' ? '-' : \preg_quote($glob[$j], '/');
+            $j++;
+        }
+
+        return $j < $length ? ['[' . $class . ']', $j] : null;
     }
 
     /**
