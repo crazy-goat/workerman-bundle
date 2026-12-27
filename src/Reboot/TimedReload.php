@@ -119,7 +119,7 @@ final class TimedReload
         }
 
         $reason = $this->reason($now);
-        if ($reason === null) {
+        if ($reason === null || !ReloadTurn::take()) {
             return;
         }
 
