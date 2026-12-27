@@ -23,6 +23,8 @@ final class ConnectionLimitE2ETest extends TestCase
 
     private const AT_ONCE = 0.4;
 
+    private const AFTER_THE_LINGER = 2.0;
+
     private const QUIET = 0.3;
 
     private string $dir = '';
@@ -130,7 +132,7 @@ final class ConnectionLimitE2ETest extends TestCase
             $this->request($client, $path, $ending === 'close by the server' ? "Connection: close\r\n" : '');
             $this->readUntil($client, $expected);
             if ($ending === 'close by the server') {
-                \fclose($this->assertServed($this->assertAccepted(), self::AT_ONCE));
+                \fclose($this->assertServed($this->assertAccepted(), self::AFTER_THE_LINGER));
                 \fclose($client);
 
                 continue;
