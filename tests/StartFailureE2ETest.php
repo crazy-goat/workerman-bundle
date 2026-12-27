@@ -286,6 +286,12 @@ final class StartFailureE2ETest extends TestCase
         self::assertSame(1, $code, $errors);
         self::assertStringContainsString('needs "-d"', $errors);
         self::assertSame($first, $this->request());
+
+        [$code, , $errors] = $this->runScript(self::APP, ['restart', '-d', '--zero-downtime']);
+
+        self::assertSame(1, $code, $errors);
+        self::assertStringContainsString('bin/console workerman:server restart -d --zero-downtime', $errors);
+        self::assertSame($first, $this->request());
     }
 
     public function testWorkersWithoutARestartStateStillWait(): void

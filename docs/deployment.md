@@ -211,6 +211,7 @@ Then the user of the unit owns the cache, so this is safe, but the start takes l
 
 The unit above starts the server as `www-data`, so no process runs as `root`.
 If you start the server as `root`, read [Root start and runtime files](security.md#root-start-and-runtime-files) first.
+That section also says what the `user` needs to write `log_file`.
 In that case, do not give `var/cache` to the runtime user.
 
 ## Restart without downtime

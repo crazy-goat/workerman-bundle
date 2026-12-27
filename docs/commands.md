@@ -117,7 +117,20 @@ Write an IPv6 address in brackets, for example `--listen=http://[::1]:9000`.
 
 The command checks these values before `restart` stops the old server.
 If a check fails, the command prints one error and the old server continues.
-A `restart` without these options also checks the [TLS files and `ssl_options`](security.md#more-tls-options) of every `https://` server before it stops the old server.
+A `restart` without these options also checks the new configuration before it stops the old server.
+It warms up the config cache. Then it checks these items:
+
+* The middlewares, the static files roots and the `x_sendfile` roots.
+* The [TLS files and `ssl_options`](security.md#more-tls-options) of every `https://` server.
+* The socket options and the path of a Unix socket.
+* The `user` and `group` options, the event loop, and the other server options.
+
+It cannot check these items, so `restart` stops the old server before it fails on them:
+
+* A port that another program uses, or a host name that does not resolve.
+* A Unix socket on which another server listens.
+* With `bin/console`, a directory of `pid_file`, `log_file` or `stdout_file` that does not exist and that the command cannot create.
+* An error that occurs only when a worker starts.
 
 The command does not check if the port is free or if the host name resolves.
 If one of these fails, `restart` has already stopped the old server.
@@ -143,17 +156,17 @@ The reason goes to STDERR and to `log_file`.
 | Case | Exit code |
 |---|---|
 | The server cannot listen: the port is in use, the host name does not resolve, or the Unix socket is not usable | 1 |
-| A [middleware](middlewares.md#the-check-of-the-middlewares) cannot be created | 1 from `bin/console`, 255 from `public/index.php` |
+| A [middleware](middlewares.md#the-check-of-the-middlewares) cannot be created | 1 |
 | `start` when the server already runs | 1 |
 | `restart` cannot stop the old server | 1 |
+| The command cannot signal the master process, because another user runs it | 1 |
 | The server process ends before it is ready | 1 |
 | With `-d`, the server does not report its start within 30 seconds | 1 |
 
 An invalid configuration also gives a code other than 0.
 
 The `public/index.php` runtime has no restart without downtime.
-It refuses `restart --zero-downtime` without `-d`, and also when no server runs.
-With `-d` and a server that runs, it does a normal restart.
+It refuses `restart --zero-downtime` with exit code 1, and the running server does not change.
 
 With `-d`, the command waits until the master process has started the workers. Then it exits.
 After 30 seconds it stops to wait, and prints this message.
@@ -174,6 +187,10 @@ Use `bin/console` if you need the code of these commands.
 
 ### stop, restart and reload
 
+`reload` only sends a signal. The server cancels a reload when a static files root is missing.
+Then it writes the reason to `log_file`.
+`bin/console` prints a warning when a root of the current configuration is missing.
+
 `stop`, `restart` and `reload` send a signal to the master process.
 The command looks for the master process in the `pid_file`.
 If no server runs, `stop`, `reload`, `status` and `connections` print an error and exit with a failure code.
@@ -191,11 +208,21 @@ With the defaults, this is 5 seconds, or 33 seconds with `-g`.
 If the master process does not end in time, `stop` and `restart` print an error and exit with a failure code.
 See [Configuration](configuration.md#top-level-keys).
 
+### A wrong value in the configuration
+
+`stop`, `reload`, `status` and `connections` need only the paths of a running server.
+A wrong value from `%env()%` does not stop these commands.
+If the bundle cannot read a value at all, these commands use the values of the config cache.
+`start` and `restart` refuse the wrong value.
+
 ### status
 
 The `status` action asks the master process to write a status file.
 Then it prints the content.
 It waits as long as the `status_timeout` setting (5 seconds by default).
+It stops to wait when each process gave its data.
+A process that runs user code, for example a [process](supervisor.md) that blocks in its method, gives no data.
+The command then waits the full `status_timeout` and prints a line with `N/A` and `[busy]` for that process.
 If no data arrives in time, it prints the warning `No status data available.`
 
 #### Status as JSON

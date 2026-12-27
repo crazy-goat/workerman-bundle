@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Integration\TelemetryFlusher;
 use CrazyGoat\WorkermanBundle\KernelFactory;
+use CrazyGoat\WorkermanBundle\Scheduler\ForeignTaskFile;
 use CrazyGoat\WorkermanBundle\Scheduler\SharedTaskLocks;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\JitterTrigger;
@@ -52,6 +53,9 @@ final class SchedulerWorker
 
     /** @var array<string, true> */
     private array $heldAtPreviousPath = [];
+
+    /** @var array<string, string> */
+    private array $foreignTaskFiles = [];
 
     /**
      * @param mixed[] $schedulerConfig
@@ -498,6 +502,10 @@ final class SchedulerWorker
             return null;
         }
 
+        if ($this->isBlockedByForeignFile($pidFile, $taskName)) {
+            return null;
+        }
+
         $fp = $this->tryOpenPidFile($pidFile, $taskName);
         if ($fp === null) {
             return null;
@@ -512,6 +520,23 @@ final class SchedulerWorker
         $this->pidFileHandles[$pidFile] = $fp;
 
         return $fp;
+    }
+
+    private function isBlockedByForeignFile(string $pidFile, string $taskName): bool
+    {
+        $problem = ForeignTaskFile::remove($pidFile);
+        if ($problem === null) {
+            unset($this->foreignTaskFiles[$pidFile]);
+
+            return false;
+        }
+
+        if (($this->foreignTaskFiles[$pidFile] ?? null) !== $problem) {
+            $this->foreignTaskFiles[$pidFile] = $problem;
+            $this->worker->log(sprintf('%s [warning] Task "%s" does not start: %s', $this->worker->name, $taskName, $problem));
+        }
+
+        return true;
     }
 
     /**

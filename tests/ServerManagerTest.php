@@ -10,10 +10,13 @@ use CrazyGoat\WorkermanBundle\ConfigLoader;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
+use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
+use CrazyGoat\WorkermanBundle\Exception\UnusableRuntimePathException;
 use CrazyGoat\WorkermanBundle\ProcessInspector;
 use CrazyGoat\WorkermanBundle\ServerManager;
 use CrazyGoat\WorkermanBundle\StatusFileReader;
 use CrazyGoat\WorkermanBundle\Util\Wait;
+use CrazyGoat\WorkermanBundle\Worker\RootFile;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresOperatingSystem;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
@@ -155,6 +158,25 @@ final class ServerManagerTest extends TestCase
         $this->assertInstanceOf(ServerManager::class, $manager);
     }
 
+    public function testRootGivesANewLogDirectoryToTheWorkerUserBeforeItsOwnWarning(): void
+    {
+        if (!\function_exists('posix_geteuid') || \posix_geteuid() !== 0 || \posix_getpwnam('nobody') === false) {
+            $this->markTestSkipped('Needs root and the user "nobody".');
+        }
+        chmod($this->tmpDir, 0755);
+        $log = $this->tmpDir . '/logs/workerman.log';
+        $this->configLoader->setWorkermanConfig(['pid_file' => $this->pidFile, 'log_file' => $log, 'user' => 'nobody']);
+
+        (new \ReflectionMethod($this->manager, 'warnAboutInheritedState'))->invoke($this->manager, 'a test');
+        RootFile::configure(null, null);
+
+        clearstatcache();
+        $account = \posix_getpwnam('nobody');
+        $this->assertNotFalse($account);
+        $this->assertSame($account['uid'], fileowner($this->tmpDir . '/logs'));
+        $this->assertStringContainsString('a test', (string) file_get_contents($log));
+    }
+
     public function testResolveCacheWarmupTimeoutDefaultsWhenHolderEmpty(): void
     {
         $ref = new \ReflectionMethod($this->manager, 'resolveCacheWarmupTimeout');
@@ -169,112 +191,6 @@ final class ServerManagerTest extends TestCase
         $ref = new \ReflectionMethod($this->manager, 'resolveCacheWarmupTimeout');
 
         $this->assertSame(77, $ref->invoke($this->manager));
-    }
-
-    public function testWriteMasterFingerprintSkipsWithoutPidFile(): void
-    {
-        $this->configLoader->setWorkermanConfig(['pid_file' => '']);
-        $logger = new ServerManagerRecordingLogger();
-        $manager = $this->createManagerWithLogger($logger);
-
-        $this->invokeWriteMasterFingerprint($manager, false);
-
-        $this->assertFileDoesNotExist($this->pidFile . '.fingerprint');
-        $this->assertCount(1, $logger->records);
-        $this->assertSame('info', $logger->records[0]['level']);
-        $this->assertStringContainsString('No pid_file configured; skipping master fingerprint', $logger->records[0]['message']);
-    }
-
-    public function testWriteMasterFingerprintSkipsInDaemonMode(): void
-    {
-        $logger = new ServerManagerRecordingLogger();
-        $manager = $this->createManagerWithLogger($logger);
-
-        $this->invokeWriteMasterFingerprint($manager, true);
-
-        $this->assertFileDoesNotExist($this->pidFile . '.fingerprint');
-        $this->assertCount(1, $logger->records);
-        $this->assertSame('info', $logger->records[0]['level']);
-        $this->assertStringContainsString('Daemon mode: skipping launcher fingerprint', $logger->records[0]['message']);
-    }
-
-    public function testWriteMasterFingerprintWritesSidecarWith0600Permissions(): void
-    {
-        $logger = new ServerManagerRecordingLogger();
-        $manager = $this->createManagerWithLogger($logger);
-
-        $this->invokeWriteMasterFingerprint($manager, false);
-
-        $path = $this->pidFile . '.fingerprint';
-        $this->assertFileExists($path);
-        $this->assertMatchesRegularExpression('/^\d+\|\d+\|\d+$/', (string) file_get_contents($path));
-        $this->assertSame([], $logger->records, 'A successful write must not log a failure');
-
-        if (strtoupper(substr(PHP_OS, 0, 3)) !== 'WIN') {
-            $this->assertSame(0600, fileperms($path) & 0777, 'Fingerprint file must have 0600 permissions');
-        }
-    }
-
-    public function testWriteMasterFingerprintLogsWarningWhenDirectoryIsNotWritable(): void
-    {
-        $readOnlyDir = $this->makeReadOnlyDir();
-        $pidFile = $readOnlyDir . '/workerman.pid';
-        $this->configLoader->setWorkermanConfig(['pid_file' => $pidFile]);
-        $logger = new ServerManagerRecordingLogger();
-        $manager = $this->createManagerWithLogger($logger);
-
-        try {
-            $this->invokeWriteMasterFingerprint($manager, false);
-
-            $this->assertFileDoesNotExist($pidFile . '.fingerprint');
-            $this->assertSame([], glob($readOnlyDir . '/.*.tmp') ?: []);
-            $this->assertCount(1, $logger->records);
-            $this->assertSame('warning', $logger->records[0]['level']);
-            $this->assertStringContainsString(
-                'Failed to write master fingerprint; falling back to cmdline check',
-                $logger->records[0]['message'],
-            );
-        } finally {
-            chmod($readOnlyDir, 0700);
-        }
-    }
-
-    private function createManagerWithLogger(ServerManagerRecordingLogger $logger): ServerManager
-    {
-        return new ServerManager(
-            $this->kernel,
-            $this->configLoader,
-            $this->processInspector,
-            $this->statusFileReader,
-            $logger,
-        );
-    }
-
-    private function invokeWriteMasterFingerprint(ServerManager $manager, bool $daemon): void
-    {
-        (new \ReflectionMethod($manager, 'writeMasterFingerprint'))->invoke($manager, $daemon);
-    }
-
-    private function makeReadOnlyDir(): string
-    {
-        if (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN') {
-            $this->markTestSkipped('Permission test requires POSIX');
-        }
-
-        if (\function_exists('posix_getuid') && \posix_getuid() === 0) {
-            $this->markTestSkipped('Permission test cannot work as root');
-        }
-
-        $dir = $this->tmpDir . '/read-only-' . \bin2hex(\random_bytes(4));
-        mkdir($dir, 0700, true);
-        chmod($dir, 0500);
-
-        if (is_writable($dir)) {
-            chmod($dir, 0700);
-            $this->markTestSkipped('Directory is still writable after chmod');
-        }
-
-        return $dir;
     }
 
     public function testIsRunningReturnsFalseWhenNoPidFile(): void
@@ -613,6 +529,40 @@ final class ServerManagerTest extends TestCase
 
         try {
             $this->expectException(ServerStopFailedException::class);
+            $this->manager->restart();
+        } finally {
+            $this->killChildBlocking($pid);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{mixed[], class-string<\Throwable>}>
+     */
+    public static function refusedRestartConfigs(): iterable
+    {
+        $server = ['name' => 'main', 'listen' => 'http+unix:///does/not/exist.sock'];
+
+        yield 'Unix socket' => [['servers' => [$server]], UnixSocketException::class];
+        yield 'log stream' => [['log_file' => 'php://stdout'], UnusableRuntimePathException::class];
+        yield 'send buffer' => [['max_send_buffer_size' => 1], \InvalidArgumentException::class];
+    }
+
+    /**
+     * @param mixed[] $config
+     * @param class-string<\Throwable> $type
+     */
+    #[DataProvider('refusedRestartConfigs')]
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testARefusedRestartKeepsTheExceptionType(array $config, string $type): void
+    {
+        $this->configLoader->setWorkermanConfig(['pid_file' => $this->pidFile] + $config);
+        $pid = $this->forkMasterLikeChild();
+        file_put_contents($this->pidFile, (string) $pid);
+
+        try {
+            $this->expectException($type);
+            $this->expectExceptionMessage('The running server was not stopped.');
             $this->manager->restart();
         } finally {
             $this->killChildBlocking($pid);
@@ -1363,20 +1313,5 @@ PHP;
         }
 
         @rmdir($path);
-    }
-}
-
-final class ServerManagerRecordingLogger extends \Psr\Log\AbstractLogger
-{
-    /** @var list<array{level: string, message: string, context: array<mixed>}> */
-    public array $records = [];
-
-    public function log($level, string|\Stringable $message, array $context = []): void
-    {
-        $this->records[] = [
-            'level' => (string) $level,
-            'message' => (string) $message,
-            'context' => $context,
-        ];
     }
 }

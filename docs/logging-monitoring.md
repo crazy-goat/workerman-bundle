@@ -44,6 +44,9 @@ Each line has the time, the process ID and the message (a warning at the start h
 In the foreground, the server writes the same lines to the console.
 In daemon mode (`start -d`), it writes only to the file.
 
+When `root` starts the server with a `user`, the workers must be able to write to the file.
+See [Root start and runtime files](security.md#root-start-and-runtime-files).
+
 The bundle requires Workerman 5.2 or newer.
 Workerman cuts the file by itself when it gets bigger than 10 MB.
 It keeps the second half.
@@ -260,6 +263,8 @@ php -r 'exit(@file_get_contents("http://127.0.0.1:8080/health", false, stream_co
 We saw the container turn `unhealthy` with `trusted_hosts` and the first command.
 With the `Host` header it was healthy.
 See [Trusted hosts](reverse-proxy.md#trusted-hosts).
+
+Do not use `status` as a fast check: with a busy process it takes the full `status_timeout`, so a shorter timeout of your script fails.
 
 A worker answers one request at a time.
 If all workers are busy, the check waits or fails.

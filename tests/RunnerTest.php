@@ -1083,7 +1083,7 @@ final class RunnerTest extends TestCase
         }
     }
 
-    public function testCreateWorkersResetsRestartStateOnStart(): void
+    public function testANewMasterResetsTheRestartStateAndCreateWorkersDoesNot(): void
     {
         $saved = $this->saveWorkerState();
         $command = Worker::$command;
@@ -1123,6 +1123,9 @@ final class RunnerTest extends TestCase
 
             $this->invokeRunnerMethod($runner, 'applyWorkermanConfig', $config);
             $this->invokeRunnerMethod($runner, 'createWorkers', $config, [], []);
+
+            $this->assertFileExists($stateFile);
+            (new \ReflectionMethod(MasterWorker::class, 'forgetStateOfTheOldServer'))->invoke(null);
 
             $this->assertFileDoesNotExist($stateFile);
             $this->assertFileDoesNotExist($temporaryFile);
@@ -1460,10 +1463,11 @@ final class RunnerTest extends TestCase
 
     #[\PHPUnit\Framework\Attributes\TestWith(['start'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['restart'])]
-    public function testStartAndRestartForgetTheImmediateRuns(string $command): void
+    public function testANewMasterForgetsTheImmediateRuns(string $command): void
     {
         $saved = $this->saveWorkerState();
         $argv = $GLOBALS['argv'];
+        $pidFile = Worker::$pidFile;
         $dir = \sys_get_temp_dir() . '/workerman_runner_immediate_' . \bin2hex(\random_bytes(6));
         \mkdir($dir, 0700);
         $marker = $dir . '/workerman.task.0123.immediate';
@@ -1486,9 +1490,14 @@ final class RunnerTest extends TestCase
 
             $this->invokeRunnerMethod($runner, 'createWorkers', $config, [], []);
 
+            $this->assertFileExists($marker);
+            Worker::$pidFile = $config['pid_file'];
+            (new \ReflectionMethod(MasterWorker::class, 'forgetStateOfTheOldServer'))->invoke(null);
+
             $this->assertFileDoesNotExist($marker);
         } finally {
             $GLOBALS['argv'] = $argv;
+            Worker::$pidFile = $pidFile;
             @\unlink($marker);
             @\rmdir($dir);
             $this->restoreWorkerState($saved);
