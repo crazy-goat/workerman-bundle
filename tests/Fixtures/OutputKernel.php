@@ -89,6 +89,8 @@ final class OutputKernel extends Kernel
             'left-open' => $this->leaveBuffersOpen(),
             'closed-one' => $this->closeOneBufferTooMany(),
             'closed-all' => $this->closeAllBuffers(),
+            'closed-all-echo' => $this->echoAfterClosingAllBuffers(),
+            'fork' => $this->fork(),
             default => null,
         };
 
@@ -167,6 +169,22 @@ final class OutputKernel extends Kernel
         while (ob_get_level() > 0) {
             ob_end_clean();
         }
+    }
+
+    private function echoAfterClosingAllBuffers(): void
+    {
+        $this->closeAllBuffers();
+        echo 'after-close';
+    }
+
+    private function fork(): void
+    {
+        echo 'before-fork';
+        $child = pcntl_fork();
+        if ($child === 0) {
+            exit(0);
+        }
+        pcntl_waitpid($child, $status);
     }
 
     private function configureContainer(ContainerConfigurator $container): void

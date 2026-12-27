@@ -76,7 +76,7 @@ $response->headers->set('X-App', 'shop');
 $response->headers->setCookie(Cookie::create('theme', 'dark'));
 ```
 
-- `echo` and `print` do not send data to the client. The server writes the text to `log_file` (see [output of the application](http-server.md#output-of-the-application)). Inside the callback of a `StreamedResponse`, `echo` works.
+- `echo` and `print` do not send data to the client. The server logs the text (see [output of the application](http-server.md#output-of-the-application)). Inside the callback of a `StreamedResponse`, `echo` works.
 - `header()`, `setcookie()` and `http_response_code()` do not change the response.
 - A warning that PHP prints is output too. Set `display_errors = 0` in the CLI `php.ini` in production.
 - Text that goes to the standard output in spite of this makes PHP say that the headers are sent. See [the limits](http-server.md#limits).

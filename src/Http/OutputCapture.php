@@ -12,13 +12,17 @@ use Workerman\Worker;
  */
 final class OutputCapture
 {
-    private const BUFFERS = 2;
+    private const BUFFERS_WITH_ONE_SPARE = 2;
 
     private const KEPT_BYTES = 65536;
 
     private const LINE_BYTES = 2000;
 
     private static string $serverName = '';
+
+    private static int $owner = 0;
+
+    private static bool $warned = false;
 
     private static bool $debug = false;
 
@@ -35,6 +39,7 @@ final class OutputCapture
     public static function start(string $serverName): void
     {
         self::$serverName = $serverName;
+        self::$owner = (int) getmypid();
         if (self::$open === 0) {
             self::$base = ob_get_level();
         }
@@ -52,15 +57,24 @@ final class OutputCapture
         self::$request = $request;
     }
 
-    public static function end(): void
+    public static function ready(): void
     {
         self::settle();
+        self::warnIfHeadersSent('a new worker can have the same fault, so this one stays');
+    }
+
+    public static function end(): bool
+    {
+        self::settle();
+        $replace = self::warnIfHeadersSent('the worker is replaced after this request');
         self::$request = null;
+
+        return $replace;
     }
 
     public static function report(): void
     {
-        if (self::$bytes === 0) {
+        if (self::$bytes === 0 || getmypid() !== self::$owner) {
             return;
         }
 
@@ -69,22 +83,30 @@ final class OutputCapture
         self::$text = '';
         self::$bytes = 0;
 
-        $during = self::$request instanceof Request
-            ? sprintf('during %s %s', self::printable(self::$request->method(), 16), self::printable(self::$request->path(), 200))
-            : 'outside a request';
-
-        Worker::log(sprintf(
-            '[WARN] Server "%s": %d bytes of application output %s were not sent to the client: %s%s',
+        $header = sprintf(
+            '[WARN] Server "%s": %d bytes of application output %s were not sent to the client:',
             self::$serverName,
             $bytes,
-            $during,
+            self::during(),
+        );
+
+        if (self::$debug && !Worker::$daemonize && \is_resource(Worker::$outputStream)) {
+            @fwrite(Worker::$outputStream, sprintf(
+                "%s\n%s%s\n",
+                $header,
+                $text,
+                $bytes > self::KEPT_BYTES ? ' [truncated]' : '',
+            ));
+
+            return;
+        }
+
+        Worker::log(sprintf(
+            '%s %s%s',
+            $header,
             self::printable($text, self::LINE_BYTES),
             $bytes > self::LINE_BYTES ? ' [truncated]' : '',
         ));
-
-        if (self::$debug && \is_resource(Worker::$outputStream)) {
-            @fwrite(Worker::$outputStream, $text . "\n");
-        }
     }
 
     public static function stop(): void
@@ -92,6 +114,33 @@ final class OutputCapture
         while (self::$open > 0 && @ob_end_clean()) {
         }
         self::$request = null;
+        self::$warned = false;
+    }
+
+    private static function during(): string
+    {
+        return self::$request instanceof Request
+            ? sprintf('during %s %s', self::printable(self::$request->method(), 16), self::printable(self::$request->path(), 200))
+            : 'outside a request';
+    }
+
+    private static function warnIfHeadersSent(string $action): bool
+    {
+        if (self::$warned || !headers_sent($file, $line) || getmypid() !== self::$owner) {
+            return false;
+        }
+
+        self::$warned = true;
+        Worker::log(sprintf(
+            '[WARN] Server "%s": output passed the buffers of the worker %s (%s:%d), so PHP says that the headers are sent. Native sessions and Early Hints do not work in this process; %s.',
+            self::$serverName,
+            self::during(),
+            self::printable($file, 200),
+            $line,
+            $action,
+        ));
+
+        return true;
     }
 
     private static function settle(): void
@@ -103,7 +152,7 @@ final class OutputCapture
     private static function restore(): void
     {
         $level = ob_get_level();
-        if ($level === self::$base + self::$open && self::$open === self::BUFFERS) {
+        if ($level === self::$base + self::$open && self::$open === self::BUFFERS_WITH_ONE_SPARE) {
             return;
         }
 
@@ -112,7 +161,7 @@ final class OutputCapture
         }
         self::$base = min(self::$base, $level);
 
-        while (self::$open < self::BUFFERS && ob_start(self::collect(...), 1)) {
+        while (self::$open < self::BUFFERS_WITH_ONE_SPARE && ob_start(self::collect(...), 1)) {
             ++self::$open;
         }
     }

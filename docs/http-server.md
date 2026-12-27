@@ -422,21 +422,31 @@ This includes `echo`, `print`, `var_dump()` and the warnings that PHP shows with
 The client does not get the text.
 Make each response with a `Response` object.
 
-The worker writes one `[WARN]` line to `log_file` for each request with output:
+The worker writes one `[WARN]` line for each request with output:
 
 ```
 [WARN] Server "web": 6 bytes of application output during GET /cart were not sent to the client: hello\n
 ```
 
-- The line has at most 2000 bytes of the text. Longer text has the mark `[truncated]`.
-- Control characters are escaped, so the text cannot add a line to the log.
-- The text can hold private data, for example from `var_dump()`. Protect the log file.
-- When the kernel runs in debug mode, the server also writes the text as it is to its terminal, or to `stdout_file` in daemon mode. It keeps at most 64 KiB.
+Where the text goes:
+
+| Start mode | Debug mode of the kernel | Result |
+|------------|--------------------------|--------|
+| Daemon | on or off | The line goes to `log_file`. |
+| Foreground | off | The line goes to `log_file` and to the terminal. |
+| Foreground | on | The terminal gets a header line and then the text as it is. `log_file` does not get the text. |
+
+- The line has at most 2000 bytes of the text. The text on the terminal in debug mode has at most 64 KiB. Longer text has the mark `[truncated]`.
+- Control characters in the line are escaped, so the text cannot add a line to the log.
+- The text can hold private data, for example from `var_dump()`. Protect the log file and the terminal output.
+- The line names the request that was running. This assumes one request at a time in each worker.
 
 The worker also catches the output of the start of the worker, of `kernel.terminate` listeners, of timers and of shutdown functions.
-The line for the output of a timer appears at the next request, or when the worker stops.
+The line for the output of a timer appears at the next request, or when the worker stops or reloads.
+A process that your code forks does not log output.
 The output of the callback of a `StreamedResponse` still goes to the client.
 The workers keep two output buffers open. So `ob_get_level()` is 2 higher than in a normal CLI script.
+The second buffer takes the output when your code closes one buffer too many.
 Buffers that your code leaves open are closed at the end of the request.
 
 Task and process workers do not catch output.
@@ -450,6 +460,11 @@ This can still happen in these cases:
 
 - Your code closes all output buffers, for example with `while (ob_get_level() > 0) { ob_end_clean(); }`, and then writes text.
 - The server process writes text with PHP output before it starts the workers.
+
+The worker writes one `[WARN]` line when it finds this state. The line names the file that wrote the text.
+In the first case, the server replaces the worker after the request, because only a new process can use sessions again.
+Code that does this in each request restarts a worker for each request. Remove such code.
+In the second case, the server does not replace the worker, because a new worker has the same fault.
 
 A write to `STDOUT`, `php://stdout` or `STDERR` and the output of a child process do not go through the PHP output.
 The worker does not catch them, and they do not change `headers_sent()`.

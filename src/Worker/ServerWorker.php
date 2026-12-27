@@ -238,7 +238,7 @@ final readonly class ServerWorker
             $worker->onMessage = $this->messageHandler(HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null, $accessLog));
             OutputCapture::debug($kernel->isDebug());
             WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
-            OutputCapture::end();
+            OutputCapture::ready();
 
             if ($limit instanceof ConnectionLimit) {
                 Timer::add(ConnectionLimit::RECHECK_INTERVAL, $limit->recheck(...));
@@ -266,7 +266,9 @@ final readonly class ServerWorker
             try {
                 $handler($connection, $request);
             } finally {
-                OutputCapture::end();
+                if (OutputCapture::end() && !Handover::isDraining()) {
+                    Utils::reload();
+                }
                 $request->resetHeaders();
             }
 

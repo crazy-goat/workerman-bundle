@@ -164,7 +164,7 @@ final readonly class ServerManager
         try {
             $pidFile = $this->getConfiguredPidFile();
             if (HandoverState::otherUsersCanChange($pidFile)) {
-                throw new ZeroDowntimeRestartException(sprintf('"--zero-downtime" is not possible: root runs the command, and another user can change the directory of the pid file "%s". Start the server as that user. For a server without scheduled tasks, you can also put "pid_file" into a directory that only root can change, for example /run/my-app/.', $pidFile));
+                throw new ZeroDowntimeRestartException(sprintf('"--zero-downtime" is not possible: root runs the command, and another user can change the directory of the pid file "%s". Start the server as that user, or put "pid_file" into a directory that only root can change, for example /run/my-app/.', $pidFile));
             }
 
             $pid = $this->getRunningMasterPid();
@@ -246,9 +246,8 @@ final readonly class ServerManager
     private function assertRuntimeFilesUsable(array $config): void
     {
         RootFile::configure($config['user'] ?? null, $config['group'] ?? null);
-        $projectDir = $this->createKernelFactory()->getProjectDir();
         foreach (['pid_file', 'log_file', 'stdout_file'] as $key) {
-            $path = PharHelper::resolveRuntimePath(\is_string($config[$key] ?? null) ? $config[$key] : '', $projectDir);
+            $path = \is_string($config[$key] ?? null) ? $config[$key] : '';
             if ($path !== '' && is_dir(\dirname($path))) {
                 RootFile::assertUsable($path);
             }
@@ -427,10 +426,9 @@ final readonly class ServerManager
 
     private function getMasterPid(): int
     {
-        $config = $this->configLoader->getWorkermanConfig();
-        $pidFile = $config['pid_file'] ?? '';
+        $pidFile = $this->getConfiguredPidFile();
 
-        if (!\is_string($pidFile) || $pidFile === '' || !is_file($pidFile)) {
+        if ($pidFile === '' || !is_file($pidFile)) {
             return 0;
         }
 

@@ -36,7 +36,9 @@ final class OutputCaptureE2ETest extends TestCase
 
         $this->assertSessionStarts();
         self::assertMatchesRegularExpression('~application output during GET /output were not sent to the client: .*' . preg_quote($text, '~') . '~', $this->log());
-        self::assertStringNotContainsString($text, $this->terminal());
+        $shown = array_values(preg_grep('~^(?!PHP Warning:).*' . preg_quote($text, '~') . '~', explode("\n", $this->terminal())) ?: []);
+        self::assertCount(1, $shown, $this->terminal());
+        self::assertStringContainsString('were not sent to the client: ', $shown[0]);
     }
 
     public function testSessionStartsAfterTheApplicationClosedAllBuffers(): void
@@ -50,7 +52,7 @@ final class OutputCaptureE2ETest extends TestCase
         self::assertStringContainsString('from-controller', $this->log());
     }
 
-    public function testSessionStartsAfterAnyQueryString(): void
+    public function testSessionStartsInTheEdgeCase(): void
     {
         $this->startOutputServer();
 
@@ -112,13 +114,60 @@ final class OutputCaptureE2ETest extends TestCase
         }
     }
 
-    public function testDebugModeAlsoWritesTheTextToTheTerminal(): void
+    public function testForegroundDebugModeShowsTheTextOnceOnTheTerminalOnly(): void
     {
         $this->startOutputServer(['WMB_PROBE_DEBUG' => '1']);
 
         $this->request('GET', '/output?kind=echo');
+        $this->assertSessionStarts();
 
-        self::assertTrue(Wait::until(fn(): bool => str_contains($this->terminal(), "from-controller\n"), 15), $this->terminal());
+        self::assertSame(1, substr_count($this->terminal(), 'from-controller'), $this->terminal());
+        self::assertStringContainsString("during GET /output were not sent to the client:\nfrom-controller\n", $this->terminal());
+        self::assertStringNotContainsString('from-controller', $this->log());
+    }
+
+    public function testWorkerIsReplacedWhenOutputPassesTheBuffers(): void
+    {
+        $this->startOutputServer();
+
+        $this->request('GET', '/output?kind=closed-all-echo');
+
+        self::assertTrue(Wait::until(fn(): bool => substr_count($this->log(), '"probed" started') === 2, 15), $this->log());
+        $this->assertSessionStarts();
+        self::assertSame(1, substr_count($this->log(), 'so PHP says that the headers are sent'), $this->log());
+    }
+
+    public function testForkedProcessDoesNotLogTheTextAgain(): void
+    {
+        $this->startOutputServer();
+
+        $this->request('GET', '/output?kind=fork');
+        $this->assertSessionStarts();
+
+        self::assertSame(1, substr_count($this->log(), 'before-fork'), $this->log());
+    }
+
+    public function testPendingTextIsLoggedWhenTheWorkerStops(): void
+    {
+        $this->startOutputServer(['WMB_PROBE_BOOT_OUTPUT' => '1']);
+        usleep(300_000);
+        self::assertStringNotContainsString('from-timer', $this->log());
+
+        $this->stopServer();
+
+        $this->assertLogged('from-timer');
+    }
+
+    public function testPendingTextIsLoggedAtAReload(): void
+    {
+        $this->startOutputServer(['WMB_PROBE_BOOT_OUTPUT' => '1']);
+        usleep(300_000);
+        self::assertStringNotContainsString('from-timer', $this->log());
+
+        self::assertNotNull($this->server);
+        posix_kill(proc_get_status($this->server)['pid'], \SIGUSR1);
+
+        $this->assertLogged('from-timer');
     }
 
     public function testStreamedResponseContainsOnlyItsOwnOutput(): void
@@ -184,8 +233,6 @@ final class OutputCaptureE2ETest extends TestCase
 
     private function terminal(): string
     {
-        $log = (string) file_get_contents($this->dir . '/server.log');
-
-        return (string) preg_replace('/^.*(application output|PHP Warning|pid:\d+).*$\n?/m', '', $log);
+        return (string) file_get_contents($this->dir . '/server.log');
     }
 }

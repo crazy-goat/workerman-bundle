@@ -484,9 +484,10 @@ readonly class Runner implements RunnerInterface
      */
     private function applyWorkermanConfig(#[\SensitiveParameter] array $config): void
     {
-        $pidFile = $this->resolveRuntimePath($config['pid_file']);
-        $logFile = $this->resolveRuntimePath($config['log_file']);
-        $stdoutFile = $this->resolveRuntimePath($config['stdout_file']);
+        $pidFile = $config['pid_file'];
+        $logFile = $config['log_file'];
+        $stdoutFile = $config['stdout_file'];
+        assert(is_string($pidFile) && is_string($logFile) && is_string($stdoutFile));
         if (LogFilePath::isStreamPath($logFile)) {
             throw new \RuntimeException(\sprintf(
                 'The "log_file" option cannot be a stream path "%s". Run the server in the foreground to send logs to stdout, or use a regular file.',
@@ -518,7 +519,7 @@ readonly class Runner implements RunnerInterface
         Worker::$logFile = $logFile;
         Worker::$stdoutFile = $stdoutFile;
         Worker::$stopTimeout = $stopTimeout;
-        Worker::$statusFile = (string) preg_replace('/\.pid$/', '.status', $pidFile);
+        Worker::$statusFile = StatusFileReader::pathFor($pidFile);
         $clearOpcache = Utils::clearOpcache(...);
         Worker::$onMasterReload = static function () use ($pidDir, $clearOpcache): void {
             RestartBackoff::reset($pidDir);
@@ -598,13 +599,33 @@ readonly class Runner implements RunnerInterface
     /**
      * @param mixed[] $config
      * @param mixed[] $schedulerConfig
+     */
+    private function prepareSchedulerDirectory(#[\SensitiveParameter] array $config, array $schedulerConfig, string $runtimeDir): void
+    {
+        if ($schedulerConfig === [] || !$this->isStartOrRestart()) {
+            return;
+        }
+
+        $user = $config['user'] ?? null;
+        $group = $config['group'] ?? null;
+        assert($user === null || is_string($user));
+        assert($group === null || is_string($group));
+        $unusable = SchedulerWorker::prepareRuntimeDirectory($runtimeDir, $user, $group);
+        if ($unusable !== null) {
+            $this->logStartupWarning(\sprintf('[WARN] Scheduled tasks cannot run: %s.', $unusable));
+        }
+    }
+
+    /**
+     * @param mixed[] $config
+     * @param mixed[] $schedulerConfig
      * @param mixed[] $processConfig
      * @param list<ConsumerConfig> $consumers
      */
     private function createWorkers(#[\SensitiveParameter] array $config, array $schedulerConfig, array $processConfig, array $consumers = []): void
     {
         assert(is_array($config['servers']));
-        $pidFile = $this->resolveRuntimePath((string) ($config['pid_file'] ?? ''));
+        $pidFile = (string) ($config['pid_file'] ?? '');
         $runtimeDir = $pidFile !== '' ? dirname($pidFile) : '';
         if (!$this->isSectionEnabled($config, 'scheduler', $schedulerConfig !== [])) {
             $schedulerConfig = [];
@@ -616,6 +637,7 @@ readonly class Runner implements RunnerInterface
             RestartBackoff::reset($runtimeDir);
             SchedulerWorker::forgetImmediateRuns($runtimeDir);
         }
+        $this->prepareSchedulerDirectory($config, $schedulerConfig, $runtimeDir);
         $restartConfig = $config['restart'] ?? [];
         assert(is_array($restartConfig));
         $needsBackoff = $consumers !== [] || (int) ($restartConfig['delay'] ?? 0) > 0;
@@ -765,10 +787,5 @@ readonly class Runner implements RunnerInterface
         }
 
         return $this->kernelFactory->getCacheDir();
-    }
-
-    private function resolveRuntimePath(string $path): string
-    {
-        return PharHelper::resolveRuntimePath($path, $this->kernelFactory->getProjectDir());
     }
 }
