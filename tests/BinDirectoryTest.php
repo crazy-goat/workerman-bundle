@@ -556,6 +556,39 @@ final class BinDirectoryTest extends TestCase
         $this->assertFileExists($outside . '/dev/protected.txt', 'refusing must delete nothing');
     }
 
+    public function testDockerTestRunsTheContainerWithAnInitProcess(): void
+    {
+        $sandbox = sys_get_temp_dir() . '/docker-test-' . bin2hex(random_bytes(6));
+        $this->sandboxes[] = $sandbox;
+        $binDir = $sandbox . '/fake-bin';
+        $argsLog = $sandbox . '/docker-args.log';
+        $this->assertTrue(mkdir($sandbox, 0o775, true));
+        $this->makeFakeDocker($binDir);
+
+        $output = [];
+        exec(
+            'cd ' . escapeshellarg($sandbox) . ' && PATH=' . escapeshellarg($binDir . ':' . getenv('PATH'))
+            . ' FAKE_DOCKER_ARGS_LOG=' . escapeshellarg($argsLog)
+            . ' bash ' . escapeshellarg($this->projectDir . '/bin/docker-test') . ' 2>&1',
+            $output,
+            $code,
+        );
+
+        $this->assertSame(0, $code, implode("\n", $output));
+        $this->assertContains('--init', $this->dockerArguments($argsLog));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function dockerArguments(string $argsLog): array
+    {
+        $args = file($argsLog, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        $this->assertIsArray($args, 'fake docker must record its arguments');
+
+        return $args;
+    }
+
     public function testDockerTestWorktreeHelpWorksWithoutDocker(): void
     {
         $sandbox = sys_get_temp_dir() . '/docker-wt test-' . bin2hex(random_bytes(6));

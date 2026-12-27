@@ -158,7 +158,7 @@ if git_common="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$WORK
   fi
 fi
 
-RUN_ARGS=(docker run --rm --name "wmb-${BASENAME}" \
+RUN_ARGS=(docker run --rm --init --name "wmb-${BASENAME}" \
   -v "${WORKTREE}":/app \
   -v "${VENDOR_VOL}":/app/vendor \
   -e WMB_PORT_HTTP -e WMB_PORT_SECOND -e WMB_PORT_THIRD)

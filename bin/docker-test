@@ -94,7 +94,7 @@ fi
 
 # --- run with the working tree bind-mounted and deps/artifacts in volumes ---
 echo "docker-test: running 'composer ${COMMAND}' in ${IMAGE}" >&2
-exec docker run --rm \
+exec docker run --rm --init \
   -v "$PWD":/app \
   -v "$VENDOR_VOL":/app/vendor \
   -v "$VAR_VOL":/app/var \

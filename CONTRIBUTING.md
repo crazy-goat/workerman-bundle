@@ -178,10 +178,13 @@ macOS and Windows Docker Desktop users can keep the default `1000/1000` —
 Docker Desktop's bind mounts do not honour UIDs, so the caveat does not apply.
 
 **Run the suite** (bind-mount the working tree; persist deps and artifacts in
-named volumes so they survive between runs):
+named volumes so they survive between runs). The full suite needs the working
+tree at `/app`. A run without this mount uses the old copy in the image, and
+that copy has no `.git/`. Keep `--init`: without it, a stopped test daemon
+stays as a zombie process and some tests fail or hang.
 
 ```bash
-docker run --rm -v "$PWD":/app -v wmb-vendor:/app/vendor -v wmb-var:/app/var \
+docker run --rm --init -v "$PWD":/app -v wmb-vendor:/app/vendor -v wmb-var:/app/var \
   workerman-bundle-test composer test
 ```
 
@@ -189,9 +192,9 @@ Coverage check runs the same way (lint needs `shellcheck` and `hadolint`, which 
 the image; run `bin/lint.sh` on the host):
 
 ```bash
-docker run --rm -v "$PWD":/app -v wmb-vendor:/app/vendor -v wmb-var:/app/var \
+docker run --rm --init -v "$PWD":/app -v wmb-vendor:/app/vendor -v wmb-var:/app/var \
   workerman-bundle-test composer test:coverage
-docker run --rm -v "$PWD":/app -v wmb-vendor:/app/vendor -v wmb-var:/app/var \
+docker run --rm --init -v "$PWD":/app -v wmb-vendor:/app/vendor -v wmb-var:/app/var \
   workerman-bundle-test composer coverage:check
 ```
 
