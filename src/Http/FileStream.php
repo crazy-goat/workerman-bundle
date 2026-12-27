@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Http;
 
+use CrazyGoat\WorkermanBundle\Handover\Handover;
 use Workerman\Connection\TcpConnection;
 use Workerman\Protocols\Http\Response;
 
@@ -36,7 +37,7 @@ final class FileStream
     {
         if ($connection->getStatus() !== TcpConnection::STATUS_ESTABLISHED
             || !$connection->context instanceof \stdClass
-            || ($connection->context->sentFile ?? false) !== true
+            || (($connection->context->sentFile ?? false) !== true && !Handover::isDraining())
         ) {
             $connection->close();
 
@@ -53,7 +54,7 @@ final class FileStream
         self::closeInStages($connection);
     }
 
-    private static function closeInStages(TcpConnection $connection): void
+    public static function closeInStages(TcpConnection $connection): void
     {
         $connection->end();
         $connection->resumeRecv();

@@ -168,6 +168,7 @@ final class ConnectionLimitE2ETest extends TestCase
             $queue[] = $client = $this->connect();
             $this->request($client);
         }
+        $this->startRequests($held);
         $this->command(['reload', '-g']);
         $this->closeOne($held);
         self::assertFalse($this->hasResponse($queue[0], self::QUIET), 'A stopping worker must not accept again');
@@ -179,6 +180,7 @@ final class ConnectionLimitE2ETest extends TestCase
 
         $held = $this->fill(self::MAX);
         $waiting = $this->assertNotAccepted();
+        $this->startRequests($held);
         $stop = $this->startCommand(['stop', '-g']);
         self::assertTrue(Wait::until(fn(): bool => \str_contains((string) \file_get_contents($this->dir . '/command.log'), 'gracefully stopping'), 15));
         self::assertFalse($this->hasResponse($waiting, self::QUIET), 'A stopping worker must not accept again');
@@ -193,6 +195,16 @@ final class ConnectionLimitE2ETest extends TestCase
         $this->command(['stop']);
         $this->assertStopped();
         \array_map(\fclose(...), [$waiting, ...$held]);
+    }
+
+    /**
+     * @param list<resource> $held
+     */
+    private function startRequests(array $held): void
+    {
+        foreach ($held as $client) {
+            \fwrite($client, "GET /pid HTTP/1.1\r\n");
+        }
     }
 
     /**

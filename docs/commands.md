@@ -144,8 +144,8 @@ If no server runs, `stop`, `reload`, `status` and `connections` print an error a
 
 `stop` and `restart` wait for the master process to end.
 The wait time is the `stop_timeout` setting plus 3 seconds.
-With `-g`, it is three times `stop_timeout` plus 3 seconds.
-With the default `stop_timeout` of 2, this is 5 seconds, or 9 seconds with `-g`.
+With `-g`, it is the `graceful_stop_timeout` setting plus 3 seconds.
+With the defaults, this is 5 seconds, or 33 seconds with `-g`.
 If the master process does not end in time, `stop` and `restart` print an error and exit with a failure code.
 See [Configuration](configuration.md#top-level-keys).
 

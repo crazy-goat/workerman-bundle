@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A large file is no longer cut when the client uses HTTP/1.0 or sends `Connection: close`, or when the worker drains. The server closes the connection after the last byte. A range of 2 MB or more no longer leaves the connection marked as busy (#1112)
 - A `204` or `304` response of the application no longer gets a `Content-Length: 0` and the default `Content-Type` (#1279)
 - `CompressionMiddleware` now finds an entity tag with a comma in `If-None-Match` (#1279)
+- A graceful stop or reload no longer waits for idle keep-alive connections. A busy client gets `Connection: close` and moves to another worker. See [UPGRADE.md](UPGRADE.md#a-graceful-stop-or-reload-closes-idle-connections) (#1267)
+- A reload with `reuse_port: true` on Linux now answers the connections that wait in the queue of the old worker, also for `max_requests` and the other reload strategies. See [UPGRADE.md](UPGRADE.md#a-reload-with-reuse_port-answers-the-queued-connections) (#1322)
 
 ### Security
 

@@ -138,6 +138,9 @@ With a number out of range, the server starts, but each worker fails at its star
 
 ### Connections at a reload
 
+With `reuse_port: true` on Linux, the worker first answers the connections that wait in its queue.
+See [`reuse_port`](http-server.md#reuse_port). This applies to every reload strategy.
+
 A `ttl` or `idle_ttl` reload closes connections as the `reload` command does.
 It closes idle keep-alive connections, and also a new connection that has not sent its request yet.
 That client gets no answer. A load balancer that opens connections before it needs them can then report an error.

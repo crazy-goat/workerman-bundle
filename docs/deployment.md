@@ -297,7 +297,7 @@ Then the command kills it and ends with exit code 1. The old server keeps runnin
 - A scheduled task that is still running goes on. Keep the same `pid_file` directory, so that its lock works.
 - A supervised process without `async` does not act on a graceful stop.
   With such a process, the old server ends only after `graceful_stop_timeout`.
-- A client with an open, idle keep-alive connection can also hold the old server until `keepalive_timeout` or `graceful_stop_timeout`.
+- The old server closes idle keep-alive connections, see [connections at a graceful stop or reload](#connections-at-a-graceful-stop-or-reload).
 
 ### The limit of this restart
 
@@ -542,6 +542,33 @@ With `SIGQUIT` or `graceful_sigterm`, use `graceful_stop_timeout` plus 3 seconds
 
 If the platform stops earlier, it sends `SIGKILL` and the requests are cut.
 [Issue 1156](https://github.com/crazy-goat/workerman-bundle/issues/1156) tracks a hung daemon start process after a direct signal.
+
+### Connections at a graceful stop or reload
+
+A graceful stop or reload (`stop -g`, `restart -g`, `reload -g`, `graceful_sigterm` or `restart -d --zero-downtime`) does not wait for an idle HTTP connection:
+
+- The server closes an idle keep-alive connection at once.
+- A new connection with no data gets 1 second to send its first request.
+- A running request, a streamed response, a file download and an upload that is in progress finish first.
+- A response that the worker makes while it stops has `Connection: close`. So a busy client moves to another worker.
+
+A client can send a request at the moment when the server closes its idle connection. It gets no answer.
+This is a normal risk of keep-alive. Clients and proxies send such a request again when it is safe.
+
+A `reload -g` replaces one worker at a time, and it has no time limit.
+`graceful_stop_timeout` does not limit it, so a long request is not cut.
+The reload waits for each worker until its requests and responses end.
+With idle connections only, one worker ends in less than 2 seconds.
+In a test with 16 workers, a `reload -g` took 10 seconds with 160 idle connections.
+It took 24 seconds with 160 new connections that sent nothing.
+These clients did not close their side. A client that closes it at once makes the reload faster.
+A client that stops sending or reading delays the reload until `connection_timeout` or `keepalive_timeout` closes it.
+Do not set these keys to `0` if you use `reload -g`.
+
+These rules apply to the HTTP servers of the bundle.
+For supervised processes, see [Supervisor](supervisor.md#stop-and-reload).
+
+A plain `stop` and `reload` do not wait in this way.
 
 ## Kubernetes
 

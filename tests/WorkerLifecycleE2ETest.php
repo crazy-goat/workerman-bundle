@@ -112,10 +112,11 @@ final class WorkerLifecycleE2ETest extends TestCase
         $connection = $this->connect();
         $first = $this->send($connection);
 
+        \fwrite($connection, "GET /pid HTTP/1.1\r\n");
         $this->pending = $this->open($command);
         self::assertTrue(Wait::until(fn(): bool => \in_array("shutdown $first", $this->events(), true), 10));
 
-        self::assertSame($first, $this->send($connection), 'The kernel boots again for a late request');
+        self::assertSame($first, $this->finish($connection, "Host: x\r\n\r\n"), 'The kernel boots again for a late request');
         self::assertCount(1, \array_keys($this->events(), "started lifecycle 0 $first", true));
         self::assertCount(1, \array_keys($this->events(), "built $first", true));
         \fclose($connection);
@@ -193,7 +194,15 @@ final class WorkerLifecycleE2ETest extends TestCase
      */
     private function send($connection): int
     {
-        \fwrite($connection, "GET /pid HTTP/1.1\r\nHost: x\r\n\r\n");
+        return $this->finish($connection, "GET /pid HTTP/1.1\r\nHost: x\r\n\r\n");
+    }
+
+    /**
+     * @param resource $connection
+     */
+    private function finish($connection, string $rest): int
+    {
+        \fwrite($connection, $rest);
         $response = '';
         while (\preg_match('/\r\n\r\n\d+$/', $response) !== 1) {
             $chunk = \fread($connection, 8192);

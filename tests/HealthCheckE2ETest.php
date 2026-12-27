@@ -97,18 +97,18 @@ final class HealthCheckE2ETest extends TestCase
     public function testItAnswers503WhileTheWorkerStops(): void
     {
         $this->start();
+        $witness = $this->connect();
+        $this->request('GET', '/_health', client: $witness);
         $client = $this->connect();
         self::assertStringStartsWith('HTTP/1.1 200 ', $this->request('GET', '/_health', client: $client)['head']);
+        \fwrite($client, "GET /_health HTTP/1.1\r\nHost: localhost\r\n");
         $server = $this->server;
         self::assertNotNull($server);
 
         \proc_terminate($server, \SIGQUIT);
-
-        $deadline = \time() + 20;
-        do {
-            \usleep(50_000);
-            $response = $this->request('GET', '/_health', client: $client);
-        } while (\str_starts_with($response['head'], 'HTTP/1.1 200 ') && \time() < $deadline);
+        self::assertSame('', \stream_get_contents($witness));
+        \fwrite($client, "\r\n");
+        $response = $this->read($client);
 
         self::assertStringStartsWith('HTTP/1.1 503 ', $response['head']);
         self::assertSame("Stopping\n", $response['body']);
