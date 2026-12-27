@@ -47,6 +47,12 @@ A supervised process that cannot boot now throws `WorkerStartException`, not the
 Its message names the class of that exception and hides passwords.
 See [Restart delay](docs/supervisor.md#restart-delay).
 
+### The front controller refuses `restart -d --zero-downtime`
+
+Before, `php public/index.php restart -d --zero-downtime` did a normal restart of a running server, with downtime.
+Now it prints one line on STDERR, exits with code 1 and does not change the server.
+Run `bin/console workerman:server restart -d --zero-downtime`, or remove the option.
+
 ---
 
 ## Upgrading to 0.37

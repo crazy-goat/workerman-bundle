@@ -152,8 +152,7 @@ The reason goes to STDERR and to `log_file`.
 An invalid configuration also gives a code other than 0.
 
 The `public/index.php` runtime has no restart without downtime.
-It refuses `restart --zero-downtime` without `-d`, and also when no server runs.
-With `-d` and a server that runs, it does a normal restart.
+It refuses `restart --zero-downtime` with exit code 1, and the running server does not change.
 
 With `-d`, the command waits until the master process has started the workers. Then it exits.
 After 30 seconds it stops to wait, and prints this message.

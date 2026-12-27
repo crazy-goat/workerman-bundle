@@ -248,13 +248,11 @@ class MasterWorker extends Worker
         $reason = match (true) {
             !\in_array('-d', $arguments, true) => '"--zero-downtime" needs "-d": both the old and the new server must run as daemons. The running server was not changed.',
             $pid <= 0 || !static::checkMasterIsAlive($pid) => '"--zero-downtime" needs a running server: use "start".',
-            default => null,
+            default => '"--zero-downtime" does not work through the front controller. Run "bin/console workerman:server restart -d --zero-downtime". The running server was not changed.',
         };
 
-        if ($reason !== null) {
-            \fwrite(\STDERR, $reason . "\n");
-            exit(1);
-        }
+        \fwrite(\STDERR, $reason . "\n");
+        exit(1);
     }
 
     protected static function daemonize(): void
