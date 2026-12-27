@@ -160,6 +160,8 @@ A removed file, a moved file and a moved directory give a reload too.
 Without it, the process looks at the files every `polling_interval` seconds.
 It finds a saved file by its new modification time.
 It finds a removed file, or a file that has an old time, when it compares two complete sweeps.
+So this reload comes after about `directory entries / max_files_per_tick` checks: with 10,000 files and the defaults, about 20 checks, or one minute.
+It does not look into a symbolic link to a directory, but `inotify` does.
 This can use much CPU and disk in a big project.
 Install `php-inotify` for a big project.
 Set `source_dir` and `file_pattern` to watch only the files that matter.

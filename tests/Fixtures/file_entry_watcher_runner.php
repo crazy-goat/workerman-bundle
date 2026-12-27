@@ -92,6 +92,12 @@ $steps = [
         rename($dir . '/package', $dir . '/src/package');
     }],
     'a directory moved out of a watched directory' => [true, static fn(): bool => rename($dir . '/src/package', $dir . '/package')],
+    'a directory without a matching file moved in' => [false, static function () use ($dir): void {
+        mkdir($dir . '/assets');
+        file_put_contents($dir . '/assets/notes.txt', 'x');
+        rename($dir . '/assets', $dir . '/src/assets');
+    }],
+    'a directory without a matching file moved out' => [false, static fn(): bool => rename($dir . '/src/assets', $dir . '/assets')],
     'removal of a watched directory' => [true, static function () use ($dir): void {
         array_map(unlink(...), glob($dir . '/src/*.php') ?: []);
         rmdir($dir . '/src');
