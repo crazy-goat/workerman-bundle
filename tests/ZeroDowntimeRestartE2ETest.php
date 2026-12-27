@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
+use CrazyGoat\WorkermanBundle\Runtime;
 use CrazyGoat\WorkermanBundle\Test\Fixtures\ZeroDowntimeTask;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\Group;
@@ -151,6 +152,23 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         $this->console('3', ['stop']);
         self::assertSame(0, $this->exitCode);
         self::assertFalse(Wait::until(fn(): bool => $this->body() !== null, 1));
+    }
+
+    public function testRestartWorksWithTheRuntimeOfTheBundleInTheEnvironment(): void
+    {
+        $this->requireLinux();
+        $this->console = __DIR__ . '/Fixtures/zero_downtime_runtime_console.php';
+        $env = ['APP_RUNTIME' => Runtime::class];
+        $this->startServer($env);
+        $first = $this->masterPid();
+
+        $output = $this->console('2', self::RESTART, $env);
+
+        self::assertSame(0, $this->exitCode, $output);
+        self::assertNotSame($first, $this->masterPid());
+        self::assertTrue(Wait::until(fn(): bool => $this->body() === '2', 10), $output);
+        $this->console('2', ['stop'], $env);
+        self::assertSame(0, $this->exitCode);
     }
 
     public function testAReleaseThatDoesNotGetReadyLeavesTheOldServer(): void

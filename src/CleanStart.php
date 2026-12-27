@@ -93,6 +93,9 @@ final class CleanStart
             [$factory, $arguments] = $runtime->getResolver($console(...))->resolve();
             $application = $factory(...$arguments);
         }
+        if ($application instanceof KernelFactory) {
+            $application = $application->otherApplication();
+        }
 
         if (!$application instanceof Application) {
             fwrite(\STDERR, "Workerman did not start: the console script returned no console application.\n");
