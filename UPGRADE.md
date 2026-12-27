@@ -216,6 +216,28 @@ The process ID does not change. A PHAR or binary file does not change.
 `restart --zero-downtime` still starts the new server from the console process.
 See [The server process after a start with `bin/console`](docs/development.md#the-server-process-after-a-start-with-binconsole).
 
+### An invalid listen host or port stops the start
+
+`start` and `restart` now stop with an error when `servers[].listen` has a wrong host or port:
+a port that is not a number, a port over 65535, no port, an empty host, `*` as the host, or an
+IPv6 address without brackets. Before, a text port such as `http://127.0.0.1:abc` bound a random
+port with no error, and the other values failed only when the server bound the socket.
+The error names the server and shows a correct example, and `restart` keeps the old server running.
+
+Fix the address in the config, for example `http://127.0.0.1:8080` or `http://[::1]:9000`.
+Port `0` (a free port), a trailing `/` and an IPv6 zone such as `http://[::1%lo0]:8080` work as
+before, and `http+unix://` addresses do not change. With `http://0.0.0.0:%env(PORT)%`, an empty
+`PORT` now gives this error instead of a bind failure.
+
+### A file of an X-Sendfile hand-off is not deleted
+
+This applies only when a proxy in front of the server sends the files and your application calls `BinaryFileResponse::trustXSendfileTypeHeader()`.
+Before, the server deleted a file with `deleteFileAfterSend()` before the proxy could read it.
+Now the file stays. The documentation of Symfony describes the same behaviour.
+
+**Migration:** delete these files yourself, for example with a scheduled task.
+The `x_sendfile` option does not change. There, the server sends the file itself and then deletes it.
+
 ---
 
 ## Upgrading to 0.37
@@ -1156,6 +1178,7 @@ WorkermanExceptionInterface
 │   ├── FileUploadValidationException
 │   ├── InvalidCacheWarmupTimeoutException
 │   ├── InvalidRunOverrideException
+│   ├── InvalidListenAddressException
 │   ├── InvalidMessengerConfigException
 │   └── InvalidEventLoopException
 ├── SchedulerException (extends \InvalidArgumentException)
