@@ -28,6 +28,19 @@ forward-looking view; past migrations live in the sections below.
 
 The changes about `.env` files and the cache of a build apply to a PHAR or BIN file only. Build the file again to get them.
 
+### With `ext-grpc`, each worker ends with `SIGKILL`
+
+This change applies only when the `grpc` extension is loaded.
+Before, a worker ended with `exit()`, and `grpc` could then hang or crash the process.
+Now the worker runs its `onWorkerStop` listeners, sends its open responses and runs its shutdown functions.
+Then it sends `SIGKILL` to itself.
+
+- Object destructors do not run in a worker. Move necessary work to a shutdown function or an `onWorkerStop` listener.
+- The master writes `exit with status 9` to the Workerman log for each worker that ends, also after a normal reload.
+  Change an alert that reads these lines.
+
+See [troubleshooting.md](docs/troubleshooting.md#grpc-extension-and-fork-safety).
+
 ### `.env` files next to a PHAR or BIN file are read
 
 Before, the file ignored a `.env` file in its runtime directory.
