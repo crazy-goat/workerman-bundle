@@ -44,6 +44,9 @@ Each line has the time, the process ID and the message (a warning at the start h
 In the foreground, the server writes the same lines to the console.
 In daemon mode (`start -d`), it writes only to the file.
 
+When `root` starts the server with a `user`, the workers must be able to write to the file.
+See [Root start and runtime files](security.md#root-start-and-runtime-files).
+
 The bundle requires Workerman 5.2 or newer.
 Workerman cuts the file by itself when it gets bigger than 10 MB.
 It keeps the second half.

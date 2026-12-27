@@ -53,9 +53,10 @@ final class RuntimeFilesKernel extends Kernel
         $container->extension('workerman', [
             'user' => getenv('WMB_FILES_USER') ?: null,
             'pid_file' => $this->filesDir . '/' . (getenv('WMB_FILES_PID') ?: 'workerman.pid'),
-            'log_file' => $this->filesDir . '/workerman.log',
+            'log_file' => (getenv('WMB_FILES_LOGS') ?: $this->filesDir) . '/workerman.log',
+            'log_file_max_size' => getenv('WMB_FILES_LOG_MAX') === false ? null : (int) getenv('WMB_FILES_LOG_MAX'),
             'stdout_file' => $this->filesDir . '/stdout.log',
-            'servers' => [['name' => 'files', 'listen' => 'http://127.0.0.1:' . getenv('WMB_FILES_PORT'), 'processes' => 1]],
+            'servers' => [['name' => 'files', 'listen' => 'http://127.0.0.1:' . getenv('WMB_FILES_PORT'), 'processes' => 1, 'reuse_port' => getenv('WMB_FILES_EXTRA') === 'reuse_port']],
         ]);
         $container->services()->set('logger', NullLogger::class);
         if (getenv('WMB_FILES_EXTRA') === 'task') {

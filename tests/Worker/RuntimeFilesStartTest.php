@@ -34,6 +34,10 @@ final class RuntimeFilesStartTest extends TestCase
 
     private string $extra = '';
 
+    private string $logs = '';
+
+    private ?int $logMax = null;
+
     public static function tearDownAfterClass(): void
     {
         if (self::$project !== '') {
@@ -54,6 +58,7 @@ final class RuntimeFilesStartTest extends TestCase
         mkdir($this->dir, 0755);
         chmod($this->dir, 0755);
         $this->run = $this->dir . '/run';
+        $this->logs = '';
 
         $probe = stream_socket_server('tcp://127.0.0.1:0');
         self::assertIsResource($probe);
@@ -260,6 +265,82 @@ final class RuntimeFilesStartTest extends TestCase
         self::assertTrue(Wait::until($expected, 30), $this->log());
     }
 
+    #[TestWith(['made by the bundle'])]
+    #[TestWith(['of root'])]
+    #[TestWith(['of root, with a log of an earlier start'])]
+    public function testWorkersOfARootStartWriteTheLogAlsoAfterItIsCut(string $layout): void
+    {
+        $this->needRoot();
+        $this->user = 'nobody';
+        $this->logMax = 2000;
+        $this->logs = $this->dir . '/var/log';
+        if ($layout !== 'made by the bundle') {
+            mkdir($this->logs, 0755, true);
+        }
+        if ($layout === 'of root, with a log of an earlier start') {
+            file_put_contents($this->logs . '/workerman.log', "EARLIER\n");
+            chmod($this->logs . '/workerman.log', 0600);
+        }
+        $log = $this->logs . '/workerman.log';
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+        $worker = $this->waitForAnotherWorker('');
+        $this->assertWorkerWrote($log, $worker);
+        self::assertStringContainsString('start in DAEMON mode', (string) file_get_contents($log));
+
+        for ($reload = 0; $reload < 15; ++$reload) {
+            $this->console(['reload']);
+            $worker = $this->waitForAnotherWorker($worker);
+            $this->assertWorkerWrote($log, $worker);
+        }
+
+        clearstatcache();
+        self::assertStringNotContainsString('start in DAEMON mode', (string) file_get_contents($log), 'The log was not cut.');
+        self::assertLessThan(4000, filesize($log));
+        self::assertSame(0, (int) fileperms($log) & 0002);
+        self::assertStringNotContainsString('Permission denied', (string) file_get_contents($this->run . '/stdout.log'));
+    }
+
+    public function testWorkersOfAZeroDowntimeRestartWriteTheLogOfARootStart(): void
+    {
+        $this->needRoot();
+        $this->user = 'nobody';
+        $this->extra = 'reuse_port';
+        $this->logs = $this->dir . '/var/log';
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+        $first = $this->waitForAnotherWorker('');
+
+        [$code, $output] = $this->console(['restart', '-d', '--zero-downtime']);
+        self::assertSame(0, $code, $output);
+
+        $this->assertWorkerWrote($this->logs . '/workerman.log', $this->waitForAnotherWorker($first));
+    }
+
+    public function testRootWarnsWhenTheWorkersCannotWriteTheLog(): void
+    {
+        $this->needRoot();
+        $this->user = 'nobody';
+        $this->logs = $this->dir . '/closed';
+        mkdir($this->logs, 0700);
+        file_put_contents($this->logs . '/workerman.log', '');
+
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+
+        clearstatcache();
+        self::assertSame(0700, fileperms($this->logs) & 07777);
+        self::assertStringContainsString('[WARN] The workers cannot write to "' . $this->logs . '/workerman.log"', (string) file_get_contents($this->logs . '/workerman.log'));
+    }
+
+    private function assertWorkerWrote(string $log, string $worker): void
+    {
+        self::assertTrue(
+            Wait::until(static fn(): bool => str_contains((string) @file_get_contents($log), ' pid:' . $worker . ' [Server] files "files" started'), 10),
+            @file_get_contents($log) . $this->log(),
+        );
+    }
+
     private function assertServerRuns(): void
     {
         [$code, $output] = $this->console(['start', '-d']);
@@ -329,7 +410,7 @@ final class RuntimeFilesStartTest extends TestCase
             [1 => ['file', $output, 'a'], 2 => ['file', $output, 'a']],
             $pipes,
             null,
-            [...getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_FILES_DIR' => $this->run, 'WMB_FILES_USER' => $this->user, 'WMB_FILES_PORT' => (string) $this->port, 'WMB_FILES_PID' => $this->pidFile, 'WMB_FILES_EXTRA' => $this->extra],
+            [...getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_FILES_DIR' => $this->run, 'WMB_FILES_USER' => $this->user, 'WMB_FILES_PORT' => (string) $this->port, 'WMB_FILES_PID' => $this->pidFile, 'WMB_FILES_EXTRA' => $this->extra, 'WMB_FILES_LOGS' => $this->logs, ...($this->logMax === null ? [] : ['WMB_FILES_LOG_MAX' => (string) $this->logMax])],
         );
         self::assertIsResource($process);
         $code = -1;

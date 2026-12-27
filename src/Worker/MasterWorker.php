@@ -110,7 +110,9 @@ class MasterWorker extends Worker
         }
 
         $written = self::onFile(static::$logFile, static function () use ($msg, $decorated): bool {
-            parent::log($msg, $decorated);
+            WorkerLogFile::write(static::$logFile, static function () use ($msg, $decorated): void {
+                parent::log($msg, $decorated);
+            });
 
             return true;
         });

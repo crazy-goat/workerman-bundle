@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The error messages of Messenger consumers and scheduled tasks in the Workerman log hide passwords (#1354)
 - Static files, error responses, health checks and responses of a middleware now have a `Date` header (#1281)
 - A scheduled task runs again after a change of `user` when an old task file of the earlier user stays. The scheduler removes the file, or writes one line that names it (#1337)
+- Workers now write to `log_file` when `root` starts the server with a `user`. A log directory that the server creates belongs to that user. In other cases the group of that user can write the file, and `start` warns when the workers still cannot write. See [security.md](docs/security.md#root-start-and-runtime-files) (#1261)
 
 ### Security
 
