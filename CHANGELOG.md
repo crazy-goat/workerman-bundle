@@ -45,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `start` and `restart` now stop when OpenSSL refuses the TLS certificate or key, for example a key that is too small. See [UPGRADE.md](UPGRADE.md#a-certificate-that-openssl-refuses-stops-the-start) (#1278)
 - **Breaking**: a `StreamedResponse` no longer sends output that the callback discards, and drops the unsent rest of the body when the callback throws. A cut is also reported when the callback then throws another error, and the logger no longer gets the exception object. See [UPGRADE.md](UPGRADE.md#a-streamedresponse-does-not-send-discarded-output) (#1246)
 - Buffered Sentry logs and metrics of a scheduled task, a supervised process and a Messenger consumer are no longer lost. The bundle now flushes Sentry, with a time limit of `stop_timeout`, before each process ends (#1309)
+- **Breaking**: a wrong host or port in `servers[].listen` now stops the start with an error that names the server. Before, a text port started the server on a random port. Port `0`, a `/` at the end and an IPv6 zone work as before. See [UPGRADE.md](UPGRADE.md#an-invalid-listen-host-or-port-stops-the-start) (#1271) (#1356)
+- **Breaking**: with the `X-Sendfile` or `X-Accel-Redirect` hand-off to a proxy, the server no longer deletes a `deleteFileAfterSend()` file. It deleted the file before the proxy could read it. See [UPGRADE.md](UPGRADE.md#a-file-of-an-x-sendfile-hand-off-is-not-deleted) (#1033)
+- The check of the static files root no longer reads the arguments of a factory as the root directory. `start` stopped with a wrong error for a `StaticFilesMiddleware` from a factory (#1245)
 
 ### Security
 
@@ -55,6 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The zero-downtime test waits until the slow request runs before it starts the restart (#1351)
 - `bin/check-upgrade-exceptions.php` no longer reads type names from the exception hierarchy tree (#1235)
 - A failed test of the runtime files no longer leaves a running server (#1339)
+- The timeout tests of `ServerWorkerTest` leave no open connection (#1239)
+- The file permission tests are skipped when PHPUnit runs as `root` (#1247)
 
 ## [0.37.0] - 2026-12-27
 

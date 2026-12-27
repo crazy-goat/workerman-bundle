@@ -124,7 +124,7 @@ workerman:
 | Key | Type | Default | What it does |
 |-----|------|---------|--------------|
 | `servers[].name` | string | required | The name of the server process. It must not be empty. |
-| `servers[].listen` | string or null | `null` | The listen address, for example `http://0.0.0.0:80`. It is required. Without it, the server does not start. The value starts with a scheme. Use `http://`, `https://` or `http+unix://` (HTTP on a [Unix socket](reverse-proxy.md#unix-socket), for example `http+unix:///run/app/app.sock`). The path of a Unix socket must be absolute. |
+| `servers[].listen` | string or null | `null` | The listen address, for example `http://0.0.0.0:80`. It is required. Without it, the server does not start. The value starts with a scheme. Use `http://`, `https://` or `http+unix://` (HTTP on a [Unix socket](reverse-proxy.md#unix-socket), for example `http+unix:///run/app/app.sock`). The path of a Unix socket must be absolute. For `http://` and `https://`, the host must not be empty or `*`, an IPv6 address needs brackets (for example `http://[::1]:9000`), and the port must be a number from 0 to 65535; port `0` binds a free port. A wrong host or port stops the start with an error that names the server. |
 | `servers[].socket_mode` | string or null | `null` | Only for `http+unix://`. `null` means `0660`. The file mode of the socket, as a string with an octal number. A client needs write permission to connect. |
 | `servers[].socket_user` | string, int or null | `null` | Only for `http+unix://`. The owner of the socket file. `null` means the `user` option when root starts the server, or else the user that starts the server. A different user needs root. |
 | `servers[].socket_group` | string, int or null | `null` | Only for `http+unix://`. The group of the socket file. `null` means the `group` option when root starts the server, or else the group that the system gives. Without root, use a group of the current user. |
@@ -606,6 +606,7 @@ There are two limits.
 The user that starts the server must be able to write the cache directory.
 If not, the new warmup stops with an error and does not keep the old values.
 So warm up as that user, see [deployment.md](deployment.md#deploy-script).
+If `PORT` is empty, `http://0.0.0.0:%env(PORT)%` stops the start with the invalid listen address error above.
 A `file:` placeholder reads the file again only when its path changes.
 If only the content changes, run `cache:clear` first.
 

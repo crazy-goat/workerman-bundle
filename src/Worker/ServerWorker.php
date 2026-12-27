@@ -136,6 +136,7 @@ final readonly class ServerWorker
         ?string $user,
         ?string $group,
     ): \CrazyGoat\WorkermanBundle\Worker\MasterWorker {
+        $scheme->assertValidAddress($listen, $serverConfig['name']);
         $listen = str_replace($scheme->value . '://', $scheme->workermanPrefix(), $listen);
 
         $context = SocketContext::fromServerConfig($scheme, $serverConfig, $user, $group);

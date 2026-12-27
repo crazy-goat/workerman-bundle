@@ -200,7 +200,7 @@ final readonly class BinaryFileResponseStrategy implements RequestMethodAwareRes
             return;
         }
 
-        if ($this->reflector->getDeleteFileAfterSend($response) !== true) {
+        if ($this->reflector->getDeleteFileAfterSend($response) !== true || $this->isHandOff($response)) {
             return;
         }
 
@@ -215,6 +215,11 @@ final readonly class BinaryFileResponseStrategy implements RequestMethodAwareRes
                 'error' => error_get_last()['message'] ?? 'Unknown error',
             ]);
         }
+    }
+
+    private function isHandOff(BinaryFileResponse $response): bool
+    {
+        return $response->headers->has('X-Sendfile') || $response->headers->has('X-Accel-Redirect');
     }
 
     private function scheduleFileCleanup(string $filePath, TcpConnection $connection): void
