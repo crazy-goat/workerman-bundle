@@ -16,6 +16,8 @@ final class UnixSocketWorker extends MasterWorker
 
     private ?string $boundFile = null;
 
+    private int $lockSeconds = self::LOCK_SECONDS;
+
     private readonly int $mode;
 
     private readonly string|int|null $owner;
@@ -90,6 +92,7 @@ final class UnixSocketWorker extends MasterWorker
     {
         if ($this->getMainSocket() !== null) {
             parent::listen($autoAccept);
+            $this->boundFile ??= $this->identify($this->path);
 
             return;
         }
@@ -124,12 +127,19 @@ final class UnixSocketWorker extends MasterWorker
 
     /**
      * @param \Closure(): void $action
+     * @throws UnixSocketException
      */
     private function whileDirectoryIsLocked(\Closure $action): void
     {
         $directory = @fopen(\dirname($this->path), 'r');
-        if ($directory !== false && !Wait::until(static fn(): bool => flock($directory, LOCK_EX | LOCK_NB), self::LOCK_SECONDS)) {
-            self::log(sprintf('[WARN] Another process holds a lock on the directory of the Unix socket "%s". The server does not wait longer.', $this->path));
+        if ($directory !== false && !Wait::until(static fn(): bool => flock($directory, LOCK_EX | LOCK_NB), $this->lockSeconds)) {
+            fclose($directory);
+
+            throw new UnixSocketException(sprintf(
+                'Cannot listen on "%s": another process holds a lock (flock) on the directory of the socket for %d seconds. Start the server again when no other server starts there.',
+                $this->path,
+                $this->lockSeconds,
+            ));
         }
 
         try {

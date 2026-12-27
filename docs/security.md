@@ -701,15 +701,17 @@ The server does not make these files world-writable, also not in daemon mode.
 It removes the write permission of other users from a file of an earlier start.
 When `root` starts the server with a `user`, the group of that user can write the status, stdout and log files.
 The workers add to these files.
-For the log file, the server changes the group and the mode only of a file that `root` owns.
+For the log file, the server changes the group and the mode only of a file of the user `root` and the group `root`.
 It does this at the start and after each line that `root` writes, so also after a cut.
+A file with another group stays as it is.
 
 At `start` and `restart`, the server also prepares the directory of `log_file`:
 
 - A missing directory that the server creates gets the `user` as its owner.
   When this directory also holds `pid_file`, the server only adds search (`x`) permission.
-- The server does not change a directory that exists.
-  The `user` needs search permission for it and for each of its parents.
+  The `user` can change and delete the log in a directory that the server gave to it.
+  If you need a log that the workers cannot change, create the directory as `root`, or send the log to another system.
+- For a directory that exists, the `user` needs search permission for it and for each of its parents.
   Without write permission, only `root` can cut the log, so the file can grow beyond `log_file_max_size`.
   Workers that run when `root` cuts the file can lose a line.
 

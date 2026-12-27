@@ -27,6 +27,7 @@ use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use CrazyGoat\WorkermanBundle\Worker\RootFile;
+use CrazyGoat\WorkermanBundle\Worker\WorkerLogFile;
 use CrazyGoat\WorkermanBundle\Worker\SslContext;
 use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
 use CrazyGoat\WorkermanBundle\Worker\WorkerAccount;
@@ -445,6 +446,7 @@ final readonly class ServerManager
 
         $line = \sprintf("[%s] [WARN] The master keeps the code of the console command, so a reload can keep old code, configuration and env values: %s. Restart the server after a change.\n", \date('Y-m-d H:i:s'), $reason);
         $this->configureRootFiles();
+        WorkerLogFile::prepare($logFile, \dirname($this->getConfiguredPidFile()));
         if (!is_dir(\dirname($logFile))) {
             @mkdir(\dirname($logFile), 0700, true);
         }

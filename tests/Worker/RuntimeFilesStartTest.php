@@ -382,6 +382,26 @@ final class RuntimeFilesStartTest extends TestCase
         self::assertTrue(Wait::until(static fn(): bool => !posix_kill($busy, 0), 10));
     }
 
+    public function testRootKeepsTheGroupAndTheModeOfALogOfAnotherGroup(): void
+    {
+        $this->needRoot();
+        $this->user = 'nobody';
+        $this->logs = $this->dir . '/var/log';
+        mkdir($this->logs, 0755, true);
+        $log = $this->logs . '/workerman.log';
+        file_put_contents($log, '');
+        chmod($log, 0640);
+        chgrp($log, 'daemon');
+
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+
+        clearstatcache();
+        self::assertSame($this->groupOf('daemon'), filegroup($log));
+        self::assertSame(0640, fileperms($log) & 07777);
+        self::assertStringContainsString('[WARN] The workers cannot write to "' . $log . '"', (string) file_get_contents($log));
+    }
+
     private function assertWorkerWrote(string $log, string $worker): void
     {
         self::assertTrue(

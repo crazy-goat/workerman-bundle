@@ -264,6 +264,8 @@ We saw the container turn `unhealthy` with `trusted_hosts` and the first command
 With the `Host` header it was healthy.
 See [Trusted hosts](reverse-proxy.md#trusted-hosts).
 
+Do not use `status` as a fast check: with a busy process it takes the full `status_timeout`, so a shorter timeout of your script fails.
+
 A worker answers one request at a time.
 If all workers are busy, the check waits or fails.
 That is a good sign that you need more `processes`.

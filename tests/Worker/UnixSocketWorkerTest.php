@@ -115,6 +115,39 @@ final class UnixSocketWorkerTest extends TestCase
         }
     }
 
+    public function testListenStopsWhenTheDirectoryStaysLocked(): void
+    {
+        $directory = \fopen($this->dir, 'r');
+        self::assertIsResource($directory);
+        self::assertTrue(\flock($directory, \LOCK_EX));
+        $worker = new UnixSocketWorker($this->dir . '/s', ['name' => 'web']);
+        (new \ReflectionProperty(UnixSocketWorker::class, 'lockSeconds'))->setValue($worker, 0);
+
+        try {
+            $worker->listen(false);
+            self::fail('The server listens without the lock');
+        } catch (UnixSocketException $e) {
+            self::assertStringContainsString('another process holds a lock', $e->getMessage());
+            self::assertFileDoesNotExist($this->dir . '/s');
+        } finally {
+            \fclose($directory);
+        }
+    }
+
+    public function testASecondListenKeepsTheSocketForTheRemovalAtStop(): void
+    {
+        $worker = new UnixSocketWorker($this->dir . '/s', ['name' => 'web']);
+        $socket = \stream_socket_server('unix://' . $this->dir . '/s');
+        self::assertIsResource($socket);
+        (new \ReflectionProperty(Worker::class, 'mainSocket'))->setValue($worker, $socket);
+        $worker->pauseAccept = true;
+
+        $worker->listen(false);
+        $worker->keepSocketOfAnotherServer();
+
+        self::assertSame('unix', $worker->transport);
+    }
+
     public function testSymlinkTargetIsNotTouchedWhenPermissionsAreApplied(): void
     {
         $victim = $this->dir . '/victim';

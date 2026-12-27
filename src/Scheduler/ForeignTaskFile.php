@@ -11,9 +11,8 @@ final class ForeignTaskFile
 {
     public static function remove(string $path): ?string
     {
-        clearstatcache(true, $path);
-        $entry = @lstat($path);
-        if ($entry === false || ($entry['mode'] & 0170000) !== 0100000 || $entry['uid'] === posix_getuid()) {
+        $entry = self::entry($path);
+        if ($entry === null || $entry['uid'] === posix_getuid()) {
             return null;
         }
 
@@ -23,6 +22,12 @@ final class ForeignTaskFile
         }
 
         try {
+            $held = fstat($handle);
+            $entry = self::entry($path);
+            if ($held === false || $entry === null || $held['ino'] !== $entry['ino'] || $held['dev'] !== $entry['dev']) {
+                return 'the file changed while the scheduler checked it: ' . $path;
+            }
+
             if (!flock($handle, LOCK_SH | LOCK_NB)) {
                 return 'a process of another user holds the lock of ' . $path;
             }
@@ -31,5 +36,16 @@ final class ForeignTaskFile
         } finally {
             fclose($handle);
         }
+    }
+
+    /**
+     * @return array<int|string, int>|null
+     */
+    private static function entry(string $path): ?array
+    {
+        clearstatcache(true, $path);
+        $entry = @lstat($path);
+
+        return $entry === false || ($entry['mode'] & 0170000) !== 0100000 ? null : $entry;
     }
 }

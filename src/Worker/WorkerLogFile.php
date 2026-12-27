@@ -62,11 +62,11 @@ final class WorkerLogFile
 
         clearstatcache(true, $path);
         $entry = @lstat($path);
-        if ($entry === false || ($entry['mode'] & 0170000) !== 0100000 || $entry['nlink'] !== 1 || $entry['uid'] !== 0) {
+        if ($entry === false || ($entry['mode'] & 0170000) !== 0100000 || $entry['nlink'] !== 1 || $entry['uid'] !== 0 || $entry['gid'] !== 0) {
             return;
         }
 
-        if (($entry['gid'] !== $account['gid'] || ($entry['mode'] & 0060) !== 0060) && @lchgrp($path, $account['gid'])) {
+        if (@lchgrp($path, $account['gid'])) {
             @chmod($path, $entry['mode'] & 0775 | 0060);
         }
     }
