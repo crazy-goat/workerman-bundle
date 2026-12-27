@@ -50,10 +50,19 @@ The new process keeps these items:
 - the standard input, output and error streams.
 
 A value from a `.env` file does not become a real environment variable.
+The new process reads the `.env` files again.
+The server removes the names in `SYMFONY_DOTENV_VARS` from the environment of the new process.
+If a parent process gives you this variable, a name in it must also be in your `.env` files. Otherwise the value is lost.
 
 The new process runs your console script again to create the kernel, but it does not run a console command.
 So the code of the script runs two times.
 The first process does not run its shutdown functions or its destructors.
+
+The server releases the `flock()` locks of the first process before it replaces it.
+The second run of the script takes these locks again, and the server holds them.
+Another process can take a lock in the short time between the two runs.
+The server does not release other locks, such as a semaphore or a database lock.
+Do not take such a lock in the console script, because the second run can then wait for it without an end.
 
 The `Kernel` class and the classes that the console script loads are in the main process.
 After you change one of them, stop the server and start it again.

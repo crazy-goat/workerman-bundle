@@ -8,7 +8,6 @@ use CrazyGoat\WorkermanBundle\Command\ServerAction;
 use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\WorkermanExceptionInterface;
-use CrazyGoat\WorkermanBundle\Util\LaunchState;
 use CrazyGoat\WorkermanBundle\Util\PhpOptions;
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
@@ -40,8 +39,8 @@ final class CleanStart
             return 'pcntl_exec() is disabled';
         }
 
-        $launch = LaunchState::get();
-        if (!$launch instanceof LaunchState || \PHP_SAPI !== 'cli') {
+        $argv = \is_array($_SERVER['argv'] ?? null) ? array_values(array_filter($_SERVER['argv'], \is_string(...))) : [];
+        if (\PHP_SAPI !== 'cli' || $argv === []) {
             return 'there is no PHP command line to run again';
         }
 
@@ -50,17 +49,17 @@ final class CleanStart
             return 'the console script does not use "vendor/autoload_runtime.php" of symfony/runtime';
         }
 
-        $options = PhpOptions::ofThisProcess($launch->argv);
+        $options = PhpOptions::ofThisProcess($argv);
         if ($options === null) {
             return 'the PHP options of the command line cannot be read';
         }
 
-        $state = json_encode($start + $script + ['argv' => $launch->argv]);
+        $state = json_encode($start + $script + ['argv' => $argv]);
         if ($state === false) {
             return 'the arguments of the command cannot be passed to a new process';
         }
 
-        return self::execute($launch, $options, $state);
+        return self::execute($options, $state);
     }
 
     /**
@@ -165,17 +164,38 @@ final class CleanStart
     /**
      * @param list<string> $options
      */
-    private static function execute(LaunchState $launch, array $options, string $state): string
+    private static function execute(array $options, string $state): string
     {
+        self::releaseFileLocks();
         while (ob_get_level() > 0 && @ob_end_flush()) {
         }
 
-        $directory = (string) getcwd();
-        chdir($launch->directory);
-        @pcntl_exec(\PHP_BINARY, [...$options, __DIR__ . '/clean_start.php'], [...$launch->environment, self::STATE => $state]);
-        $error = pcntl_strerror(pcntl_get_last_error());
-        chdir($directory);
+        @pcntl_exec(\PHP_BINARY, [...$options, __DIR__ . '/clean_start.php'], [...self::environment(), self::STATE => $state]);
 
-        return sprintf('pcntl_exec() failed: %s', $error);
+        return sprintf('pcntl_exec() failed: %s', pcntl_strerror(pcntl_get_last_error()));
+    }
+
+    private static function releaseFileLocks(): void
+    {
+        foreach (get_resources('stream') as $stream) {
+            if (!\in_array($stream, [\STDIN, \STDOUT, \STDERR], true)) {
+                @flock($stream, \LOCK_UN);
+            }
+        }
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function environment(): array
+    {
+        $environment = getenv();
+        if (!isset($environment['SYMFONY_DOTENV_VARS'])) {
+            return $environment;
+        }
+
+        $fromFiles = [...explode(',', $environment['SYMFONY_DOTENV_VARS']), 'SYMFONY_DOTENV_VARS', 'SYMFONY_DOTENV_PATH'];
+
+        return array_diff_key($environment, array_flip($fromFiles));
     }
 }

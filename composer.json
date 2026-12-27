@@ -84,10 +84,7 @@
     "autoload": {
         "psr-4": {
             "CrazyGoat\\WorkermanBundle\\": "src/"
-        },
-        "files": [
-            "src/launch_state.php"
-        ]
+        }
     },
     "autoload-dev": {
         "psr-4": {

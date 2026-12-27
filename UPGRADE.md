@@ -74,10 +74,10 @@ Before, the console process became the main process, and a reload could keep old
 Now `bin/console workerman:server start` and `restart` replace it with a new PHP process when debug is on.
 The process ID does not change. There is no change with debug off.
 
-- Your console script runs two times. Check code that must run only one time, for example code that takes a lock.
+- Your console script runs two times. Check code that must run only one time.
+- The server releases the `flock()` locks of the first run. Do not take another kind of lock in the script.
 - The first process does not run its shutdown functions or its destructors.
 
-Run `composer install` or `composer update` so that Composer writes the autoload files again.
 See [The server process after a start with `bin/console`](docs/development.md#the-server-process-after-a-start-with-binconsole).
 
 ### `.env` files next to a PHAR or BIN file are read

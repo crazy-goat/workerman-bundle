@@ -24,7 +24,7 @@ final class CleanStartE2ETest extends TestCase
         foreach (['src', 'config', 'var'] as $sub) {
             \mkdir($this->dir . '/' . $sub, 0700, true);
         }
-        \file_put_contents($this->dir . '/.env', "APP_ENV=dev\nWMB_VALUE=one\n");
+        \file_put_contents($this->dir . '/.env', "APP_ENV=dev\nWMB_VALUE=one\nWMB_REAL=file\n");
         $this->writeController('one');
         $this->writeServices('one');
         $this->cleanUpOnSignal();
@@ -88,6 +88,53 @@ final class CleanStartE2ETest extends TestCase
         [$exit, $output] = $this->console(['workerman:server', 'stop']);
         self::assertSame(0, $exit, $output);
         self::assertFileDoesNotExist($this->dir . '/var/workerman.pid');
+    }
+
+    public function testARealVariableStaysAndADotenvValueIsReadAgainWithUsePutenv(): void
+    {
+        $variables = ['WMB_CLEAN_PUTENV' => '1', 'WMB_REAL' => 'real', 'SHELL_VERBOSITY' => '1'];
+        [$exit, $output] = $this->console(['workerman:server', 'start', '-d'], [], $variables);
+
+        self::assertSame(0, $exit, $output);
+        $this->assertResponse(['env' => 'one', 'real' => 'real', 'verbosity' => '1'], $output);
+        $this->waitForLog('[FileMonitor] started', 1);
+
+        \usleep(1_100_000);
+        \file_put_contents($this->dir . '/.env.local', "WMB_VALUE=two\nWMB_REAL=local\n");
+        $this->assertResponse(['env' => 'two', 'real' => 'real', 'real_env' => 'two'], $output);
+    }
+
+    public function testTheEnvOptionOfTheCommandAppliesInTheCleanProcess(): void
+    {
+        \file_put_contents($this->dir . '/.env.test', "WMB_VALUE=from-test\n");
+
+        [$exit, $output] = $this->console(['workerman:server', 'start', '-d', '--env=test'], [], ['WMB_REAL' => 'real']);
+
+        self::assertSame(0, $exit, $output);
+        $this->assertResponse(['app_env' => 'test', 'env' => 'from-test', 'real' => 'real', 'real_env' => false, 'verbosity' => '0'], $output);
+        self::assertStringNotContainsString('[WARN] The master keeps', $this->log());
+    }
+
+    public function testADisabledPcntlExecStartsAsBeforeAndWritesAWarning(): void
+    {
+        [$exit, $output] = $this->console(['workerman:server', 'start', '-d'], ['-d', 'disable_functions=pcntl_exec']);
+
+        self::assertSame(0, $exit, $output);
+        $this->assertResponse(['code' => 'one'], $output);
+        self::assertStringContainsString('old code, configuration and env values: pcntl_exec() is disabled.', $this->log());
+    }
+
+    public function testTheSecondRunOfTheScriptTakesItsExclusiveLockAgain(): void
+    {
+        $file = $this->dir . '/var/console.lock';
+        [$exit, $output] = $this->console(['workerman:server', 'start', '-d'], [], ['WMB_CLEAN_LOCK' => $file]);
+
+        self::assertSame(0, $exit, $output);
+        $this->assertResponse(['code' => 'one'], $output);
+        $lock = \fopen($file, 'c');
+        self::assertIsResource($lock);
+        self::assertFalse(\flock($lock, \LOCK_EX | \LOCK_NB), 'The server holds the lock while it runs');
+        \fclose($lock);
     }
 
     public function testAForegroundStartKeepsTheProcessAndItsOptions(): void
@@ -192,6 +239,9 @@ final class CleanStartE2ETest extends TestCase
                         'env' => \$this->env,
                         'memory_limit' => ini_get('memory_limit'),
                         'real_env' => getenv('WMB_VALUE'),
+                        'real' => getenv('WMB_REAL'),
+                        'app_env' => \$_SERVER['APP_ENV'],
+                        'verbosity' => getenv('SHELL_VERBOSITY'),
                         'cwd' => getcwd(),
                         'state' => getenv('WORKERMAN_CLEAN_START'),
                         'start_file' => \$_SERVER['SCRIPT_FILENAME'],
