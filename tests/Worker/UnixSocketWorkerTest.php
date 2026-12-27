@@ -140,7 +140,7 @@ final class UnixSocketWorkerTest extends TestCase
         $socket = \stream_socket_server('unix://' . $this->dir . '/s');
         self::assertIsResource($socket);
         (new \ReflectionProperty(Worker::class, 'mainSocket'))->setValue($worker, $socket);
-        $worker->pauseAccept = true;
+        (new \ReflectionProperty(Worker::class, 'pauseAccept'))->setValue($worker, true);
 
         $worker->listen(false);
         $worker->keepSocketOfAnotherServer();
