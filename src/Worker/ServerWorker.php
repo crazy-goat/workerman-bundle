@@ -12,6 +12,7 @@ use CrazyGoat\WorkermanBundle\Http\EarlyHints;
 use CrazyGoat\WorkermanBundle\Http\HealthCheck;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
+use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
 use CrazyGoat\WorkermanBundle\KernelFactory;
@@ -212,6 +213,7 @@ final readonly class ServerWorker
     {
         return function (Worker $worker) use ($connectionTimeout, $kernelFactory, $keepaliveTimeout, $serverConfig, $limit): void {
             WorkerAccount::assertApplied($worker);
+            OutputCapture::start($serverConfig['name']);
             Http::requestClass(Request::class);
             EarlyHints::configure($serverConfig['early_hints'] ?? false);
 
@@ -261,7 +263,9 @@ final readonly class ServerWorker
         $handler = TimedReload::attach($kernel->getContainer(), $worker, $handler);
 
         $worker->onMessage = $this->messageHandler(HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null, $accessLog));
+        OutputCapture::debug($kernel->isDebug());
         WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
+        OutputCapture::ready();
     }
 
     /**
@@ -280,9 +284,13 @@ final readonly class ServerWorker
     private function messageHandler(callable $handler): \Closure
     {
         return function (TcpConnection $connection, Request $request) use ($handler): void {
+            OutputCapture::begin($request);
             try {
                 $handler($connection, $request);
             } finally {
+                if (OutputCapture::end() && !Handover::isDraining()) {
+                    Utils::reload();
+                }
                 $request->resetHeaders();
             }
 
@@ -361,7 +369,7 @@ final readonly class ServerWorker
             return;
         }
 
-        if ($connection->getStatus() === TcpConnection::STATUS_CLOSING) {
+        if ($connection->getStatus() === TcpConnection::STATUS_CLOSING || ($connection->context->closeAfterStream ?? false) === true) {
             self::sweepClosingConnection($connection, $connection->context, $now, $connectionTimeout, $keepaliveTimeout);
 
             return;

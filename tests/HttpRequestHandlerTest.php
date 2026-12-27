@@ -654,6 +654,59 @@ final class HttpRequestHandlerTest extends TestCase
         return $count;
     }
 
+    /**
+     * @return iterable<string, array{WorkermanResponse, ?string}>
+     */
+    public static function emptyStatusResponses(): iterable
+    {
+        yield '204' => [new WorkermanResponse(204), null];
+        yield '204 with a length' => [new WorkermanResponse(204, ['content-length' => '5'], 'hello'), null];
+        yield '304' => [new WorkermanResponse(304, ['ETag' => '"abc"'], 'hello'), null];
+        yield '304 with the length of the full response' => [new HeadResponse(304, [], 7), '7'];
+        yield '304 from the static files middleware' => [new NotModifiedResponse(['ETag' => '"abc"']), null];
+    }
+
+    #[DataProvider('emptyStatusResponses')]
+    public function testEmptyStatusHasNoDefaultContentHeaders(WorkermanResponse $response, ?string $length): void
+    {
+        $wire = $this->wireOf(static fn(): WorkermanResponse => $response);
+
+        self::assertStringEndsWith("\r\n\r\n", $wire);
+        self::assertStringNotContainsStringIgnoringCase('Content-Type', $wire);
+        self::assertSame($length === null ? 0 : 1, preg_match_all('/^content-length: (.*)\r$/mi', $wire, $matches));
+        self::assertSame($length, $matches[1][0] ?? null);
+    }
+
+    public function testEmptyStatusKeepsTheContentTypeOfTheApplication(): void
+    {
+        $wire = $this->wireOf(static fn(): WorkermanResponse => new WorkermanResponse(304, ['Content-Type' => 'text/css']));
+
+        self::assertStringContainsString("\r\nContent-Type: text/css\r\n", $wire);
+        self::assertStringNotContainsString('Content-Length', $wire);
+    }
+
+    /**
+     * @param \Closure(): WorkermanResponse $respond
+     */
+    private function wireOf(\Closure $respond): string
+    {
+        $middleware = new class ($respond) implements MiddlewareInterface {
+            public function __construct(private readonly \Closure $respond)
+            {
+            }
+
+            public function __invoke(Request $request, callable $next): WorkermanResponse
+            {
+                return ($this->respond)();
+            }
+        };
+        $connection = new MockTcpConnection();
+        $this->handler->withMiddlewares($middleware);
+        ($this->handler)($connection, new Request(self::HTTP11));
+
+        return $connection->sentData[0];
+    }
+
     public function testDoTerminateCallsControllerTerminateIfNeeded(): void
     {
         $tempConn = new MockTcpConnection();

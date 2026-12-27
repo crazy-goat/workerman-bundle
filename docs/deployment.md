@@ -139,7 +139,9 @@ A `reload` does not read them again.
 In `prod` (debug is off), the server does not compare `workerman.yaml` with the cache file.
 If `var/cache/prod/workerman/config.cache.php` exists, the server loads it, even when you changed `workerman.yaml` after it was made.
 So after an in-place change of `workerman.yaml`, services or tags, run `bin/console cache:clear` as the runtime user (or remove `var/cache/prod`) before you restart.
-In debug mode, the server builds a stale cache again by itself.
+In debug mode, each `start` and `restart` builds the config cache again from the container.
+So a change in a config file, an imported file or an `#[AsTask]` or `#[AsProcess]` attribute applies at the next start.
+This costs one more kernel boot at start.
 A changed `%env()%` value in `workerman.yaml` is an exception (see [configuration.md](configuration.md#env-in-workermanyaml)).
 The server finds the new value at start and warms the cache again.
 So `PORT=8081 ... restart` works.
@@ -186,7 +188,7 @@ systemctl restart myapp
 ```
 
 Step 3 is the one that people forget: see the next section.
-The server also warms up the cache itself at start when the cache file is missing (in `prod`) or out of date (in debug mode).
+The server also warms up the cache itself at start when the cache file is missing. In debug mode, it does this at each `start` and `restart`.
 Then the user of the unit owns the cache, so this is safe, but the start takes longer.
 
 The unit above starts the server as `www-data`, so no process runs as `root`.
