@@ -226,6 +226,7 @@ class MasterWorker extends Worker
         }
 
         self::refuseRestartWithoutDowntime();
+        self::refuseCommandWithoutServer();
 
         if (self::isStartCommand()) {
             \register_shutdown_function(static function (): void {
@@ -268,6 +269,21 @@ class MasterWorker extends Worker
         }
 
         return '';
+    }
+
+    private static function refuseCommandWithoutServer(): void
+    {
+        if (!self::controlsRunningServer()) {
+            return;
+        }
+
+        $pid = self::pidInFile();
+        if ($pid > 0 && static::checkMasterIsAlive($pid)) {
+            return;
+        }
+
+        static::log(\sprintf('Workerman[%s] not run', \basename(static::$startFile)));
+        exit(1);
     }
 
     private static function refuseRestartWithoutDowntime(): void

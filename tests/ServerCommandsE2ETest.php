@@ -147,6 +147,37 @@ final class ServerCommandsE2ETest extends TestCase
     /**
      * @return iterable<string, array{string, list<string>}>
      */
+    public static function commandsWithoutServer(): iterable
+    {
+        foreach (['stop', 'reload', 'status', 'connections'] as $action) {
+            yield $action . ' through the console' => [self::CONSOLE, ['workerman:server', $action]];
+            yield $action . ' through the front controller' => [self::APP, [$action]];
+        }
+    }
+
+    /**
+     * @see https://github.com/crazy-goat/workerman-bundle/issues/1369
+     * @param list<string> $arguments
+     */
+    #[DataProvider('commandsWithoutServer')]
+    public function testACommandWithoutAServerExitsWithCodeOne(string $script, array $arguments): void
+    {
+        foreach ([null, '999999999'] as $stalePid) {
+            if ($stalePid !== null) {
+                \file_put_contents($this->dir . '/workerman.pid', $stalePid);
+            }
+
+            [$code, $output, $errors] = $this->runScript($script, $arguments);
+
+            self::assertSame(1, $code, $output . $errors);
+            self::assertMatchesRegularExpression('/not run/i', $output . $errors);
+        }
+        \unlink($this->dir . '/workerman.pid');
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     */
     public static function refusedCommands(): iterable
     {
         yield 'zero downtime through the front controller' => [self::APP, ['restart', '-d', '--zero-downtime']];
