@@ -146,6 +146,7 @@ The reason goes to STDERR and to `log_file`.
 | A [middleware](middlewares.md#the-check-of-the-middlewares) cannot be created | 1 from `bin/console`, 255 from `public/index.php` |
 | `start` when the server already runs | 1 |
 | `restart` cannot stop the old server | 1 |
+| The command cannot signal the master process, because another user runs it | 1 |
 | The server process ends before it is ready | 1 |
 | With `-d`, the server does not report its start within 30 seconds | 1 |
 

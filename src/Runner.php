@@ -16,7 +16,6 @@ use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
-use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\FileMonitorWorker;
@@ -80,6 +79,13 @@ readonly class Runner implements RunnerInterface
 
         $schedulerConfig = $configLoader->getSchedulerConfig();
         $processConfig = $configLoader->getProcessConfig();
+
+        $refusal = StartCheck::refusal($config);
+        if ($refusal !== null) {
+            \fwrite(\STDERR, $refusal . "\n");
+
+            return 1;
+        }
 
         if ($this->isStartOrRestart()) {
             WorkerAccount::assertUsable($config['user'] ?? null, $config['group'] ?? null);
@@ -501,12 +507,7 @@ readonly class Runner implements RunnerInterface
         $logFile = $config['log_file'];
         $stdoutFile = $config['stdout_file'];
         assert(is_string($pidFile) && is_string($logFile) && is_string($stdoutFile));
-        if (LogFilePath::isStreamPath($logFile)) {
-            throw new \RuntimeException(\sprintf(
-                'The "log_file" option cannot be a stream path "%s". Run the server in the foreground to send logs to stdout, or use a regular file.',
-                $logFile,
-            ));
-        }
+        StartCheck::assertLogFile($logFile);
         $stopTimeout = $config['stop_timeout'];
         $maxPackageSize = $config['max_package_size'];
         assert(is_int($stopTimeout));

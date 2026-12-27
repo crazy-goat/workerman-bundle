@@ -8,6 +8,7 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
+use CrazyGoat\WorkermanBundle\Exception\ServerPermissionException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 use CrazyGoat\WorkermanBundle\Exception\WorkermanExceptionInterface;
 use CrazyGoat\WorkermanBundle\Exception\ZeroDowntimeRestartException;
@@ -124,7 +125,7 @@ final class WorkermanCommand extends Command
                 ServerAction::STATUS => $this->handleOutput($io, $this->serverManager->getStatus(), 'No status data available.'),
                 ServerAction::CONNECTIONS => $this->handleOutput($io, $this->serverManager->getConnections(), 'No connection data available.'),
             };
-        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidEventLoopException | InvalidMiddlewareException | ZeroDowntimeRestartException $e) {
+        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidEventLoopException | InvalidMiddlewareException | ZeroDowntimeRestartException | ServerPermissionException $e) {
             ($startsWorkers ? $io->getErrorStyle() : $io)->error($e->getMessage());
 
             return Command::FAILURE;

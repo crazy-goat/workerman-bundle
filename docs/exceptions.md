@@ -65,6 +65,7 @@ See [Commands](commands.md) for the commands.
 |---|---|---|
 | `ServerAlreadyRunningException` | You run `start` and the server runs. | Use `restart` or `reload`, or `stop` the server first. |
 | `ServerNotRunningException` | A command needs a running server, for example `stop` or `reload`. The message says why the bundle found no server. | Start the server. If the message says that it cannot verify the master process, stop that process by hand. |
+| `ServerPermissionException` | A server command cannot signal the master process, or cannot read `pid_file`. | Run the command as the user that started the server. |
 | `ServerStopFailedException` | `stop` or `restart` could not stop the server in time. | Look for the processes and the log file. Stop the master process by hand if it hangs. |
 | `ZeroDowntimeRestartException` | `restart --zero-downtime` cannot run or fails. Also `start`, `stop`, `restart` and `reload` while such a restart runs. | Read the message. It says what to change. See [Deployment](deployment.md). |
 | `UnixSocketException` | An `http+unix://` server has a wrong option or cannot use the socket path. | Fix the path, the rights or the option that the message names. See [HTTP server](http-server.md). |

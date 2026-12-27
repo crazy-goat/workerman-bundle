@@ -226,7 +226,10 @@ class MasterWorker extends Worker
         return \in_array(self::commandWord(), ['start', 'restart'], true);
     }
 
-    private static function commandWord(): string
+    /**
+     * @internal
+     */
+    public static function commandWord(): string
     {
         foreach (static::getArgv() as $value) {
             if (\in_array($value, ['start', 'restart', 'stop', 'reload', 'status', 'connections'], true)) {

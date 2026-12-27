@@ -11,6 +11,7 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
+use CrazyGoat\WorkermanBundle\Exception\ServerPermissionException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
@@ -478,6 +479,10 @@ final readonly class ServerManager
     private function getMasterPid(): int
     {
         $pidFile = $this->getConfiguredPidFile();
+        $denial = MasterAccess::denial($pidFile);
+        if ($denial !== null) {
+            throw new ServerPermissionException($denial);
+        }
 
         if ($pidFile === '' || !is_file($pidFile)) {
             return 0;

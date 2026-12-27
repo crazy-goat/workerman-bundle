@@ -53,6 +53,14 @@ Before, `php public/index.php restart -d --zero-downtime` did a normal restart o
 Now it prints one line on STDERR, exits with code 1 and does not change the server.
 Run `bin/console workerman:server restart -d --zero-downtime`, or remove the option.
 
+### A command of another user says that the permission is missing
+
+When a user cannot signal the master process, each server command now exits with code 1.
+It prints `Permission denied` on STDERR or in the console error output.
+Before, `bin/console` said that the master process was not alive.
+Through `public/index.php`, `stop`, `reload`, `status` and `connections` could exit with code 0.
+`ServerManager` methods, `isRunning()` also, now throw `ServerPermissionException` in this case.
+
 ---
 
 ## Upgrading to 0.37
@@ -978,6 +986,7 @@ WorkermanExceptionInterface
 │   │   ├── UnixSocketException
 │   │   ├── ProxyProtocolException
 │   │   ├── ZeroDowntimeRestartException
+│   │   ├── ServerPermissionException
 │   │   └── WorkerStartException
 │   ├── KernelException
 │   │   ├── KernelCreationException
