@@ -870,11 +870,34 @@ final class RunnerTest extends TestCase
             ['serve_files' => false, 'root_dir' => '/does/not/exist/public'],
             ['serve_files' => true, 'root_dir' => 'phar:///does/not/exist.phar/public'],
             ['serve_files' => true, 'root_dir' => null],
-            ['serve_files' => true, 'root_dir' => '/'],
+            ['serve_files' => false, 'root_dir' => '/'],
             ['serve_files' => true, 'root_dir' => __DIR__ . '/'],
         ]]);
 
         $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function emptyStaticRootProvider(): iterable
+    {
+        yield 'empty root_dir' => [['servers' => [['serve_files' => true, 'root_dir' => '']]]];
+        yield 'slash root_dir' => [['servers' => [['serve_files' => true, 'root_dir' => '/']]]];
+        yield 'empty service root' => [['static_roots' => ['']]];
+        yield 'slash service root' => [['static_roots' => ['/']]];
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    #[DataProvider('emptyStaticRootProvider')]
+    public function testEmptyStaticRootStopsTheStart(array $config): void
+    {
+        $this->expectException(InvalidStaticRootException::class);
+        $this->expectExceptionMessage('must not be empty or "/"');
+
+        $this->checkStaticRootsOnStart($config);
     }
 
     public function testPharModeChecksARootOutsideOfTheArchive(): void

@@ -374,6 +374,14 @@ readonly class Runner implements RunnerInterface
      */
     private function checkStaticRoots(#[\SensitiveParameter] array $config): void
     {
+        $roots = \array_map(static fn(string $root): string => \rtrim($root, '/'), $this->staticRoots($config));
+        if ($this->isStartOrRestart() && \in_array('', $roots, true)) {
+            throw new InvalidStaticRootException(\sprintf(
+                'The root directory of the static files middleware must not be empty or "/". Check "root_dir" and "$rootDirectory".%s',
+                $this->kernelFactory->isDebug() ? '' : ' If you changed the path, run "cache:clear".',
+            ));
+        }
+
         $missing = $this->isStartOrRestart() ? MasterWorker::firstMissingPath($this->staticRoots($config)) : null;
         if ($missing !== null) {
             throw new InvalidStaticRootException(\sprintf(
@@ -424,7 +432,7 @@ readonly class Runner implements RunnerInterface
 
         return \array_values(\array_filter(
             $roots,
-            static fn(mixed $root): bool => \is_string($root) && $root !== '' && !\str_starts_with($root, 'phar://'),
+            static fn(mixed $root): bool => \is_string($root) && !\str_starts_with($root, 'phar://'),
         ));
     }
 
