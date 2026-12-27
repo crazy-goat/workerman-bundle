@@ -58,6 +58,11 @@ class MasterWorker extends Worker
         self::$gracefulStopTimeout = max(1, $timeout);
     }
 
+    public static function stopGracefully(): void
+    {
+        self::$gracefulStop = true;
+    }
+
     /**
      * @param list<string> $roots
      */

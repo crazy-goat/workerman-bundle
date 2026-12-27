@@ -89,10 +89,12 @@ final class OpenTelemetryE2ETest extends TestCase
 
         self::assertLessThan(20, \microtime(true) - $started, $this->log());
         self::assertSame([], $this->spans(''));
-        self::assertStringContainsString(":$worker] exit with status " . \SIGALRM, $this->log());
+        self::assertTrue(Wait::until(static fn(): bool => !\posix_kill($worker, 0), 5), $this->log());
+        self::assertDoesNotMatchRegularExpression('/:' . $worker . '\] exit with status (?!' . \SIGALRM . '\b)/', $this->log());
         $events = (string) \file_get_contents($this->dir . '/events');
         self::assertStringContainsString("listener $worker\n", $events);
         self::assertStringContainsString("shutdown $worker\n", $events);
+        self::assertStringContainsString("export $worker\n", $events);
         self::assertFileDoesNotExist($consumer, 'A healthy consumer resets its backoff before the send');
     }
 

@@ -106,6 +106,7 @@ final readonly class ServerWorker
 
         $worker->onClose = function (TcpConnection $connection) use ($limit): void {
             $connection->context = null;
+            WorkerDrain::releaseClosed($connection);
             $limit?->connectionClosed($connection);
         };
         $worker->onConnect = $this->connectHandler($serverConfig['body_size_cap'] ?? null, $limit, $proxyProtocol);
@@ -199,6 +200,7 @@ final readonly class ServerWorker
     {
         return function (Worker $worker) use ($serverConfig): void {
             $this->restartBackoff->forget($this->restartBackoffKey($serverConfig, $worker));
+            WorkerDrain::acceptQueuedBeforeReload($worker);
         };
     }
 
@@ -259,6 +261,7 @@ final readonly class ServerWorker
         $worker->onMessage = $this->messageHandler(HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null, $accessLog));
         OutputCapture::debug($kernel->isDebug());
         WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
+        WorkerDrain::attach($worker);
         OutputCapture::ready();
     }
 
