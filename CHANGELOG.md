@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A cron or date task no longer runs two times when its timer fires a little early (#1302)
 - A Messenger consumer that cannot save its restart state now waits 5 seconds after a failed run (#1354)
 - The error messages of Messenger consumers and scheduled tasks in the Workerman log hide passwords (#1354)
+- Static files, error responses, health checks and responses of a middleware now have a `Date` header (#1281)
 - `servers[].processes` and `servers[].body_size_cap` now accept an explicit `null`. It gives the default (#1269)
 - `StaticFilesMiddleware` now serves a pre-compressed file for `Accept-Encoding: *` (#1255)
 - `start` and `restart` now warn when a server ignores `local_cert`, `local_pk`, `socket_mode`, `socket_user` or `socket_group` because of its `listen` scheme (#1259)
