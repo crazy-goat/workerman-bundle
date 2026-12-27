@@ -76,7 +76,35 @@ final class RuntimeFilesStartTest extends TestCase
         if (is_file($this->run . '/' . $this->pidFile)) {
             $this->console(['stop']);
         }
+        $this->killServers();
         exec('rm -rf ' . escapeshellarg($this->dir));
+    }
+
+    private function killServers(): void
+    {
+        $script = preg_quote($this->project() . '/tests/Fixtures/runtime_files_app.php', '~');
+        $server = sprintf('~^(?:WorkerMan: master process +start_file=%s|\S*php\S* %1$s |WorkerMan: worker process .*127\.0\.0\.1:%d\b)~', $script, $this->port);
+        exec('ps -ww -A -o pgid=,command=', $processes);
+        foreach ($processes as $process) {
+            [$group, $command] = explode(' ', trim($process), 2) + [1 => ''];
+            if ((int) $group > 1 && (int) $group !== posix_getpgrp() && preg_match($server, ltrim($command)) === 1) {
+                posix_kill(-(int) $group, SIGKILL);
+            }
+        }
+    }
+
+    public function testCleanUpLeavesNoServerWhenThePidFileIsGone(): void
+    {
+        mkdir($this->run, 0700);
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+        $worker = (int) $this->waitForAnotherWorker('');
+        $master = (int) file_get_contents($this->run . '/workerman.pid');
+        unlink($this->run . '/workerman.pid');
+
+        $this->cleanUp();
+
+        self::assertTrue(Wait::until(static fn(): bool => !posix_kill($master, 0) && !posix_kill($worker, 0), 10));
     }
 
     public function testADaemonOfAnOrdinaryStartMakesNoWorldWritableFile(): void

@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking**: an empty static files root, or `/`, is now refused. An empty root served the files of the working directory. See [UPGRADE.md](UPGRADE.md#an-empty-static-files-root-or-is-refused) (#1242)
 
+### Internal
+
+- A failed test of the runtime files no longer leaves a running server (#1339)
+
 ## [0.37.0] - 2026-12-27
 
 ### Changed
