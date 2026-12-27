@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Http\Response\Strategy;
 
 use CrazyGoat\WorkermanBundle\Exception\StreamAbortedException;
+use CrazyGoat\WorkermanBundle\Http\ConnectionIntent;
 use CrazyGoat\WorkermanBundle\Http\Response\RequestMethodAwareResponseConverterStrategyInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -38,6 +39,8 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
             $connection->context->directStatus = $response->getStatusCode();
             $connection->context->directBytes = 0;
         }
+
+        $shouldClose = $shouldClose || ConnectionIntent::responseAsksToClose($headers);
 
         $headOnlyResponse = $this->convertBodylessOrHead($response, $headers, $connection, $protocolVersion, $requestMethod, $shouldClose);
         if ($headOnlyResponse instanceof \Workerman\Protocols\Http\Response) {
