@@ -504,6 +504,8 @@ The server sends a Symfony response in the way that fits its type.
   This happens with a `1xx`, `204` or `304` status.
   It also happens with the `X-Sendfile` or `X-Accel-Redirect` hand-off, where the server in front sends the file.
   The hand-off reply keeps the `Content-Length` of the file that `prepare()` set.
+  The server does not delete the file of a hand-off, also with `deleteFileAfterSend()`, because the server in front reads the file later.
+  Delete such files yourself, for example with a scheduled task.
 - A `204` or `304` response has no `Content-Length` and no default `Content-Type`.
   A `304` response keeps a `Content-Length` that the application sets after `prepare()`.
 - Each response has a `Date` header. The server adds it when the response has none.
@@ -550,7 +552,7 @@ The server removes `X-Sendfile` and `X-Accel-Redirect` from every response.
 Only the header that you set in `header` selects a file.
 
 A `BinaryFileResponse` always sends its own file. The server only removes the two headers from it.
-`deleteFileAfterSend()` works as usual.
+With the option on, `deleteFileAfterSend()` works as usual.
 
 Each worker resolves the `roots` when it starts.
 If a root is a symlink (for example `current` in a deployment), move the symlink and then run `reload`.

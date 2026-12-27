@@ -229,6 +229,15 @@ Port `0` (a free port), a trailing `/` and an IPv6 zone such as `http://[::1%lo0
 before, and `http+unix://` addresses do not change. With `http://0.0.0.0:%env(PORT)%`, an empty
 `PORT` now gives this error instead of a bind failure.
 
+### A file of an X-Sendfile hand-off is not deleted
+
+This applies only when a proxy in front of the server sends the files and your application calls `BinaryFileResponse::trustXSendfileTypeHeader()`.
+Before, the server deleted a file with `deleteFileAfterSend()` before the proxy could read it.
+Now the file stays. The documentation of Symfony describes the same behaviour.
+
+**Migration:** delete these files yourself, for example with a scheduled task.
+The `x_sendfile` option does not change. There, the server sends the file itself and then deletes it.
+
 ---
 
 ## Upgrading to 0.37
