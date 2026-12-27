@@ -500,6 +500,8 @@ The server sends a Symfony response in the way that fits its type.
   The hand-off reply keeps the `Content-Length` of the file that `prepare()` set.
 - A `204` or `304` response has no `Content-Length` and no default `Content-Type`.
   A `304` response keeps a `Content-Length` that the application sets after `prepare()`.
+- Each response has a `Date` header. The server adds it when the response has none.
+  The `400`, `413` and `431` answers that Workerman sends for a bad request have no `Date`.
 
 ### X-Sendfile and X-Accel-Redirect
 

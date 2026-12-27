@@ -75,7 +75,6 @@ final class OpenTelemetryKernel extends Kernel
             'pid_file' => $this->dir . '/workerman.pid',
             'log_file' => $this->dir . '/workerman.log',
             'stdout_file' => $this->dir . '/stdout.log',
-            'runtime_dir' => $this->dir,
             'stop_timeout' => 3,
             'servers' => [['name' => 'main', 'listen' => 'http+unix://' . $this->dir . '/app.sock', 'processes' => 1]],
             'messenger' => [['transports' => ['async']]],

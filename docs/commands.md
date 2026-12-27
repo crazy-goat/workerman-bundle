@@ -449,7 +449,7 @@ php -d phar.readonly=0 bin/console workerman:build:phar [options]
 | `-o`, `--output-dir=DIR` | `build.build_dir` | The output directory. |
 | `--filename=NAME` | `build.phar_filename` | The name of the PHAR file. |
 | `--kernel-class=CLASS` | `build.kernel_class` | The kernel class for the PHAR stub. |
-| `--include-tests` | off | Puts the `tests/` directory into the PHAR. Use it only for tests. |
+| `--include-tests` | off | Puts the `tests/` directory into the PHAR. The other paths that the build always excludes, such as `.env` and `var/`, stay out. Use it only for tests. |
 
 The defaults are config keys.
 See [Configuration](configuration.md#build).
