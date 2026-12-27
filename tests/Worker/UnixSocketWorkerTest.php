@@ -141,6 +141,7 @@ final class UnixSocketWorkerTest extends TestCase
         self::assertIsResource($socket);
         (new \ReflectionProperty(Worker::class, 'mainSocket'))->setValue($worker, $socket);
         (new \ReflectionProperty(Worker::class, 'pauseAccept'))->setValue($worker, true);
+        $worker->transport = 'unix';
 
         $worker->listen(false);
         $worker->keepSocketOfAnotherServer();
