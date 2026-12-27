@@ -295,6 +295,10 @@ final class StreamedBinaryFileResponseTest extends TestCase
 
     public function testFileNotReadableThrowsException(): void
     {
+        if (\function_exists('posix_getuid') && \posix_getuid() === 0) {
+            $this->markTestSkipped('Permission test cannot work as root');
+        }
+
         $testFile = $this->fixtureDir . '/unreadable.txt';
         file_put_contents($testFile, 'secret');
         chmod($testFile, 0000);

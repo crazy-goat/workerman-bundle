@@ -128,6 +128,7 @@ final class StartCheck
         $listen = \is_string($server['listen'] ?? null) ? $server['listen'] : '';
         $name = \is_string($server['name'] ?? null) ? $server['name'] : '';
         $scheme = ListenScheme::fromListen($listen);
+        $scheme->assertValidAddress($listen, $name);
 
         SocketContext::fromServerConfig($scheme, $server, $user, $group);
         ExecutionTimeLimit::fromConfig($server['max_execution_time'] ?? null, $name);

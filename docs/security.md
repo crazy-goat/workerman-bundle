@@ -377,7 +377,7 @@ So idle connections cannot use up a worker.
 
 While the server still sends a response, for example a big file to a slow client, the timeout does not count the total time. It counts the time in which the server could send no bytes. The server can send more bytes only when the operating system has free space in the socket buffer. A client that reads slowly can thus leave a long gap between two writes, although it reads without a pause.
 
-A connection that the server closed can still have data to send. If the server can send no bytes for one more timeout window, it destroys the connection. This frees the socket, the send buffer and the open file. If the applicable timeout is `0`, the other timeout sets the window. A very slow client can lose the end of a large response. A higher `keepalive_timeout` prevents this.
+A connection that the server closed can still have data to send. If the server can send no bytes for one more timeout window, it destroys the connection. This frees the socket, the send buffer and the open file. If the applicable timeout is `0`, the other timeout sets the window. If both timeouts are `0`, there is no sweeper, so this never happens. A client that stops reading can then hold the socket, the send buffer and the open file until the worker stops. Do not set both timeouts to `0` on a public server. A very slow client can lose the end of a large response. A higher `keepalive_timeout` prevents this.
 
 Default: `30` seconds. The same sweeper checks this timeout, not one timer for each connection.
 With `0`, the bundle never closes idle keep-alive connections.

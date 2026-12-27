@@ -673,6 +673,10 @@ final class BinaryFileResponseStrategyTest extends TestCase
 
     public function testConvertLogsWarningWhenUnlinkFails(): void
     {
+        if (\function_exists('posix_getuid') && \posix_getuid() === 0) {
+            $this->markTestSkipped('Permission test cannot work as root');
+        }
+
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects($this->once())
             ->method('warning')
@@ -1079,6 +1083,10 @@ final class BinaryFileResponseStrategyTest extends TestCase
 
     public function testHeadRequestDeleteFileAfterSendLogsWarningWhenUnlinkFails(): void
     {
+        if (\function_exists('posix_getuid') && \posix_getuid() === 0) {
+            $this->markTestSkipped('Permission test cannot work as root');
+        }
+
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects($this->once())
             ->method('warning')
@@ -1220,6 +1228,50 @@ final class BinaryFileResponseStrategyTest extends TestCase
 
         $wire = (string) $workermanResponse;
         $this->assertSame('', explode("\r\n\r\n", $wire, 2)[1] ?? '', 'a bodyless response must not emit a body');
+    }
+
+    #[DataProvider('handOffHeaderProvider')]
+    public function testHandOffKeepsADeleteFileAfterSendFile(string $header): void
+    {
+        $flag = new \ReflectionProperty(BinaryFileResponse::class, 'trustXSendfileTypeHeader');
+        $previous = $flag->getValue();
+        $tempFile = sys_get_temp_dir() . '/sendfile_delete_' . uniqid() . '.txt';
+        file_put_contents($tempFile, 'The front-end server reads me after the response!');
+
+        try {
+            BinaryFileResponse::trustXSendfileTypeHeader();
+            $binaryResponse = new BinaryFileResponse($tempFile, Response::HTTP_OK, ['Content-Type' => 'text/plain']);
+            $binaryResponse->deleteFileAfterSend(true);
+
+            $request = Request::create('/', Request::METHOD_GET);
+            $request->headers->set('X-Sendfile-Type', $header);
+            $request->headers->set('X-Accel-Mapping', \dirname((string) realpath($tempFile)) . '=/files');
+            $binaryResponse->prepare($request);
+            $this->assertTrue($binaryResponse->headers->has($header));
+
+            $workermanResponse = (new BinaryFileResponseStrategy())->convert($binaryResponse, [
+                'Content-Type' => ['text/plain'],
+                $header => (string) $binaryResponse->headers->get($header),
+            ], $this->connection, '1.1', 'GET');
+
+            $this->assertNull($workermanResponse->file);
+            $this->assertSame(200, $workermanResponse->getStatusCode());
+            $this->assertFileExists($tempFile);
+            $this->assertNull($this->connection->onBufferDrain);
+            $this->assertNull($this->connection->onClose);
+        } finally {
+            $flag->setValue(null, $previous);
+            @unlink($tempFile);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function handOffHeaderProvider(): iterable
+    {
+        yield 'X-Sendfile' => ['X-Sendfile'];
+        yield 'X-Accel-Redirect' => ['X-Accel-Redirect'];
     }
 
     public function testXSendfileResponseHandsTheFileOverWithoutSendingIt(): void
