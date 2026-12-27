@@ -240,11 +240,10 @@ Each worktree has its own `var/` (daemon PID file, config cache), so only the
 ports are shared. The helper resolves the same variables for the daemon, the
 wait script and every test client.
 
-Other ports use their own cache directory, `var/cache/ports-<ports>-<address-hash>`.
-So a change of the ports or of `WMB_LISTEN_ADDR` gives a fresh container.
-The default ports use `var/cache/<env>`. If you change only `WMB_LISTEN_ADDR`
-with the default ports, stop the daemon and remove `var/cache/<env>`.
-If not, the server still uses the old address from the cache.
+Other ports, or a set `WMB_LISTEN_ADDR`, use their own cache directory,
+`var/cache/ports-<ports>-<address-hash>`. So a change of the ports or of
+`WMB_LISTEN_ADDR` gives a fresh container. Without these variables, the tests
+use `var/cache/<env>`. Stop the daemon before you change the address.
 
 **In containers**, each run gets its own network namespace — its own loopback.
 `127.0.0.1:8888` in container A is a different stack from `127.0.0.1:8888` in
