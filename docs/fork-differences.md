@@ -39,7 +39,7 @@ The page lists the main differences, not all of them.
 ## Build, boot and safety
 
 - **Packaging.** `workerman:build:phar` and `workerman:build:bin` make a PHAR or a binary. In a PHAR, the file monitor is off. See [Build and packaging](build-packaging.md).
-- **Runtime directory.** `runtime_dir` and `WORKERMAN_RUNTIME_DIR` set where a PHAR or binary writes its files.
+- **Runtime directory.** `WORKERMAN_RUNTIME_DIR` sets where a PHAR or binary writes its files.
 - **Cache warmup.** The server warms the cache in a child process with a time limit. You set it with `cache_warmup_timeout` or `WORKERMAN_CACHE_WARMUP_TIMEOUT`. The child reports success with `SIGKILL` and failure with `SIGTERM`. Upstream waits with no limit and does not check the result.
 - **Config cache.** The bundle checks that all config sections exist before it writes the cache.
 - **TLS files.** The bundle checks the certificate and key paths. It rejects symlinks.

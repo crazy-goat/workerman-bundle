@@ -47,6 +47,14 @@ final class StartReport
         return trim((string) preg_replace('/\s+/', ' ', $text));
     }
 
+    public static function hidePasswordsInTrace(string $trace): string
+    {
+        return implode("\n", array_map(
+            static fn(string $line): string => (string) preg_replace("#'.*\\.\\.\\.'#", "'...'", self::hidePasswords($line)),
+            explode("\n", $trace),
+        ));
+    }
+
     /**
      * @param resource $channel
      */

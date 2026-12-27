@@ -264,13 +264,12 @@ final class ControlByteWorkerDosE2ETest extends TestCase
         $status = \proc_get_status($this->process);
         if ($status['running']) {
             $pid = $status['pid'];
-            @\posix_kill($pid, SIGTERM);
             $workerPidFile = $this->tempDir . '/worker.pid';
-            if (\is_file($workerPidFile)) {
-                $child = (int) \trim((string) \file_get_contents($workerPidFile));
-                if ($child > 0) {
-                    @\posix_kill($child, SIGTERM);
-                }
+            $child = \is_file($workerPidFile) ? (int) \trim((string) \file_get_contents($workerPidFile)) : 0;
+            $ownChild = WorkerProcess::isChildOf($child, $pid);
+            @\posix_kill($pid, SIGTERM);
+            if ($ownChild) {
+                @\posix_kill($child, SIGTERM);
             }
             $stopped = Wait::until(function (): bool {
                 $proc = $this->process;

@@ -7,12 +7,15 @@ namespace CrazyGoat\WorkermanBundle\Test;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Scheduler\SharedTaskLocks;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
+use CrazyGoat\WorkermanBundle\Scheduler\Trigger\CronExpressionTrigger;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\DateTimeTrigger;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\JitterTrigger;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\PeriodicalTrigger;
+use CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerInterface;
 use CrazyGoat\WorkermanBundle\Util\ServiceMethod;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use CrazyGoat\WorkermanBundle\Worker\SchedulerWorker;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\EventDispatcher\EventDispatcher;
@@ -228,6 +231,138 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
 
         $this->assertEqualsWithDelta((float) $planned->format('U.u') + 9.9, $until, 0.01);
         $this->assertNull((new \ReflectionMethod($worker, 'holdSharedLockUntil'))->invoke($worker, new DateTimeTrigger(new \DateTimeImmutable('-1 second')), 'once'));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, bool, float}>
+     */
+    public static function cronTimers(): iterable
+    {
+        yield 'fired a little early' => ['* * * * *', '11:59:59.999000', true, 60.001];
+        yield 'fired almost a minute early' => ['* * * * *', '11:59:01.500000', true, 118.5];
+        yield 'fired on time' => ['* * * * *', '12:00:00.000000', true, 60.0];
+        yield 'fired late skips the missed runs' => ['* * * * *', '12:05:30.000000', true, 30.0];
+        yield 'clock set back by an hour repeats the minutes' => ['* * * * *', '11:00:00.000000', true, 60.0];
+        yield 'run that did not start is tried again' => ['* * * * *', '11:59:59.999000', false, 0.001];
+    }
+
+    #[DataProvider('cronTimers')]
+    public function testTheNextCronRunIsCountedFromTheRunThatStarted(string $expression, string $firedAt, bool $started, float $expected): void
+    {
+        $delays = $this->scheduleAgain(new CronExpressionTrigger($expression), '2026-06-01 11:59:00.000000', '2026-06-01 ' . $firedAt, $started);
+
+        $this->assertCount(2, $delays);
+        $this->assertEqualsWithDelta($expected, $delays[1], 0.0001);
+    }
+
+    public function testAnEarlyTimerBehavesAsOnTimeAtTheEndOfDaylightSavingTime(): void
+    {
+        $previous = date_default_timezone_get();
+        date_default_timezone_set('Europe/Warsaw');
+
+        try {
+            $delays = $this->scheduleAgain(new CronExpressionTrigger('30 2 * * *'), '2026-10-25 00:00:00.000000+02:00', '2026-10-25 02:29:59.999000+02:00', true);
+        } finally {
+            date_default_timezone_set($previous);
+        }
+
+        $this->assertEqualsWithDelta(3600.001, $delays[1], 0.0001);
+    }
+
+    public function testAnEarlyTimerWithJitterGoesToTheNextPeriod(): void
+    {
+        $trigger = new JitterTrigger(new CronExpressionTrigger('* * * * *'), 5);
+
+        $delays = $this->scheduleAgain($trigger, '2026-06-01 11:59:00.000000', '2026-06-01 11:59:59.999000', true);
+
+        $this->assertGreaterThan(60.0, $delays[1]);
+        $this->assertLessThan(65.1, $delays[1]);
+    }
+
+    public function testADateRunThatStartedEarlyDoesNotRunAgain(): void
+    {
+        $trigger = new DateTimeTrigger('2026-06-01T12:00:00+00:00');
+
+        $delays = $this->scheduleAgain($trigger, '2026-06-01 11:59:00.000000+00:00', '2026-06-01 11:59:59.999000+00:00', true);
+
+        $this->assertCount(1, $delays);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function timeZones(): iterable
+    {
+        yield 'UTC' => ['UTC'];
+        yield 'not a whole hour from UTC' => ['Asia/Kathmandu'];
+    }
+
+    #[DataProvider('timeZones')]
+    public function testARestartAfterAnEarlyStartDoesNotRepeatTheRun(string $timeZone): void
+    {
+        $previous = date_default_timezone_get();
+        date_default_timezone_set($timeZone);
+
+        try {
+            $planned = $this->nextFullMinute();
+            $config = ['schedule' => '* * * * *'];
+            $service = new ServiceMethod('test.cron', '__invoke');
+            $worker = $this->worker();
+            (new \ReflectionProperty($worker, 'nextRunDates'))->setValue($worker, [$service->toString() => $planned]);
+            $loop = $this->createMock(EventInterface::class);
+            Worker::$globalEvent = $loop;
+            $this->invoke($worker, 'handleParent', new CronExpressionTrigger('* * * * *'), $service, 'task', $this->handler(static fn(): null => null));
+
+            $delays = $this->start('test.cron', $config);
+
+            $this->assertEqualsWithDelta($planned->getTimestamp() + 60 - microtime(true), $delays[0], 1.0);
+        } finally {
+            date_default_timezone_set($previous);
+        }
+    }
+
+    private function nextFullMinute(): \DateTimeImmutable
+    {
+        while (time() % 60 >= 55 || time() % 60 === 0) {
+            usleep(100_000);
+        }
+
+        return (new \DateTimeImmutable())->setTimestamp((intdiv(time(), 60) + 1) * 60);
+    }
+
+    public function testATaskThatFailsInItsChildHidesPasswordsInTheLog(): void
+    {
+        $locator = new ContainerBuilder();
+        $locator->register('test.cron', \stdClass::class)->setFactory([self::class, 'failToConnect'])->setArguments(['redis://app:topsecret@cache:6379'])->setPublic(true);
+        $handler = new TaskHandler($locator, new EventDispatcher());
+        $ignored = ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            $this->invoke($this->worker(), 'runCallback', new PeriodicalTrigger(3600), new ServiceMethod('test.cron', '__invoke'), 'task', $handler);
+            pcntl_waitpid(-1, $status);
+        } finally {
+            ini_set('zend.exception_ignore_args', (string) $ignored);
+        }
+
+        $this->assertStringContainsString('Cannot connect to redis://***@cache:6379', $this->log());
+        $this->assertStringContainsString("failToConnect('...')", $this->log());
+        $this->assertStringNotContainsString('topsec', $this->log());
+    }
+
+    public static function failToConnect(string $dsn): never
+    {
+        throw new \RuntimeException('Cannot connect to ' . $dsn);
+    }
+
+    public function testSharedLockOfAnEarlyCronRunIsHeldUntilTheRunAfterIt(): void
+    {
+        $planned = $this->nextFullMinute();
+        $worker = $this->worker();
+        (new \ReflectionProperty($worker, 'nextRunDates'))->setValue($worker, ['task' => $planned]);
+
+        $until = (new \ReflectionMethod($worker, 'holdSharedLockUntil'))->invoke($worker, new CronExpressionTrigger('* * * * *'), 'task');
+
+        $this->assertEqualsWithDelta($planned->getTimestamp() + 59.9, $until, 0.01);
     }
 
     public function testSharedLockIsRefreshedMoreOftenThanItExpires(): void
@@ -489,6 +624,30 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
         Worker::$globalEvent = $loop;
 
         $this->invoke($this->worker(), 'scheduleTasks', [$serviceId => $config], $this->handler(static fn(): null => null));
+
+        return $delays;
+    }
+
+    /**
+     * @return list<float>
+     */
+    private function scheduleAgain(TriggerInterface $trigger, string $plannedAt, string $firedAt, bool $started): array
+    {
+        $delays = [];
+        $loop = $this->createMock(EventInterface::class);
+        $loop->method('delay')->willReturnCallback(static function (float $delay) use (&$delays): int {
+            $delays[] = $delay;
+
+            return count($delays);
+        });
+        Worker::$globalEvent = $loop;
+        $zone = new \DateTimeZone(date_default_timezone_get());
+        $worker = $this->worker();
+        $service = new ServiceMethod('test.cron', '__invoke');
+        $handler = $this->handler(static fn(): null => null);
+
+        $this->invoke($worker, 'scheduleCallback', $trigger, $service, 'task', $handler, (new \DateTimeImmutable($plannedAt))->setTimezone($zone));
+        $this->invoke($worker, 'scheduleCallback', $trigger, $service, 'task', $handler, (new \DateTimeImmutable($firedAt))->setTimezone($zone), $started);
 
         return $delays;
     }

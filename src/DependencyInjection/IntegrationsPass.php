@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
-use CrazyGoat\WorkermanBundle\Event\WorkerStoppingEvent;
-use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
 use CrazyGoat\WorkermanBundle\Integration\SentryRequestScope;
+use CrazyGoat\WorkermanBundle\Integration\TelemetryFlusher;
 use CrazyGoat\WorkermanBundle\Middleware\DoctrineConnectionMiddleware;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -35,14 +34,20 @@ final readonly class IntegrationsPass implements CompilerPassInterface
             $this->addDoctrine($container, $config['doctrine']['check_interval']);
         }
 
-        if ($config['sentry'] && $container->has('sentry.client')) {
+        $sentry = $config['sentry'] && $container->has('sentry.client');
+        if ($sentry) {
             $this->addSentry($container);
         }
 
-        if ($config['opentelemetry'] && class_exists($this->openTelemetryClass)) {
+        $openTelemetry = $config['opentelemetry'] && class_exists($this->openTelemetryClass);
+        if ($sentry || $openTelemetry) {
             $container
-                ->register('workerman.opentelemetry', OpenTelemetryFlusher::class)
-                ->setArguments(['%workerman.stop_timeout%'])
+                ->register('workerman.telemetry', TelemetryFlusher::class)
+                ->setArguments([
+                    '%workerman.stop_timeout%',
+                    $sentry ? new Reference('workerman.sentry_request_scope') : null,
+                    $openTelemetry,
+                ])
                 ->setPublic(true);
         }
     }
@@ -68,8 +73,7 @@ final readonly class IntegrationsPass implements CompilerPassInterface
 
         $container
             ->register('workerman.sentry_request_scope', SentryRequestScope::class)
-            ->setArguments([new Reference($sentry, ContainerInterface::NULL_ON_INVALID_REFERENCE)])
-            ->addTag('kernel.event_listener', ['event' => WorkerStoppingEvent::class, 'method' => 'flush', 'priority' => -1024]);
+            ->setArguments([new Reference($sentry, ContainerInterface::NULL_ON_INVALID_REFERENCE)]);
 
         $container->getDefinition('workerman.http_request_handler')
             ->setArgument('$sentry', new Reference('workerman.sentry_request_scope'));

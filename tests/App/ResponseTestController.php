@@ -41,6 +41,9 @@ final class ResponseTestController extends AbstractController
             ? new BinaryFileResponse(__DIR__ . '/../Fixtures/test_download.txt', $status)
             : new Response('content', $status);
         $response->setEtag('abc');
+        if ($request->query->has('date')) {
+            $response->headers->set('Date', $request->query->getString('date'));
+        }
 
         return $response;
     }

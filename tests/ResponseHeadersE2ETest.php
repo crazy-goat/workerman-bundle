@@ -12,6 +12,8 @@ use PHPUnit\Framework\TestCase;
 #[Group('e2e')]
 final class ResponseHeadersE2ETest extends TestCase
 {
+    private const DATE = '/^Date: \w{3}, \d{2} \w{3} \d{4} [\d:]{8} GMT\r$/m';
+
     /**
      * @return iterable<string, array{string, int, bool, bool}>
      */
@@ -40,6 +42,7 @@ final class ResponseHeadersE2ETest extends TestCase
         self::assertStringNotContainsStringIgnoringCase('Content-Type:', $head);
         self::assertStringNotContainsStringIgnoringCase('Content-Length:', $head);
         self::assertStringContainsString("ETag: \"abc\"\r\n", $head);
+        self::assertSame(1, preg_match_all('/^date:/mi', $head));
 
         if ($close) {
             self::assertSame('', stream_get_contents($client));
@@ -50,6 +53,43 @@ final class ResponseHeadersE2ETest extends TestCase
 
         self::assertStringStartsWith('HTTP/1.1 200 ', $this->head($client, 'GET', '/response_test'));
         self::assertSame('hello from test controller', fread($client, 26));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, int}>
+     */
+    public static function staticResponses(): iterable
+    {
+        yield 'file' => ['/readme.txt', '', 200];
+        yield 'HEAD of a file' => ['/readme.txt', '', 200];
+        yield 'file that did not change' => ['/readme.txt', "If-None-Match: *\r\n", 304];
+        yield 'blocked file' => ['/date_probe.sql', '', 404];
+    }
+
+    #[DataProvider('staticResponses')]
+    public function testStaticResponseHasOneDateHeader(string $path, string $headers, int $status): void
+    {
+        $probe = __DIR__ . '/data/date_probe.sql';
+        file_put_contents($probe, 'x');
+
+        try {
+            $head = $this->head($this->connect(), $this->dataName() === 'HEAD of a file' ? 'HEAD' : 'GET', $path, $headers);
+        } finally {
+            unlink($probe);
+        }
+
+        self::assertStringStartsWith('HTTP/1.1 ' . $status . ' ', $head);
+        self::assertSame(1, preg_match_all(self::DATE, $head));
+    }
+
+    public function testDateOfTheApplicationIsKept(): void
+    {
+        $date = 'Thu, 01 Jan 1970 00:00:00 GMT';
+
+        $head = $this->head($this->connect(), 'GET', '/response_test_status?status=200&date=' . rawurlencode($date));
+
+        self::assertSame(1, preg_match_all('/^date:/mi', $head));
+        self::assertStringContainsString("\r\nDate: {$date}\r\n", $head);
     }
 
     /**

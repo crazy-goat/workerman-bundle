@@ -78,6 +78,12 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
      */
     public function __construct(string $rootDirectory, array $allowedExtensions = [], private bool $followSymlinks = false, array $precompressed = [])
     {
+        if (rtrim(trim($rootDirectory), '/') === '') {
+            throw new StaticFileMiddlewareException(
+                'The root directory of the static files middleware must not be empty or "/".',
+            );
+        }
+
         if ($this->isPharPath($rootDirectory)) {
             $this->rootRealPath = rtrim($rootDirectory, '\\/');
         } else {
@@ -194,7 +200,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         $qualities = AcceptEncoding::qualities($acceptEncoding);
 
         foreach ($this->precompressed as $encoding) {
-            if (($qualities[$encoding] ?? 0.0) <= 0.0) {
+            if (($qualities[$encoding] ?? $qualities['*'] ?? 0.0) <= 0.0) {
                 continue;
             }
             $variantPath = $filePath . self::PRECOMPRESSED_SUFFIXES[$encoding];
