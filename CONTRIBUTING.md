@@ -264,9 +264,10 @@ git directory read-only at its host path inside the container, so tests that
 shell out to `git ls-files` (`MarkdownLinkTest`, `LintScopeTest`) work. It also
 removes every `var/cache/<env>` (whole env, including the kernel container
 cache) before and after a run, so a container-written cache cannot poison the
-next host run. `var/cache` must be a real directory: the helper refuses a
-symlinked one, so cleanup cannot follow it outside the worktree; a symlinked
-`var/cache/<env>` is removed as a link and its target survives.
+next host run. `var` and `var/cache` must be real directories: the helper
+refuses a symlinked one and deletes nothing through it. A symlinked
+`var/cache/<env>` is removed as a link and its target survives. The path of the
+worktree and of the git directory must not contain `:`.
 
 Two rules keep parallel runs safe:
 
@@ -276,12 +277,13 @@ Two rules keep parallel runs safe:
   Each worktree's `var/` lives inside its own bind mount; do not add a shared
   var volume to a parallel run.
 - **One `vendor/` volume per worktree.** The helper derives
-  `wmb-vendor-<worktree-basename>` per checkout, so a branch that bumps
-  Symfony cannot corrupt another worktree's dependencies. Remove stale ones
-  with `docker volume rm wmb-vendor-<name>`.
+  `wmb-vendor-<worktree-basename>-<path-checksum>` per checkout, so a branch
+  that bumps Symfony cannot corrupt another worktree's dependencies. Find stale
+  ones with `docker volume ls` and remove them with `docker volume rm <name>`.
 
-Container names (`--name wmb-<worktree-basename>`) are likewise unique per
-worktree, so concurrent runs never fight over a name.
+Container names (`wmb-<worktree-basename>-<path-checksum>`) are likewise unique
+per worktree, also when two worktrees have the same basename. Characters that
+Docker does not accept in a basename become `-`.
 
 To `curl` a worktree's test server from the host for manual debugging, use
 the ephemeral publish flow: `bin/docker-test-worktree <path> --publish`

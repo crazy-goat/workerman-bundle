@@ -7,9 +7,9 @@
 # WMB_PORT_SECOND and WMB_PORT_THIRD) — no -p publishing and no code change
 # needed.
 #
-# Volume and container names are derived from the worktree basename, so
-# parallel runs stay isolated: vendor/ is per-worktree (branches may pin
-# different dependencies) and var/ is always the bind-mounted worktree's own
+# Volume and container names are derived from the worktree basename and a
+# checksum of its path, so parallel runs stay isolated: vendor/ is per-worktree
+# (branches may pin different dependencies) and var/ is always the bind-mounted worktree's own
 # directory — never share var/ or PID files across containers.
 #
 # See CONTRIBUTING.md ("Parallel test runs across git worktrees") and #676.
@@ -35,8 +35,10 @@ WMB_PORT_* values are forwarded into the container when set.
                  debugging from the host; no test suite is executed.
   --coverage     run 'composer test:coverage' instead of 'composer test'
 
-vendor/ lives in a per-worktree named volume (wmb-vendor-<basename>) so
-dependencies survive between runs; var/ stays in the worktree itself.
+vendor/ lives in a per-worktree named volume (wmb-vendor-<basename>-<checksum>)
+so dependencies survive between runs; var/ stays in the worktree itself.
+The container is named wmb-<basename>-<checksum>; characters that Docker does
+not accept in <basename> become '-'. Paths must not contain ':'.
 
 On Linux, build the image once with --build-arg APP_UID=\$(id -u)
 APP_GID=\$(id -g) (see bin/docker-test). macOS/Windows Docker Desktop users
@@ -81,8 +83,14 @@ done
 
 WORKTREE="$(cd "$WORKTREE" && pwd)" || die "cannot enter worktree: $WORKTREE"
 [[ -f "$WORKTREE/composer.json" ]] || die "not a composer project: $WORKTREE"
-BASENAME="$(basename "$WORKTREE")"
-VENDOR_VOL="wmb-vendor-${BASENAME}"
+WORKTREE_REAL="$(cd "$WORKTREE" && pwd -P)"
+# Docker splits a -v value at every ':'.
+[[ "$WORKTREE" != *:* ]] || die "worktree path must not contain ':': $WORKTREE"
+# The checksum keeps two checkouts with the same basename apart.
+SLUG="$(printf '%s' "$(basename "$WORKTREE_REAL")" | LC_ALL=C tr -c 'A-Za-z0-9_.-' '-')"
+PATH_CHECKSUM="$(printf '%s' "$WORKTREE_REAL" | cksum | cut -d' ' -f1)"
+NAME="wmb-${SLUG}-${PATH_CHECKSUM}"
+VENDOR_VOL="wmb-vendor-${SLUG}-${PATH_CHECKSUM}"
 
 PORT_HTTP="${WMB_PORT_HTTP:-8888}"
 PORT_SECOND="${WMB_PORT_SECOND:-9999}"
@@ -125,16 +133,20 @@ fi
 # Runner::warmUpCache() skips the warmers and the next boot fails with
 # "Configuration not available". Drop the whole env cache (it is generated
 # data, rebuilt on next start) before and after the run, including on failure.
-# A symlinked var/cache could point outside the worktree, so refuse it; inside
-# it, a symlinked env dir is removed as a link (no trailing slash) and its
-# target survives.
-if [[ -L "$WORKTREE/var/cache" ]]; then
-  die "refusing to clean symlinked var/cache: $WORKTREE/var/cache"
-fi
+# A symlinked var or var/cache could point outside the worktree, so refuse it,
+# also after the run; inside var/cache, a symlinked env dir is removed as a link
+# (no trailing slash) and its target survives.
 clean_config_cache() {
+  local dir
+  for dir in var var/cache; do
+    if [[ -L "$WORKTREE/$dir" ]]; then
+      echo "docker-test-worktree: refusing to clean symlinked $dir: $WORKTREE/$dir" >&2
+      return 1
+    fi
+  done
   rm -rf "$WORKTREE"/var/cache/* 2>/dev/null || true
 }
-clean_config_cache
+clean_config_cache || exit 1
 trap clean_config_cache EXIT
 
 # A linked worktree's `.git` is a file pointing at
@@ -145,7 +157,6 @@ trap clean_config_cache EXIT
 # The probe clears the caller's git env: an exported GIT_DIR/GIT_WORK_TREE or
 # GIT_COMMON_DIR would otherwise point it at another repository (or fail).
 COMMON_DIR=""
-WORKTREE_REAL="$(cd "$WORKTREE" && pwd -P)"
 if git_common="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$WORKTREE" rev-parse --git-common-dir 2>/dev/null)"; then
   if [[ "$git_common" != /* ]]; then
     git_common="$WORKTREE_REAL/$git_common"
@@ -153,12 +164,13 @@ if git_common="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$WORK
   if [[ -d "$git_common" ]]; then
     git_common="$(cd "$git_common" && pwd -P)"
     if [[ "$git_common" != "$WORKTREE_REAL" && "$git_common" != "$WORKTREE_REAL"/* ]]; then
+      [[ "$git_common" != *:* ]] || die "git common directory must not contain ':': $git_common"
       COMMON_DIR="$git_common"
     fi
   fi
 fi
 
-RUN_ARGS=(docker run --rm --init --name "wmb-${BASENAME}" \
+RUN_ARGS=(docker run --rm --init --name "$NAME" \
   -v "${WORKTREE}":/app \
   -v "${VENDOR_VOL}":/app/vendor \
   -e WMB_PORT_HTTP -e WMB_PORT_SECOND -e WMB_PORT_THIRD)
@@ -173,20 +185,27 @@ if [[ "$PUBLISH" == 1 ]]; then
     -p "127.0.0.1::${PORT_THIRD}"
     -e WMB_LISTEN_ADDR=0.0.0.0
     -d
-    "$IMAGE" sh -c 'if [ -L /app/var/cache ]; then echo "docker-test-worktree: refusing to clean symlinked /app/var/cache" >&2; exit 1; fi; rm -rf /app/var/cache/*; composer install --no-scripts --no-interaction && APP_RUNTIME=CrazyGoat\WorkermanBundle\Runtime php tests/App/index.php restart -d; exec tail -f /dev/null'
+    "$IMAGE" sh -c 'if [ -L /app/var ] || [ -L /app/var/cache ]; then echo "docker-test-worktree: refusing to clean symlinked /app/var or /app/var/cache" >&2; exit 1; fi; rm -rf /app/var/cache/*; composer install --no-scripts --no-interaction && APP_RUNTIME=CrazyGoat\WorkermanBundle\Runtime php tests/App/index.php restart -d; exec tail -f /dev/null'
   )
   # Install the stop-trap BEFORE the container exists: any early exit or
   # signal must remove the detached container, otherwise the name wmb-<base>
   # is blocked for the next run and the published ports leak.
+  BLOCKER=""
   cleanup() {
-    docker rm -f "wmb-${BASENAME}" >/dev/null 2>&1 || true
+    if [[ -n "$BLOCKER" ]]; then
+      # KILL: a TERM can get lost in the child before it runs tail.
+      kill -KILL "$BLOCKER" 2>/dev/null || true
+    fi
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
     clean_config_cache
   }
-  trap 'echo "docker-test-worktree: stopping wmb-${BASENAME}" >&2; cleanup' INT TERM EXIT
+  # INT and TERM only end the script; a trap that returns would let it go on.
+  trap 'exit 0' INT TERM
+  trap 'echo "docker-test-worktree: stopping ${NAME}" >&2; cleanup' EXIT
 
-  echo "docker-test-worktree: starting daemon in wmb-${BASENAME}" >&2
+  echo "docker-test-worktree: starting daemon in ${NAME}" >&2
   if ! "${RUN_ARGS[@]}"; then
-    die "failed to start container wmb-${BASENAME} (if another worktree with the same basename '${BASENAME}' is running or a stale container exists, remove it with: docker rm -f wmb-${BASENAME}; worktrees sharing a basename also share the ${VENDOR_VOL} volume)"
+    die "failed to start container ${NAME} (if this worktree already runs or a stale container exists, remove it with: docker rm -f ${NAME})"
   fi
 
   # Wait until the daemon listens on ALL THREE ports inside the container,
@@ -195,7 +214,7 @@ if [[ "$PUBLISH" == 1 ]]; then
   ready=0
   probe_output=""
   for _ in $(seq 1 30); do
-    if probe_output=$(docker exec "wmb-${BASENAME}" php -r '
+    if probe_output=$(docker exec "${NAME}" php -r '
 require "/app/vendor/autoload.php";
 $ports = CrazyGoat\WorkermanBundle\Test\App\TestPorts::all();
 $host = CrazyGoat\WorkermanBundle\Test\App\TestPorts::connectHost();
@@ -218,22 +237,23 @@ exit(0);' 2>&1); then
       echo "$probe_output" >&2
     fi
     echo "docker-test-worktree: daemon did not become ready within 30s; recent logs:" >&2
-    docker logs --tail 20 "wmb-${BASENAME}" 2>&1 | tr -d '\r' | sed 's/^/  /' >&2 || true
-    die "daemon failed to start in wmb-${BASENAME}; container removed (check vendor/ state of this worktree)"
+    docker logs --tail 20 "${NAME}" 2>&1 | tr -d '\r' | sed 's/^/  /' >&2 || true
+    die "daemon failed to start in ${NAME}; container removed (check vendor/ state of this worktree)"
   fi
 
-  echo "docker-test-worktree: published host ports for wmb-${BASENAME}:" >&2
-  docker port "wmb-${BASENAME}" >&2
+  echo "docker-test-worktree: published host ports for ${NAME}:" >&2
+  docker port "${NAME}" >&2
 
-  # Block until Ctrl-C; the trap stops and removes the daemon container.
+  # Block until Ctrl-C; the EXIT trap stops and removes the daemon container.
   # Run the blocker in the background so a plain `kill <pid>` (TERM or INT)
   # also reaches the trap — a foreground child would delay trap execution
-  # forever. `|| true` keeps INT-resumed wait from being treated as an error.
-  echo "docker-test-worktree: daemon running; curl the ports above, press Ctrl-C to stop" >&2
+  # forever.
   tail -f /dev/null &
-  wait $! || true
+  BLOCKER=$!
+  echo "docker-test-worktree: daemon running; curl the ports above, press Ctrl-C to stop" >&2
+  wait "$BLOCKER"
 else
-  echo "docker-test-worktree: running 'composer ${COMMAND}' in wmb-${BASENAME}" >&2
+  echo "docker-test-worktree: running 'composer ${COMMAND}' in ${NAME}" >&2
 
   set +e
   "${RUN_ARGS[@]}" "$IMAGE" sh -c "composer install --no-scripts --no-interaction && composer ${COMMAND}"
@@ -242,7 +262,7 @@ else
   if [[ $STATUS -ne 0 ]]; then
     echo "docker-test-worktree: 'composer ${COMMAND}' exited with status ${STATUS}." >&2
     if [[ $STATUS -eq 125 ]]; then
-      echo "docker-test-worktree: exit 125 means docker itself failed, commonly a name clash: another worktree with basename '${BASENAME}' has a container or stale state named wmb-${BASENAME} — inspect with: docker ps -a --filter name=wmb-${BASENAME}; worktrees sharing a basename also share the ${VENDOR_VOL} vendor volume" >&2
+      echo "docker-test-worktree: exit 125 means docker itself failed, commonly a name clash: this worktree already runs or a stale container is named ${NAME} — inspect with: docker ps -a --filter name=${NAME}" >&2
     fi
   fi
 
