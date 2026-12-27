@@ -23,6 +23,7 @@ final class RouteCacheCheck
             return;
         }
 
+        class_exists(ConfigCache::class);
         clearstatcache(true);
         $existing = $directory;
         while (!is_dir($existing) && $existing !== \dirname($existing)) {
