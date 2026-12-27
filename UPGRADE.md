@@ -26,7 +26,7 @@ forward-looking view; past migrations live in the sections below.
 
 ## Upgrading to 0.37
 
-The changes about `.env` files and the cache apply to a PHAR or BIN file only. Build the file again to get them.
+The changes about `.env` files and the cache of a build apply to a PHAR or BIN file only. Build the file again to get them.
 
 ### `.env` files next to a PHAR or BIN file are read
 
@@ -62,6 +62,22 @@ Now all commands use the runtime directory.
 
 Set the same value for the server and for each command, also during the upgrade.
 A command with a value that the server does not have does not find the server.
+
+### The config cache is in the cache directory of the kernel
+
+This change does not apply to a PHAR or BIN file.
+Before, `start` read the config cache from `<runtime dir>/var/cache/<environment>`.
+Now it reads it from `getCacheDir()` of your kernel, where the warm-up writes it.
+`APP_CACHE_DIR` stays the first choice.
+You see a difference only when your kernel overrides `getCacheDir()`, or when you set `WORKERMAN_RUNTIME_DIR`.
+You can delete an old `<runtime dir>/var/cache/<environment>/workerman` directory.
+
+### In debug mode, each start boots the kernel to build the config cache
+
+In debug mode, `start` and `restart` now build the config cache again each time, so they take longer.
+The user who starts the server must be able to write the cache directory.
+A kernel that cannot boot stops the start with an error.
+Before, the server could start with the old configuration.
 
 ### `exclude_patterns` that fail now stop the build
 

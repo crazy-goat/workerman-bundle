@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A large file is no longer cut when the client uses HTTP/1.0 or sends `Connection: close`, or when the worker drains. The server closes the connection after the last byte. A range of 2 MB or more no longer leaves the connection marked as busy (#1112)
 - A `204` or `304` response of the application no longer gets a `Content-Length: 0` and the default `Content-Type` (#1279)
 - `CompressionMiddleware` now finds an entity tag with a comma in `If-None-Match` (#1279)
+- The server now starts when the kernel overrides `getCacheDir()` and `APP_CACHE_DIR` is not set. The config cache is read from the cache directory of the kernel. See [UPGRADE.md](UPGRADE.md#the-config-cache-is-in-the-cache-directory-of-the-kernel) (#1264)
+- In debug mode, the first `start` after a change in a PHP config file, an imported file or an `#[AsTask]` attribute now uses the new configuration. See [UPGRADE.md](UPGRADE.md#in-debug-mode-each-start-boots-the-kernel-to-build-the-config-cache) (#1257)
+- In debug mode, a change of a task, a process or a Messenger transport outside `workerman.yaml` now applies at the next `start` (#1295)
 
 ### Security
 
