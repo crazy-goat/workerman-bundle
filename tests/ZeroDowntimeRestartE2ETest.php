@@ -218,7 +218,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         self::assertSame('2', $this->body());
     }
 
-    public function testTheNewServerTakesOverTheMetricsEndpoint(): void
+    public function testARestartWithMetricsAndTheHardLimit(): void
     {
         $this->requireLinux();
         $socket = \stream_socket_server('tcp://127.0.0.1:0');
@@ -226,15 +226,43 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         $name = (string) \stream_socket_get_name($socket, false);
         \fclose($socket);
         $port = \substr($name, (int) \strrpos($name, ':') + 1);
-        $metrics = ['WMB_ZDT_METRICS' => $port];
-        $this->startServer($metrics);
+        $env = ['WMB_ZDT_METRICS' => $port, 'WMB_ZDT_HARD_LIMIT' => '1'];
+        $this->startServer($env);
+        $previous = $this->masterPid();
+        $stuck = $this->sendStuck();
 
-        $output = $this->console('2', self::RESTART, $metrics);
+        $output = $this->console('2', self::RESTART, $env);
 
         self::assertSame(0, $this->exitCode, $output);
+        self::assertSame('', (string) \stream_get_contents($stuck));
+        self::assertTrue(Wait::until(fn(): bool => !$this->isAlive($previous), 10));
         self::assertSame('2', $this->body());
+        self::assertSame('', (string) \stream_get_contents($this->sendStuck()), 'The new master has the limit too');
+        self::assertSame(2, \substr_count((string) \file_get_contents($this->dir . '/workerman.log'), 'hard_execution_time of 1 s exceeded by GET /stuck;'));
         $context = \stream_context_create(['http' => ['timeout' => 5]]);
-        self::assertStringContainsString('workerman_requests_total{server="main",worker="0"}', (string) \file_get_contents("http://127.0.0.1:{$port}/metrics", false, $context));
+        self::assertTrue(Wait::until(static fn(): bool => \preg_match(
+            '/^workerman_worker_restarts_total\{[^}]+\} 1$/m',
+            (string) @\file_get_contents("http://127.0.0.1:{$port}/metrics", false, $context),
+        ) === 1, 10), 'The new server serves the metrics');
+    }
+
+    /**
+     * @return resource
+     */
+    private function sendStuck()
+    {
+        @\unlink($this->dir . '/stuck-running');
+        $stuck = \stream_socket_client('tcp://127.0.0.1:' . $this->port);
+        self::assertIsResource($stuck);
+        \stream_set_timeout($stuck, 15);
+        \fwrite($stuck, "GET /stuck HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        self::assertTrue(Wait::until(function (): bool {
+            \clearstatcache();
+
+            return \is_file($this->dir . '/stuck-running');
+        }, 20));
+
+        return $stuck;
     }
 
     public function testAStraySignalDoesNothing(): void

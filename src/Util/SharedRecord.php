@@ -20,12 +20,12 @@ final class SharedRecord
     public static function create(string $directory): ?self
     {
         $path = $directory . '/workerman.shared-' . bin2hex(random_bytes(8));
-        $writer = @fopen($path, 'x+');
+        $writer = @fopen($path, 'x+e');
         if ($writer === false) {
             return null;
         }
 
-        $reader = @fopen($path, 'rn');
+        $reader = @fopen($path, 'rne');
         @unlink($path);
         if ($reader === false || self::fileOf($reader) !== self::fileOf($writer)) {
             return null;

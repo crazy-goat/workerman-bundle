@@ -25,6 +25,10 @@ final class MetricsEndpoint
 
     private const MAX_REQUEST_BYTES = 8192;
 
+    private const NAME = '[Metrics]';
+
+    private static ?self $current = null;
+
     /** @var list<array{server: string, worker: int, record: SharedRecord}> */
     private array $records = [];
 
@@ -53,8 +57,23 @@ final class MetricsEndpoint
 
         $endpoint = new self($directory);
         $endpoint->listen($listen, $config);
+        self::$current = $endpoint;
 
         return $endpoint;
+    }
+
+    public static function closeInChild(MasterWorker $worker): void
+    {
+        $reads = $worker->name === self::NAME;
+        $own = $worker->metricsRecords[$worker->id] ?? null;
+        foreach (self::$current->records ?? [] as ['record' => $record]) {
+            if (!$reads) {
+                $record->closeReader();
+            }
+            if ($record !== $own) {
+                $record->closeWriter();
+            }
+        }
     }
 
     public static function isAddress(string $listen): bool
@@ -117,7 +136,7 @@ final class MetricsEndpoint
     {
         $servers = (array) ($config['servers'] ?? []);
         $worker = Handover::isSuccessor() ? new HandoverWorker('http://' . $listen) : new MasterWorker('http://' . $listen);
-        $worker->name = '[Metrics]';
+        $worker->name = self::NAME;
         $worker->count = 1;
         $worker->user = (string) ($config['user'] ?? '');
         $worker->group = (string) ($config['group'] ?? '');

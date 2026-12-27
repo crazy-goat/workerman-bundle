@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Handover\HandoverState;
 use CrazyGoat\WorkermanBundle\Handover\HandoverWorker;
 use CrazyGoat\WorkermanBundle\Handover\Predecessor;
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
+use CrazyGoat\WorkermanBundle\Metrics\MetricsEndpoint;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
 use CrazyGoat\WorkermanBundle\Util\SharedRecord;
 use Workerman\Events\EventInterface;
@@ -118,6 +119,7 @@ class MasterWorker extends Worker
     public function run(): void
     {
         HardTimeLimit::forgetInChild($this->requestSlot);
+        MetricsEndpoint::closeInChild($this);
         ProcessTerminator::terminateAfterShutdown($this->hardExit);
 
         parent::run();

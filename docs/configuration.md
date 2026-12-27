@@ -265,6 +265,13 @@ Know these effects before you turn it on:
 - The limit covers one request in an HTTP worker. It does not cover scheduler tasks, supervised processes or Messenger consumers.
 - The master uses the system clock for its one-second timer. After you set the clock back, the check waits for the same time.
 
+The limit counts only the time in the request handler:
+
+- Work that runs after the handler returns, for example a `Fiber` that continues later, is not watched.
+- When two requests run at the same time in fibers of one worker, they share one record.
+  The check can then miss a stuck request.
+  It never kills because of the sum of the times of two requests, because each new request starts the time again.
+
 Each HTTP worker writes the number, the method and the path of the running request to a small file.
 The file is in the directory of `pid_file`, and the server removes its name at once.
 So only that worker can write to it. The master reads the request from it, but never a process ID:

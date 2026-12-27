@@ -104,7 +104,10 @@ final class HardTimeLimit
             return;
         }
 
-        if (hrtime(true) - $entry['since'] < $entry['limit'] * 1_000_000_000 || !self::isOwnChild($pid)) {
+        if (hrtime(true) - $entry['since'] < $entry['limit'] * 1_000_000_000
+            || !self::isOwnChild($pid)
+            || $entry['slot']->read()[0] !== $sequence
+        ) {
             return;
         }
 

@@ -83,6 +83,17 @@ final class MetricsE2ETest extends WorkerTimeTestCase
         $this->scrapeUntil('workerman_worker_restarts_total' . self::WORKER . ' 1');
     }
 
+    public function testAWorkerKeepsOnlyItsOwnFilesAndAProcessItStartsGetsNone(): void
+    {
+        if (PHP_OS_FAMILY !== 'Linux') {
+            self::markTestSkipped('Needs /proc.');
+        }
+
+        $this->startWithMetrics(['processes' => 3, 'hard_execution_time' => 60]);
+
+        self::assertStringEndsWith("\r\n\r\n2 0", $this->exchange('/descriptors'), 'One file for the metrics, one for the time limit');
+    }
+
     public function testTheEndpointIsOffByDefault(): void
     {
         $this->port = $this->freePort();

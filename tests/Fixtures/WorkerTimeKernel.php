@@ -116,6 +116,20 @@ final class WorkerTimeKernel extends Kernel
         return new Response((string) fread($client, 1));
     }
 
+    public function descriptors(): Response
+    {
+        $own = '';
+        foreach (glob('/proc/self/fd/*') ?: [] as $descriptor) {
+            $own .= @readlink($descriptor) . "\n";
+        }
+        $process = proc_open(['sh', '-c', 'ls -l /proc/$$/fd'], [1 => ['pipe', 'w']], $pipes);
+        \assert($process !== false);
+        $child = (string) stream_get_contents($pipes[1]);
+        proc_close($process);
+
+        return new Response(substr_count($own, 'workerman.shared-') . ' ' . substr_count($child, 'workerman.shared-'));
+    }
+
     public function hanging(): Response
     {
         register_shutdown_function(static fn(): int => sleep(60));
@@ -184,7 +198,7 @@ final class WorkerTimeKernel extends Kernel
 
     private function configureRoutes(RoutingConfigurator $routes): void
     {
-        foreach (['pid', 'sleeping', 'catching', 'looping', 'fiber', 'locked', 'hanging', 'stream', 'reload', 'blocked', 'stuck'] as $name) {
+        foreach (['pid', 'sleeping', 'catching', 'looping', 'fiber', 'locked', 'hanging', 'stream', 'reload', 'blocked', 'stuck', 'descriptors'] as $name) {
             $routes->add($name, '/' . $name)->controller('kernel::' . $name);
         }
         $routes->add('terminate', '/terminate')->controller('kernel::pid');
