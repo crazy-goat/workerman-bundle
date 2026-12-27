@@ -91,7 +91,9 @@ final class HardExecutionTimeE2ETest extends WorkerTimeTestCase
         }
 
         \chmod($this->dir, 0777);
-        $first = $this->start(['hard_execution_time' => 1, 'user' => 'nobody']);
+        $owner = \posix_getpwuid((int) \fileowner(__DIR__));
+        $user = \is_array($owner) && $owner['uid'] !== 0 ? $owner['name'] : 'nobody';
+        $first = $this->start(['hard_execution_time' => 1, 'user' => $user]);
 
         self::assertStringContainsString("\r\n\r\n$first", $this->exchange('/pid?ms=300'));
         self::assertSame('', $this->exchange('/stuck'), $this->log());
