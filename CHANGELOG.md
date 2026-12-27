@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `APP_DEBUG=false` no longer turns debug on in a PHAR or BIN file (#1329)
 - A new PHAR or BIN file in the same directory no longer uses the cache of the old one. See [UPGRADE.md](UPGRADE.md#each-build-of-a-phar-or-bin-file-has-its-own-cache) (#1330)
 - With `WORKERMAN_RUNTIME_DIR` and no PHAR, `status`, `stop` and the other commands now use the same PID file as `start`. See [UPGRADE.md](UPGRADE.md#workerman_runtime_dir-applies-to-each-command) (#1328)
+- A large file is no longer cut when the client uses HTTP/1.0 or sends `Connection: close`, or when the worker drains. The server closes the connection after the last byte. A range of 2 MB or more no longer leaves the connection marked as busy (#1112)
+- A `204` or `304` response of the application no longer gets a `Content-Length: 0` and the default `Content-Type` (#1279)
+- `CompressionMiddleware` now finds an entity tag with a comma in `If-None-Match` (#1279)
 
 ### Security
 

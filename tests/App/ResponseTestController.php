@@ -8,6 +8,7 @@ use CrazyGoat\WorkermanBundle\Protocol\Http\Response\StreamedBinaryFileResponse;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\WebLink\Link;
@@ -28,6 +29,18 @@ final class ResponseTestController extends AbstractController
     {
         $response = $this->sendEarlyHints([new Link('preload', '/style.css')]);
         $response->setContent('after early hints');
+
+        return $response;
+    }
+
+    #[Route('/response_test_status', name: 'app_response_test_status')]
+    public function statusResponse(Request $request): Response
+    {
+        $status = $request->query->getInt('status');
+        $response = $request->query->getBoolean('file')
+            ? new BinaryFileResponse(__DIR__ . '/../Fixtures/test_download.txt', $status)
+            : new Response('content', $status);
+        $response->setEtag('abc');
 
         return $response;
     }

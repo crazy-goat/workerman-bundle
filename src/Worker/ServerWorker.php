@@ -339,7 +339,7 @@ final readonly class ServerWorker
             return;
         }
 
-        if ($connection->getStatus() === TcpConnection::STATUS_CLOSING) {
+        if ($connection->getStatus() === TcpConnection::STATUS_CLOSING || ($connection->context->closeAfterStream ?? false) === true) {
             self::sweepClosingConnection($connection, $connection->context, $now, $connectionTimeout, $keepaliveTimeout);
 
             return;
