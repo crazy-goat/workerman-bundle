@@ -16,6 +16,7 @@ forward-looking view; past migrations live in the sections below.
 | 0.9.3 | `serve_files` / `root_dir` server options and the `static_files` node | `StaticFilesMiddleware`, registered as a service and listed under `middlewares` (see [docs/security.md#static-files-protection](docs/security.md#static-files-protection)) | 1.0 |
 | 0.17.0 | `Utils::reboot()` | `Utils::reload()` | 1.0 |
 | 0.23.0 | `Request::withHeader()` | `Request::setHeader()` | 1.0 |
+| 0.38.0 | `runtime_dir` config option (it has no effect) | `WORKERMAN_RUNTIME_DIR` environment variable | 1.0 |
 
 > When migrating `serve_files`/`root_dir` to `StaticFilesMiddleware`, note
 > that the `static_files.allowed_extensions` allowlist no longer applies —
@@ -60,6 +61,35 @@ A `$rootDirectory` of `/` in a service served no file.
 If you do not serve files, remove the middleware or `serve_files`.
 If the root comes from an `%env()%` value, make sure that the variable is not empty.
 The check before the start does not read such a value, so the new workers cannot start.
+
+### `--include-tests` adds only the `tests/` directory
+
+Before, `workerman:build:phar --include-tests` also packed `.env*`, `var/`, `build/`, `docs/`, `.git/`,
+`.github/`, the configuration files of PHPUnit, PHP-CS-Fixer, PHPStan and Rector, and `*.phar` and `*.bin`
+files of the project root.
+Now these paths stay out, as without the option.
+
+If your archive needs a file from one of these paths, move the file.
+Put a `.env` file [into the runtime directory](docs/build-packaging.md#runtime-environment).
+An archive that you built with this option can hold secrets. Build it again and delete the old file.
+
+### A `pid_file` cannot end with `.status` or `.server-status`
+
+The status file of a server is next to the PID file, with one of these suffixes.
+So a `pid_file` with such a suffix can be the status file of another server, and one overwrites the other.
+
+`start` and `restart` now stop with an error. Change `pid_file`, for example to a name that ends with `.pid`.
+Stop the server before you change the value: `stop` with the new value does not find the old server.
+
+### `runtime_dir` is deprecated
+
+The `runtime_dir` option never had an effect. The bundle builds the paths of the cache and of the logs
+before it reads the configuration.
+The option is now deprecated, and 1.0 removes it. Delete it from your configuration.
+
+To move the runtime files, set the `WORKERMAN_RUNTIME_DIR` environment variable.
+Use the same value for the server and for each command.
+To move only one file, set `pid_file`, `log_file` or `stdout_file`.
 
 ### A plain stop or reload finishes what already arrived
 

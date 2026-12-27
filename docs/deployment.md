@@ -20,7 +20,7 @@ It covers the user, OPcache, the unit file, the deploy script, the Dockerfile, t
 - Linux or macOS. Windows is not supported.
 - A writable place for the cache, the logs and the PID file.
   By default these are `var/cache`, `var/log` and `var/run` in your project.
-  See `runtime_dir`, `pid_file`, `log_file` and `stdout_file` in [Configuration](configuration.md#top-level-keys).
+  See `pid_file`, `log_file` and `stdout_file` in [Configuration](configuration.md#top-level-keys).
 
 The optional extensions are in [Getting started](getting-started.md#requirements).
 

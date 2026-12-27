@@ -231,7 +231,7 @@ function checkUpgradeExceptionsNamedTypeScope(string $source): string
         return $source;
     }
 
-    $blockPos = strpos($after, $blocks[0][0]);
+    $blockPos = strpos($after, $blocks[0]);
 
     if ($blockPos === false) {
         return $source;
@@ -239,7 +239,7 @@ function checkUpgradeExceptionsNamedTypeScope(string $source): string
 
     $start = $markerPos + $blockPos;
 
-    return substr($source, 0, $start) . substr($source, $start + strlen($blocks[0][0]));
+    return substr($source, 0, $start) . substr($source, $start + strlen($blocks[0]));
 }
 
 /**

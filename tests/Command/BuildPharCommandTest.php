@@ -193,6 +193,7 @@ final class BuildPharCommandTest extends TestCase
         file_put_contents($this->tempDir . '/src/App.php', '<?php');
         file_put_contents($this->tempDir . '/vendor/autoload.php', '<?php // stub');
         file_put_contents($this->tempDir . '/tests/IncludedTest.php', '<?php // test');
+        file_put_contents($this->tempDir . '/.env', 'APP_SECRET=test');
 
         $configLoader = $this->makeConfigLoader([
             'build_dir' => $this->tempDir . '/build',
@@ -217,6 +218,7 @@ final class BuildPharCommandTest extends TestCase
         $phar = new \Phar($pharPath);
         self::assertTrue(isset($phar['src/App.php']));
         self::assertTrue(isset($phar['tests/IncludedTest.php']));
+        self::assertFalse(isset($phar['.env']));
 
         unset($phar);
         \Phar::unlinkArchive($pharPath);
