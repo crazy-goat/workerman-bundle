@@ -116,16 +116,20 @@ The timers of the default event loop follow the wall clock.
 When the clock is set back, the pending timer of a task waits until the old planned time.
 
 For an interval task, the scheduler checks the clock each 5 seconds.
-When the planned time is more than one interval away, it counts one interval from the current time.
-So the task runs again after at most one interval and its jitter.
-The check ignores a correction of 5 seconds or less.
-The check uses `SIGALRM` in the scheduler process. It does not use it in the processes of the tasks.
+It acts only when the clock is more than 5 seconds behind the time at which it set the timer.
+Then, when the planned time is more than one interval away, it counts one interval from the current time.
+So the task waits at most one interval, its jitter and a few seconds.
+
+The check runs only with the `select` event loop. It uses `SIGALRM` in the scheduler process, not in the processes of the tasks.
+With an event loop whose timers do not follow the wall clock, such as `ext-event`, the run comes on time.
+The next run then counts from the current time.
 
 A cron expression or a date keeps its planned time.
 So the task does not run two times, but it waits until the clock reaches that time.
 Restart the server after a large correction, if the task must not wait.
 
-A task with `'lock' => 'shared'` can still miss runs until the clock reaches the old time.
+For an interval task with `'lock' => 'shared'`, the check also moves the end of the lock hold.
+The lock then ends just before the new planned time.
 
 ## Fixed-rate runs
 

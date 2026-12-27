@@ -18,8 +18,11 @@ final class SharedTaskLocks
 
     private float $factoryBuiltAt = 0.0;
 
-    /** @var array<int, array{lock: LockInterface, holdUntil: ?float, task: string, timer: ?int}> */
+    /** @var array<int, array{lock: LockInterface, holdUntil: ?float, task: string, key: string, timer: ?int}> */
     private array $running = [];
+
+    /** @var array<string, array{lock: LockInterface, task: string, timer: ?int}> */
+    private array $held = [];
 
     /**
      * @param \Closure(): LockFactory $createFactory
@@ -57,16 +60,38 @@ final class SharedTaskLocks
         }
     }
 
-    public function watch(int $pid, LockInterface $lock, ?float $holdUntil, string $taskName): void
+    public function watch(int $pid, LockInterface $lock, ?float $holdUntil, string $taskName, string $key = ''): void
     {
         $this->running[$pid] = [
             'lock' => $lock,
             'holdUntil' => $holdUntil,
             'task' => $taskName,
-            'timer' => $this->loop?->repeat($this->ttl / 3, function () use ($pid): void {
-                $this->refresh($pid);
-            }),
+            'key' => $key,
+            'timer' => $this->refreshEvery($pid),
         ];
+    }
+
+    public function rebase(string $key, float $holdUntil): void
+    {
+        foreach ($this->running as $pid => $run) {
+            if ($run['key'] === $key) {
+                if ($run['timer'] !== null) {
+                    $this->loop?->offRepeat($run['timer']);
+                }
+                $this->running[$pid] = ['holdUntil' => $holdUntil, 'timer' => $this->refreshEvery($pid)] + $run;
+                $this->refresh($pid);
+            }
+        }
+
+        $held = $this->held[$key] ?? null;
+        if ($held === null) {
+            return;
+        }
+
+        if ($held['timer'] !== null) {
+            $this->loop?->offDelay($held['timer']);
+        }
+        $this->hold($key, $held['lock'], $held['task'], $holdUntil - microtime(true));
     }
 
     public function refresh(int $pid): void
@@ -95,21 +120,7 @@ final class SharedTaskLocks
 
         $this->forget($pid);
         $remaining = $run['holdUntil'] === null ? $this->ttl : $run['holdUntil'] - microtime(true);
-        if ($remaining <= 0) {
-            $this->release($run['lock'], $run['task']);
-
-            return;
-        }
-
-        try {
-            $run['lock']->refresh(max(1.0, $remaining));
-        } catch (\Throwable $e) {
-            ($this->log)(sprintf('Task "%s" cannot keep its shared lock after the run: %s', $run['task'], $e->getMessage()));
-        }
-
-        $this->loop?->delay($remaining, function () use ($run): void {
-            $this->release($run['lock'], $run['task']);
-        });
+        $this->hold($run['key'], $run['lock'], $run['task'], $remaining);
     }
 
     public function release(LockInterface $lock, string $taskName): void
@@ -119,6 +130,35 @@ final class SharedTaskLocks
         } catch (\Throwable $e) {
             ($this->log)(sprintf('Task "%s" cannot release its shared lock: %s', $taskName, $e->getMessage()));
         }
+    }
+
+    private function hold(string $key, LockInterface $lock, string $taskName, float $remaining): void
+    {
+        unset($this->held[$key]);
+        if ($remaining <= 0) {
+            $this->release($lock, $taskName);
+
+            return;
+        }
+
+        try {
+            $lock->refresh(max(1.0, $remaining));
+        } catch (\Throwable $e) {
+            ($this->log)(sprintf('Task "%s" cannot keep its shared lock after the run: %s', $taskName, $e->getMessage()));
+        }
+
+        $timer = $this->loop?->delay($remaining, function () use ($key, $lock, $taskName): void {
+            unset($this->held[$key]);
+            $this->release($lock, $taskName);
+        });
+        $this->held[$key] = ['lock' => $lock, 'task' => $taskName, 'timer' => $timer];
+    }
+
+    private function refreshEvery(int $pid): ?int
+    {
+        return $this->loop?->repeat($this->ttl / 3, function () use ($pid): void {
+            $this->refresh($pid);
+        });
     }
 
     private function forget(int $pid): void

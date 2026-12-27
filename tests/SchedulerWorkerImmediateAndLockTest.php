@@ -398,6 +398,73 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
         return [$delays, $removed];
     }
 
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function runStates(): iterable
+    {
+        yield 'after the run' => [false];
+        yield 'during the run' => [true];
+    }
+
+    #[DataProvider('runStates')]
+    public function testTheHoldOfASharedLockEndsOneIntervalAfterTheClockIsSetBack(bool $running): void
+    {
+        $this->requireLock();
+        $delays = $repeats = $removed = [];
+        $loop = $this->createMock(EventInterface::class);
+        $loop->method('delay')->willReturnCallback(static function (float $delay, callable $callback) use (&$delays): int {
+            $delays[] = [$delay, $callback];
+
+            return count($delays);
+        });
+        $loop->method('repeat')->willReturnCallback(static function (float $every) use (&$repeats): int {
+            $repeats[] = $every;
+
+            return count($repeats);
+        });
+        $loop->method('offDelay')->willReturnCallback(static function (int $id) use (&$removed): bool {
+            $removed[] = $id;
+
+            return true;
+        });
+        Worker::$globalEvent = $loop;
+        $service = new ServiceMethod('test.shared', '__invoke');
+        $factory = new LockFactory(new InMemoryStore());
+        $worker = $this->worker();
+        $locks = new SharedTaskLocks(static fn(): LockFactory => $factory, $loop, static fn(): null => null);
+        (new \ReflectionProperty($worker, 'sharedTasks'))->setValue($worker, [$service->toString() => true]);
+        (new \ReflectionProperty($worker, 'sharedLocks'))->setValue($worker, $locks);
+
+        $beforeTheSetBack = new \DateTimeImmutable('+1 hour');
+        $this->invoke($worker, 'scheduleCallback', new PeriodicalTrigger(60), $service, 'task', $this->handler(static fn(): null => null), $beforeTheSetBack);
+        $lock = $locks->acquire('workerman.task.test');
+        $this->assertNotNull($lock);
+        $locks->watch(1, $lock, (float) $beforeTheSetBack->format('U.u') + 60, 'task', $service->toString());
+        if (!$running) {
+            $locks->finished(1);
+        }
+
+        $this->invoke($worker, 'rearmOvertakenIntervals', new \DateTimeImmutable());
+        if ($running) {
+            $this->assertCount(2, $repeats);
+            $locks->finished(1);
+        }
+
+        $last = end($delays);
+        $this->assertNotFalse($last);
+        [$delay, $release] = $last;
+        $this->assertEqualsWithDelta(59.9, $delay, 2.0);
+        $this->assertFalse($factory->createLock('workerman.task.test')->acquire(), 'The run that is done must not repeat before the next planned time.');
+        if (!$running) {
+            $this->assertContains(2, $removed);
+        }
+
+        $release();
+
+        $this->assertTrue($factory->createLock('workerman.task.test')->acquire());
+    }
+
     private function nextFullMinute(): \DateTimeImmutable
     {
         while (time() % 60 >= 55 || time() % 60 === 0) {

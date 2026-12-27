@@ -366,9 +366,12 @@ final class SchedulerWorker
 
     private function rearmOvertakenIntervals(\DateTimeImmutable $now): void
     {
-        foreach ($this->intervalTimers()->overtaken($this->nextRunDates, $now) as $timer) {
+        foreach ($this->intervalTimers()->overtaken($this->nextRunDates, $now) as $key => $timer) {
             $this->worker::$globalEvent?->offDelay($timer['id']);
             $this->scheduleCallback(...[...$timer['arguments'], $now]);
+            if (isset($this->nextRunDates[$key])) {
+                $this->sharedLocks?->rebase($key, (float) $this->nextRunDates[$key]->format('U.u') - self::SHARED_LOCK_MARGIN_SECONDS);
+            }
         }
     }
 
@@ -468,7 +471,7 @@ final class SchedulerWorker
             $this->handleForkError($trigger, $service, $taskName, $handler);
         } elseif ($pid > 0) {
             if ($lock instanceof LockInterface) {
-                $this->sharedLocks?->watch($pid, $lock, $holdUntil, $taskName);
+                $this->sharedLocks?->watch($pid, $lock, $holdUntil, $taskName, $service->toString());
             }
             $this->handleParent($trigger, $service, $taskName, $handler);
         } else {
