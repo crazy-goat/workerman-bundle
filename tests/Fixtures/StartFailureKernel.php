@@ -24,6 +24,15 @@ final class StartFailureKernel extends Kernel
         return [new FrameworkBundle(), new WorkermanBundle()];
     }
 
+    public function boot(): void
+    {
+        if (!$this->booted && is_file($this->runtimeDir . '/noboot')) {
+            throw new \RuntimeException('Cannot reach redis://user:topsecret@cache:6379');
+        }
+
+        parent::boot();
+    }
+
     public function getCacheDir(): string
     {
         return $_SERVER['APP_CACHE_DIR'] . '/' . $this->environment;
@@ -43,10 +52,14 @@ final class StartFailureKernel extends Kernel
     {
         $container->extension('framework', ['test' => true]);
         $container->services()->set(StartFailureMiddleware::class)->args([$this->runtimeDir]);
+        if ((bool) getenv('WMB_START_BACKGROUND')) {
+            $container->services()->set(StartFailureBackground::class)->args([$this->runtimeDir])->autoconfigure();
+        }
         $container->extension('workerman', [
             'pid_file' => $this->runtimeDir . '/workerman.pid',
             'log_file' => $this->runtimeDir . '/workerman.log',
             'stdout_file' => $this->runtimeDir . '/stdout.log',
+            'restart' => ['delay' => (int) getenv('WMB_START_RESTART_DELAY')],
             'servers' => [
                 [
                     'name' => 'main',

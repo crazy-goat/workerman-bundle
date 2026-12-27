@@ -336,9 +336,10 @@ It needs `symfony/messenger`.
 
 ## restart
 
-The restart backoff slows down a process or an HTTP worker that fails at once.
+The restart backoff slows down a process, the scheduler or an HTTP worker that fails at once.
 See [supervisor.md](supervisor.md#restart-delay) for how it works and for the per-process override.
-An HTTP worker that cannot boot the application or create a middleware waits also with `delay: 0`.
+A worker that cannot boot the application waits also with `delay: 0`.
+This also applies to an HTTP worker that cannot create a middleware.
 The first wait is then 1 second.
 
 | Key | Type | Default | What it does |

@@ -67,17 +67,21 @@ final readonly class SupervisorWorker
             };
             $worker->onWorkerStart = function (Worker $worker) use ($kernelFactory, $serviceId, $taskName, $method, $stateKey, $backoff, $async): void {
                 WorkerAccount::assertApplied($worker);
-                $backoff->beforeStart(
+                [$handler, $spans] = $backoff->guardStart(
+                    $worker,
                     sprintf('%s:%d', $stateKey, $worker->id),
                     'Process',
                     $taskName,
-                    static fn(string $message) => $worker->log($message),
+                    static function () use ($worker, $kernelFactory, $taskName): array {
+                        $worker->log(sprintf('%s "%s" started', $worker->name, $taskName));
+                        $kernel = $kernelFactory->bootKernel();
+                        $spans = OpenTelemetryFlusher::fromContainer($kernel->getContainer());
+                        $handler = $kernel->getContainer()->get('workerman.process_handler');
+                        assert($handler instanceof ProcessHandler);
+
+                        return [$handler, $spans];
+                    },
                 );
-                $worker->log(sprintf('%s "%s" started', $worker->name, $taskName));
-                $kernel = $kernelFactory->bootKernel();
-                $spans = OpenTelemetryFlusher::fromContainer($kernel->getContainer());
-                /** @var ProcessHandler $handler */
-                $handler = $kernel->getContainer()->get('workerman.process_handler');
                 $serviceMethod = new ServiceMethod($serviceId, $method);
                 $returned = $handler($serviceMethod, $taskName, $async ? $worker : null);
                 if ($async && $returned) {
