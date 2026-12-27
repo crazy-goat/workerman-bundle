@@ -17,6 +17,7 @@ use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
+use CrazyGoat\WorkermanBundle\Util\PidFilePath;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\FileMonitorWorker;
@@ -481,6 +482,9 @@ readonly class Runner implements RunnerInterface
                 'The "log_file" option cannot be a stream path "%s". Run the server in the foreground to send logs to stdout, or use a regular file.',
                 $logFile,
             ));
+        }
+        if ($this->isStartOrRestart()) {
+            PidFilePath::assertUsable($pidFile);
         }
         $stopTimeout = $config['stop_timeout'];
         $maxPackageSize = $config['max_package_size'];

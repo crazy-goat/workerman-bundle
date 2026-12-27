@@ -58,6 +58,14 @@ If your archive needs a file from one of these paths, move the file.
 Put a `.env` file [into the runtime directory](docs/build-packaging.md#runtime-environment).
 An archive that you built with this option can hold secrets. Build it again and delete the old file.
 
+### A `pid_file` cannot end with `.status` or `.server-status`
+
+The status file of a server is next to the PID file, with one of these suffixes.
+So a `pid_file` with such a suffix can be the status file of another server, and one overwrites the other.
+
+`start` and `restart` now stop with an error. Change `pid_file`, for example to a name that ends with `.pid`.
+Stop the server before you change the value: `stop` with the new value does not find the old server.
+
 ---
 
 ## Upgrading to 0.37

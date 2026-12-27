@@ -700,6 +700,47 @@ final class RunnerTest extends TestCase
         }
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function statusFileNames(): iterable
+    {
+        yield 'status file of a .pid server' => ['y.status'];
+        yield 'status file of a server without .pid' => ['y.server-status'];
+    }
+
+    #[DataProvider('statusFileNames')]
+    public function testStartRefusesAPidFileWithTheSuffixOfAStatusFile(string $name): void
+    {
+        $saved = $this->saveWorkerState();
+        $command = Worker::$command;
+        $tmpDir = sys_get_temp_dir() . '/workerman_runner_test_' . uniqid();
+        $config = [
+            'pid_file' => $tmpDir . '/' . $name,
+            'log_file' => $tmpDir . '/workerman.log',
+            'stdout_file' => $tmpDir . '/stdout.log',
+            'stop_timeout' => 2,
+            'max_package_size' => 1024,
+        ];
+        $kernel = $this->createMock(KernelInterface::class);
+        $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+
+        try {
+            Worker::$command = 'stop';
+            $this->invokeRunnerMethod($runner, 'applyWorkermanConfig', $config);
+            self::assertSame($config['pid_file'], Worker::$pidFile);
+
+            Worker::$command = 'start';
+            $this->expectException(\InvalidArgumentException::class);
+            $this->expectExceptionMessage('The "pid_file" option cannot end with');
+            $this->invokeRunnerMethod($runner, 'applyWorkermanConfig', $config);
+        } finally {
+            Worker::$command = $command;
+            $this->restoreWorkerState($saved);
+            $this->removeDir($tmpDir);
+        }
+    }
+
     public function testApplyWorkermanConfigSetsStatusFileFromPidFile(): void
     {
         $saved = $this->saveWorkerState();

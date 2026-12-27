@@ -27,7 +27,7 @@ bin/console config:dump-reference workerman
 | `cache_warmup_timeout` | int, seconds, minimum 1 | `30` | The maximum time to wait for the cache warmup in the forked process. The `WORKERMAN_CACHE_WARMUP_TIMEOUT` variable overrides it. |
 | `status_timeout` | int, seconds | `5` | The maximum time to wait for the status file after the `status` command sends a signal. |
 | `event_loop` | `auto`, `select` or `event` | `auto` | The event loop of all processes of the server. See [Event loop](#event-loop). |
-| `pid_file` | string, not empty | `%kernel.project_dir%/var/run/workerman.pid` | The file that holds the PID of the master process. |
+| `pid_file` | string, not empty | `%kernel.project_dir%/var/run/workerman.pid` | The file that holds the PID of the master process. It must not end with `.status` or `.server-status`, the suffixes of the status file: `start` and `restart` then stop with an error. |
 | `log_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.log` | The Workerman log file. It must be a file path that Workerman can append to and stat: `/dev/stdout`, `/dev/stderr`, `/dev/fd/1`, `/dev/fd/2`, `/dev/tty`, `/proc/self/fd/N` and `php://...` are rejected. Run the server in the foreground to send logs to stdout. Workerman cuts the file when it is bigger than `log_file_max_size`. |
 | `log_file_max_size` | int or null, bytes, minimum 0 | `null` | The size limit of `log_file`. `null` leaves the value of Workerman (`10485760`, 10 MB) or of your application. `0` never cuts the file. See [Log file size](#log-file-size). |
 | `stdout_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.stdout.log` | The file that gets all output (`echo`, `var_dump`) when the server runs as a daemon. |
