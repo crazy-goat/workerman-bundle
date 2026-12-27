@@ -13,6 +13,7 @@ final class Spans
     public static function make(string $name): void
     {
         Globals::tracerProvider()->getTracer('test')->spanBuilder($name . ' ' . getmypid())->startSpan()->end();
+        \Sentry\logger()->info($name);
     }
 
     public function onRequest(RequestEvent $event): void
@@ -36,6 +37,13 @@ final class Spans
         });
         echo "task output\n";
         self::make('task');
+    }
+
+    public function failing(): never
+    {
+        self::make('failing');
+
+        throw new \RuntimeException('the task fails');
     }
 
     public function onWorkerStopping(): void

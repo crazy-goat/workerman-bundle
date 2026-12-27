@@ -473,6 +473,20 @@ The server **rejects** a certificate or key path that is a symlink. This prevent
 
 The server also runs `is_readable()`. It finds missing files and wrong permissions.
 
+### OpenSSL Check
+
+The start also gives the certificate, the key, the passphrase and `ciphers` to OpenSSL through a local socket.
+OpenSSL can refuse them, for example an RSA key with 1024 bits at security level 2.
+Each TLS handshake would then fail, so the server does not start:
+
+```text
+OpenSSL refuses the SSL certificate or private key, so each TLS handshake would fail: server.crt and server.key: ... ee key too small
+```
+
+The security level depends on the OpenSSL version and on the system.
+`@SECLEVEL=` in `ssl_options.ciphers` changes it.
+The check does not do a full handshake, so it does not find a problem that depends on the client.
+
 ## More TLS Options
 
 `ssl_options` adds options to the TLS context of an `https://` server.
