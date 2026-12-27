@@ -349,12 +349,12 @@ final readonly class ConfigurationTreeBuilder
                 ->prototype('array')
                     ->addDefaultsIfNotSet()
                     ->beforeNormalization()
-                        ->ifTrue(static fn(mixed $server): bool => is_array($server) && array_key_exists('max_connections', $server) && $server['max_connections'] === null)
-                        ->then(static function (array $server): array {
-                            unset($server['max_connections']);
-
-                            return $server;
-                        })
+                        ->ifArray()
+                        ->then(static fn(array $server): array => array_filter(
+                            $server,
+                            static fn(mixed $value, string|int $key): bool => $value !== null || !\in_array($key, ['processes', 'body_size_cap', 'max_connections'], true),
+                            \ARRAY_FILTER_USE_BOTH,
+                        ))
                     ->end()
                     ->children()
                         ->scalarNode('name')

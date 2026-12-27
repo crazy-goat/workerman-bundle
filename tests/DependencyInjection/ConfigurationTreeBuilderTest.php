@@ -756,6 +756,35 @@ final class ConfigurationTreeBuilderTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string}>
+     */
+    public static function nullableServerIntegers(): iterable
+    {
+        yield 'processes' => ['processes'];
+        yield 'body_size_cap' => ['body_size_cap'];
+        yield 'max_connections' => ['max_connections'];
+    }
+
+    #[DataProvider('nullableServerIntegers')]
+    public function testExplicitNullOfAServerIntegerIsTheSameAsAMissingKey(string $key): void
+    {
+        self::assertSame($this->processServer([]), $this->processServer([$key => null]));
+    }
+
+    #[DataProvider('nullableServerIntegers')]
+    public function testServerIntegerStillRejectsInvalidValues(string $key): void
+    {
+        foreach ([0, -1, '2'] as $value) {
+            try {
+                $this->processServer([$key => $value]);
+                self::fail(sprintf('%s accepted %s', $key, var_export($value, true)));
+            } catch (InvalidConfigurationException $e) {
+                self::assertStringContainsString($key, $e->getMessage());
+            }
+        }
+    }
+
+    /**
      * @return iterable<string, array{array<string, mixed>, ?int}>
      */
     public static function validMaxConnections(): iterable
