@@ -12,15 +12,18 @@ use Workerman\Worker;
 /**
  * @internal
  */
-final readonly class OpenTelemetryFlusher
+final readonly class TelemetryFlusher
 {
-    public function __construct(private int $timeLimit)
-    {
+    public function __construct(
+        private int $timeLimit,
+        private ?SentryRequestScope $sentry = null,
+        private bool $openTelemetry = true,
+    ) {
     }
 
     public static function fromContainer(ContainerInterface $container): ?self
     {
-        $flusher = $container->has('workerman.opentelemetry') ? $container->get('workerman.opentelemetry') : null;
+        $flusher = $container->has('workerman.telemetry') ? $container->get('workerman.telemetry') : null;
 
         return $flusher instanceof self ? $flusher : null;
     }
@@ -54,15 +57,8 @@ final readonly class OpenTelemetryFlusher
      */
     private function send(\Closure $send, string $marker = ''): void
     {
-        try {
-            $provider = Globals::tracerProvider();
-        } catch (\Throwable $e) {
-            $this->log($e);
-
-            return;
-        }
-
-        if (!$provider instanceof TracerProviderInterface) {
+        $provider = $this->openTelemetry ? $this->tracerProvider() : null;
+        if (!$this->sentry instanceof SentryRequestScope && !$provider instanceof TracerProviderInterface) {
             return;
         }
 
@@ -74,9 +70,19 @@ final readonly class OpenTelemetryFlusher
         }
 
         try {
-            $send($provider);
-        } catch (\Throwable $e) {
-            $this->log($e);
+            try {
+                $this->sentry?->flush();
+            } catch (\Throwable $e) {
+                $this->log('Sentry: cannot send the last logs and metrics', $e);
+            }
+
+            try {
+                if ($provider instanceof TracerProviderInterface) {
+                    $send($provider);
+                }
+            } catch (\Throwable $e) {
+                $this->log('OpenTelemetry: cannot send the last spans', $e);
+            }
         } finally {
             if ($marker !== '') {
                 @unlink($marker);
@@ -86,8 +92,21 @@ final readonly class OpenTelemetryFlusher
         }
     }
 
-    private function log(\Throwable $e): void
+    private function tracerProvider(): ?TracerProviderInterface
     {
-        Worker::log(sprintf('[ERROR] OpenTelemetry: cannot send the last spans: %s in %s:%d', $e::class, $e->getFile(), $e->getLine()));
+        try {
+            $provider = Globals::tracerProvider();
+        } catch (\Throwable $e) {
+            $this->log('OpenTelemetry: cannot send the last spans', $e);
+
+            return null;
+        }
+
+        return $provider instanceof TracerProviderInterface ? $provider : null;
+    }
+
+    private function log(string $what, \Throwable $e): void
+    {
+        Worker::log(sprintf('[ERROR] %s: %s in %s:%d', $what, $e::class, $e->getFile(), $e->getLine()));
     }
 }

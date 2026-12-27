@@ -308,13 +308,20 @@ So the user, the tags and the breadcrumbs of a controller do not reach the next 
 The bundle adds what is outside that window:
 
 - It pushes a new scope before the request and pops it after the last step of the request. This covers data that a Workerman middleware or a late `kernel.terminate` listener sets. `sentry-symfony` 5 needs this: with `sentry: false`, such data can reach the next request. Version 6 separates the requests without it.
-- When an HTTP worker stops or reloads, it flushes the Sentry client.
+- It flushes the Sentry client before a process ends. So the buffered logs and metrics are not lost.
+  This happens when an HTTP worker stops or reloads, when a scheduler task ends and when the scheduler stops.
+  It also happens when a supervised process or a Messenger consumer ends.
+  The time limit is `stop_timeout` seconds (at least 1). Then the process is killed with `SIGALRM`.
+
+A supervised process whose method does not return is killed at stop. It sends nothing then.
+A task runs in a copy of the scheduler process.
+So Sentry can get a log of the scheduler two or more times.
 
 With `sentry/sentry` 5, the Sentry context of the controller starts empty.
 Data that a Workerman middleware sets on the scope is not in the events of the controller.
 Set data for all events on the global scope.
 
-For Messenger consumers, `sentry-symfony` has its own option `sentry.messenger`. For scheduler tasks and supervised processes, the bundle adds nothing.
+For Messenger consumers, `sentry-symfony` has its own option `sentry.messenger`. For the errors of scheduler tasks and supervised processes, the bundle adds nothing.
 
 ## messenger
 

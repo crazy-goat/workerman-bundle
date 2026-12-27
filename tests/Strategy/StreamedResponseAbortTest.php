@@ -405,7 +405,7 @@ final class StreamedResponseAbortTest extends TestCase
         $sent = '';
 
         try {
-            $this->sendTo(new StreamedResponse(static function (): void {
+            $this->sendTo(new StreamedResponse(static function (): never {
                 echo 'SECRET';
 
                 throw new \RuntimeException('application bug');

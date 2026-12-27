@@ -209,7 +209,7 @@ final readonly class ConfigurationTreeBuilder
                             ->end()
                         ->end()
                     ->booleanNode('sentry')
-                        ->info('Needs sentry/sentry-symfony. Gives each HTTP request its own Sentry scope and flushes the client when a worker stops.')
+                        ->info('Needs sentry/sentry-symfony. Gives each HTTP request its own Sentry scope and flushes the client before a process ends.')
                         ->defaultTrue()
                         ->end()
                     ->booleanNode('opentelemetry')

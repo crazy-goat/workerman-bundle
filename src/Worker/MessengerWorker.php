@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
-use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
+use CrazyGoat\WorkermanBundle\Integration\TelemetryFlusher;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Messenger\Consumer;
 use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
@@ -47,11 +47,11 @@ final readonly class MessengerWorker
             $runner->handleSignals();
             $worker->log(sprintf('%s started', $worker->name));
 
-            $spans = null;
+            $telemetry = null;
 
             try {
                 $kernel = $kernelFactory->bootKernel();
-                $spans = OpenTelemetryFlusher::fromContainer($kernel->getContainer());
+                $telemetry = TelemetryFlusher::fromContainer($kernel->getContainer());
                 $healthy = $runner->consume($kernel, $consumer);
                 if (!$healthy) {
                     $worker->log(sprintf('%s ended at once without a message. Check "memory_limit" and the output of the consumer.', $worker->name));
@@ -66,7 +66,7 @@ final readonly class MessengerWorker
                 $backoff->forget($slot);
             }
 
-            $spans?->shutdown();
+            $telemetry?->shutdown();
 
             if (!$healthy) {
                 $saved ? sleep(1) : $backoff->waitWithoutState();
