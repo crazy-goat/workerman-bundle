@@ -63,6 +63,8 @@ final readonly class ServerWorker
 
     private RestartBackoff $restartBackoff;
 
+    private bool $delaysFailedStartsOnly;
+
     private ?ExecutionTimeLimit $executionTimeLimit;
 
     /**
@@ -82,7 +84,9 @@ final readonly class ServerWorker
         string        $runtimeDir = '',
         private ?array $maxRequestsOverride = null,
     ) {
-        $this->restartBackoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig);
+        $delay = is_numeric($restartConfig['delay'] ?? null) ? (int) $restartConfig['delay'] : 0;
+        $this->delaysFailedStartsOnly = $delay <= 0;
+        $this->restartBackoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig, max(1, $delay));
 
         $listen = $serverConfig['listen'] ?? '';
         assert(is_string($listen));
@@ -224,22 +228,40 @@ final readonly class ServerWorker
             );
 
             $worker->log(sprintf('%s "%s" started', $worker->name, $serverConfig['name']));
-            $kernel = $kernelFactory->bootKernel('web=1&worker=1');
+            try {
+                $this->boot($worker, $kernelFactory, $serverConfig, $rootDir);
+            } catch (\Throwable $e) {
+                $worker->log(sprintf('[ERROR] HTTP server "%s" cannot start, the worker tries again later. %s', $serverConfig['name'], StartReport::describe($e)));
 
-            $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
-            $this->applyMaxRequestsOverride($handler, $worker);
+                throw $e;
+            }
 
-            $accessLog = AccessLog::attach($serverConfig['access_log'] ?? null, $serverConfig['name'], $kernelFactory->getProjectDir(), $handler);
-            $handler = $this->executionTimeLimit?->wrap($handler, $worker) ?? $handler;
-            $handler = TimedReload::attach($kernel->getContainer(), $worker, $handler);
-
-            $worker->onMessage = $this->messageHandler(HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null, $accessLog));
-            WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
+            if ($this->delaysFailedStartsOnly) {
+                $this->restartBackoff->forget($this->restartBackoffKey($serverConfig, $worker));
+            }
 
             if ($limit instanceof ConnectionLimit) {
                 Timer::add(ConnectionLimit::RECHECK_INTERVAL, $limit->recheck(...));
             }
         };
+    }
+
+    /**
+     * @param ServerConfig $serverConfig
+     */
+    private function boot(Worker $worker, KernelFactory $kernelFactory, array $serverConfig, ?string $rootDir): void
+    {
+        $kernel = $kernelFactory->bootKernel('web=1&worker=1');
+
+        $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
+        $this->applyMaxRequestsOverride($handler, $worker);
+
+        $accessLog = AccessLog::attach($serverConfig['access_log'] ?? null, $serverConfig['name'], $kernelFactory->getProjectDir(), $handler);
+        $handler = $this->executionTimeLimit?->wrap($handler, $worker) ?? $handler;
+        $handler = TimedReload::attach($kernel->getContainer(), $worker, $handler);
+
+        $worker->onMessage = $this->messageHandler(HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null, $accessLog));
+        WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
     }
 
     /**

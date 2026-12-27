@@ -117,6 +117,10 @@ What the important lines do:
   `systemctl stop` does not trigger a restart.
   But a `bin/console workerman:server stop` that you run by hand does: use `systemctl stop` instead.
 
+A [start that fails](commands.md#a-start-that-fails) exits with a code other than 0.
+So `Restart=on-failure` also tries again, for example when a database starts a few seconds later.
+The same applies to the Docker policy `on-failure`.
+
 The signal `SIGQUIT` (a graceful stop) is not used here.
 A graceful stop now ends after `graceful_stop_timeout` (see [Stop time and graceful stop](#stop-time-and-graceful-stop)).
 

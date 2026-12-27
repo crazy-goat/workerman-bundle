@@ -99,7 +99,7 @@ See [Middlewares](middlewares.md).
 
 | Type | When | What to do |
 |---|---|---|
-| `InvalidMiddlewareException` | A service in `middlewares` does not implement `MiddlewareInterface`. An HTTP worker finds this when it starts. | Implement the interface, or remove the service from the list. |
+| `InvalidMiddlewareException` | A service in `middlewares` does not implement `MiddlewareInterface`, or `start` or `restart` cannot create it. The build of the container, the start, or an HTTP worker finds this. | Read the reason in the message. Implement the interface, fix the constructor, or remove the service from the list. |
 | `StaticFileMiddlewareException` | The root directory of `StaticFilesMiddleware` does not exist when the object is created. | Create the directory or fix the path. |
 | `CompressionMiddlewareException` | `CompressionMiddleware` has a wrong argument, or `ext-zlib` is missing. | Fix the argument or install the extension. |
 
@@ -112,8 +112,8 @@ See [Scheduler](scheduler.md).
 
 | Type | When | What to do |
 |---|---|---|
-| `InvalidTriggerException` | The schedule is not a valid interval or date. A wrong cron expression also ends here, because the bundle reads it as an interval. | Fix the schedule. For cron expressions, install `dragonmantank/cron-expression`. |
-| `InvalidCronExpressionException` | You create `CronExpressionTrigger` with a wrong expression. | Fix the expression. |
+| `InvalidTriggerException` | The schedule is not a valid interval or date. | Fix the schedule. |
+| `InvalidCronExpressionException` | The schedule has five or six fields and is not a valid cron expression (`Invalid cron expression "<schedule>"`), or `dragonmantank/cron-expression` is not installed (`Cannot use the cron expression "<schedule>": ...`). Also when you create `CronExpressionTrigger` with a wrong expression. | Fix the expression, or run `composer require dragonmantank/cron-expression`. |
 
 ## Other types
 

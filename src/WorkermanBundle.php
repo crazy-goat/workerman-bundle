@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\DependencyInjection\ConfigurationTreeBuilder;
 use CrazyGoat\WorkermanBundle\DependencyInjection\DebugStatePass;
 use CrazyGoat\WorkermanBundle\DependencyInjection\IntegrationsPass;
 use CrazyGoat\WorkermanBundle\DependencyInjection\MessengerConsumersPass;
+use CrazyGoat\WorkermanBundle\DependencyInjection\MiddlewareInterfacePass;
 use CrazyGoat\WorkermanBundle\DependencyInjection\ServicesConfigurator;
 use CrazyGoat\WorkermanBundle\DependencyInjection\StaticRootsCompilerPass;
 use CrazyGoat\WorkermanBundle\DependencyInjection\WorkermanCompilerPass;
@@ -38,6 +39,7 @@ final class WorkermanBundle extends AbstractBundle
     {
         $container->addCompilerPass(new WorkermanCompilerPass());
         $container->addCompilerPass(new IntegrationsPass());
+        $container->addCompilerPass(new MiddlewareInterfacePass(), PassConfig::TYPE_BEFORE_REMOVING);
         $container->addCompilerPass(new StaticRootsCompilerPass(), PassConfig::TYPE_BEFORE_REMOVING);
         $container->addCompilerPass(new MessengerConsumersPass(), PassConfig::TYPE_BEFORE_REMOVING);
         $container->addCompilerPass(new DebugStatePass(), PassConfig::TYPE_AFTER_REMOVING);

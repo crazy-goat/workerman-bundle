@@ -252,7 +252,8 @@ Rules for the socket file:
 - The path must be absolute. The maximum length is 107 bytes on Linux and 103 bytes on macOS.
 - The directory must exist. The server does not create it. `/run` is empty after a reboot, so let your service manager create the directory (in systemd: `RuntimeDirectory=app`).
 - At start, the server removes an old socket file if no process listens on it.
-- At start, the server stops with an error if the path is not a socket, or if another server listens on it. It writes this error to `log_file`.
+- At start, the server stops with an error if the path is not a socket, or if another server listens on it.
+  It writes this error to `log_file` and to STDERR, and `start` exits with code 1. See [A start that fails](commands.md#a-start-that-fails).
 - On Linux, a default ACL on the directory can make the mode narrower than `socket_mode`. The proxy can then fail to connect.
 - A reload keeps the socket. A stop removes the file.
 - After a crash, the file stays. The next start removes it, if no worker is still alive. If only the master stopped, the workers still answer on the socket. Stop them first.
@@ -355,6 +356,7 @@ During a restart, the proxy cannot reach the server.
 nginx answers with status 502 (or 504 if the connect times out).
 Caddy answers with status 502.
 See [Deployment](deployment.md#deploy-script) for restart and reload.
+If the new server cannot start, `restart` exits with a code other than 0. See [A start that fails](commands.md#a-start-that-fails).
 
 ## Check your setup
 

@@ -80,6 +80,36 @@ workerman:
 Each server has its own list.
 A middleware in one server does not run in another server.
 
+### The check of the middlewares
+
+The build of the container fails if a service in a `middlewares` list does not implement `MiddlewareInterface`.
+The build cannot check a service that a factory creates, because the class is not known.
+
+`start` and `restart` also create each middleware one time, in a separate process.
+If a constructor throws, the command stops with one error that names the service, the server and the reason.
+`restart` does this check before it stops the old server, so the old server continues.
+The check also runs when the config cache is fresh.
+It runs as the `user` and `group` of the workers.
+
+`restart --zero-downtime` does not run this check. The new workers report the error, and the old server continues.
+
+The check boots the application one more time, two times for `bin/console` `restart`.
+It has the time limit of `cache_warmup_timeout`.
+
+A middleware that connects to a service in its constructor stops `start` when that service is down.
+Let your service manager start the server again, for example with `Restart=on-failure`.
+Or connect on the first request, not in the constructor.
+
+`reload` does not run the check.
+A worker that cannot create a middleware writes the reason to `log_file` and tries again.
+The wait is 1 second, then 2, 4 and so on, up to `restart.max_delay`.
+The wait starts at `restart.delay` when you set it.
+The workers recover without a restart when the cause is gone.
+
+The message of the check hides a password in a URL or after `password=`.
+A worker that fails later writes the full exception to `log_file`.
+Do not put secrets into the message of an exception.
+
 ## Order of middlewares
 
 The middlewares run in the order of the `middlewares` list.

@@ -7,6 +7,7 @@ namespace CrazyGoat\WorkermanBundle;
 use CrazyGoat\WorkermanBundle\Command\ServerAction;
 use CrazyGoat\WorkermanBundle\Exception\CacheWarmupException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
+use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
@@ -24,6 +25,7 @@ use CrazyGoat\WorkermanBundle\Status\StatusReport;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
+use CrazyGoat\WorkermanBundle\Worker\MiddlewareCheck;
 use CrazyGoat\WorkermanBundle\Worker\RootFile;
 use CrazyGoat\WorkermanBundle\Worker\SslContext;
 use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
@@ -98,6 +100,7 @@ final readonly class ServerManager
      * @throws ServerStopFailedException
      * @throws InvalidRunOverrideException
      * @throws InvalidEventLoopException
+     * @throws InvalidMiddlewareException
      */
     public function restart(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null): int
     {
@@ -108,9 +111,12 @@ final readonly class ServerManager
 
         if ($this->isRunning()) {
             try {
-                $this->assertCanStart($overrides);
+                $config = $this->assertCanStart($overrides);
+                MiddlewareCheck::assertCreatable($this->createKernelFactory(), $config, $this->resolveCacheWarmupTimeout());
             } catch (InvalidEventLoopException $e) {
                 throw new InvalidEventLoopException($e->getMessage() . ' The running server was not stopped.', 0, $e);
+            } catch (InvalidMiddlewareException $e) {
+                throw new InvalidMiddlewareException($e->getMessage() . ' The running server was not stopped.', 0, $e);
             } catch (\InvalidArgumentException $e) {
                 throw new \InvalidArgumentException($e->getMessage() . ' The running server was not stopped.', 0, $e);
             }
@@ -212,11 +218,12 @@ final readonly class ServerManager
     }
 
     /**
+     * @return mixed[]
      * @throws InvalidEventLoopException
      * @throws \InvalidArgumentException
      * @throws CacheWarmupException
      */
-    private function assertCanStart(?RunOverrides $overrides): void
+    private function assertCanStart(?RunOverrides $overrides): array
     {
         $configLoader = $this->configLoader->hasTrackedEnvChanged()
             ? (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger))->loadConfig()
@@ -237,6 +244,8 @@ final readonly class ServerManager
                 SslContext::fromServerConfig($server, $config['user'] ?? null, $config['group'] ?? null);
             }
         }
+
+        return $config;
     }
 
     /**

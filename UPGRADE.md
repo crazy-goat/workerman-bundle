@@ -28,6 +28,26 @@ forward-looking view; past migrations live in the sections below.
 
 The changes about `.env` files and the cache apply to a PHAR or BIN file only. Build the file again to get them.
 
+### A start that fails gives an exit code
+
+Before, `start` and `restart` exited with code 0 when the server could not listen.
+Now they exit with a code other than 0, also through `public/index.php`.
+`start` through `public/index.php` when the server already runs now exits with code 1.
+
+With `-d`, the command now waits until the master has started the workers, at most 30 seconds.
+
+Check the scripts that run `start` or `restart`.
+A supervisor with `Restart=on-failure` or `on-failure` now starts the server again after a failed start.
+See [A start that fails](docs/commands.md#a-start-that-fails).
+
+### Start checks the middlewares
+
+`start` and `restart` create each service of the `middlewares` lists one time, before the workers start.
+A constructor that throws stops the command. Before, the workers started again and again.
+
+A service that does not implement `MiddlewareInterface` now fails the build of the container.
+See [The check of the middlewares](docs/middlewares.md#the-check-of-the-middlewares).
+
 ### `.env` files next to a PHAR or BIN file are read
 
 Before, the file ignored a `.env` file in its runtime directory.

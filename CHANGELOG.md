@@ -10,9 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking**: a PHAR or BIN file no longer reads the `.env` files again on a reload, also in debug mode. Restart the server. See [UPGRADE.md](UPGRADE.md#a-phar-or-bin-file-does-not-read-env-files-again-on-a-reload) (#1327)
+- **Breaking**: `start` and `restart` now exit with a code other than 0 when the server does not start. With `-d`, the command waits until the master has started the workers. See [UPGRADE.md](UPGRADE.md#a-start-that-fails-gives-an-exit-code) (#1258)
+- **Breaking**: `start` and `restart` now create each middleware one time before the workers start, and stop when one fails. See [UPGRADE.md](UPGRADE.md#start-checks-the-middlewares) (#1254)
 
 ### Fixed
 
+- `start` and `restart` print the reason on STDERR when the server cannot listen, also with `-d`. `restart` no longer prints `Workerman restarted.` after a failure (#1258)
+- The port check before the start now also checks `https://` servers (#1258)
+- An HTTP worker that cannot start now waits longer before each new try, also with `restart.delay: 0`. It recovers when the cause is gone (#1254)
+- A service in `middlewares` that does not implement `MiddlewareInterface` now fails the build of the container (#1254)
+- The scheduler log names a wrong cron expression or a missing `dragonmantank/cron-expression`, not `Invalid interval` (#1332)
 - `StaticFilesMiddleware` now serves a pre-compressed file when the plain file passed `$allowedExtensions`. `br` and `gz` are not necessary in the list (#1231)
 - **Breaking**: with a `pid_file` without the `.pid` suffix, `status` and `connections` no longer delete the PID file. The status file is now `<pid_file>.server-status`, see [UPGRADE.md](UPGRADE.md#status-file-of-a-pid_file-without-the-pid-suffix) (#1311)
 - Scheduled tasks now run when `root` starts the server with a `user` and only `root` can write to the directory of `pid_file`. The task files are then in its subdirectory `workerman.scheduler` (#1325)

@@ -121,6 +121,7 @@ A `restart` without these options also checks the [TLS files and `ssl_options`](
 
 The command does not check if the port is free or if the host name resolves.
 If one of these fails, `restart` has already stopped the old server.
+The command then exits with code 1 and prints the reason. See [A start that fails](#a-start-that-fails).
 
 You can also start the server through the runtime, without the console:
 
@@ -129,6 +130,34 @@ APP_RUNTIME='CrazyGoat\WorkermanBundle\Runtime' php public/index.php start
 ```
 
 The runtime has no `--listen`, `--processes`, `--max-requests` or `--server` option. It ignores them.
+
+### A start that fails
+
+`start` and `restart` exit with a code other than 0 when the new server does not start.
+This is the same for `bin/console` and for `public/index.php`, with and without `-d`.
+The reason goes to STDERR and to `log_file`.
+
+| Case | Exit code |
+|---|---|
+| The server cannot listen: the port is in use, the host name does not resolve, or the Unix socket is not usable | 1 |
+| A [middleware](middlewares.md#the-check-of-the-middlewares) cannot be created | 1 from `bin/console`, 255 from `public/index.php` |
+| `start` when the server already runs | 1 |
+| `restart` cannot stop the old server | 1 |
+| The server process ends before it is ready | 1 |
+| With `-d`, the server does not report its start within 30 seconds | 1 |
+
+An invalid configuration also gives a code other than 0.
+
+With `-d`, the command waits until the master process has started the workers. Then it exits.
+After 30 seconds it stops to wait, and prints this message.
+It does not stop the server, so the server can still start. Run `status` and read `log_file`.
+
+Code 0 means that the master runs and has started the workers.
+It does not mean that each worker is ready.
+A worker that fails later writes to `log_file`, and the master starts it again.
+
+`stop`, `reload`, `status` and `connections` through `public/index.php` exit with code 0 also when no server runs.
+Use `bin/console` if you need the code of these commands.
 
 ### stop, restart and reload
 

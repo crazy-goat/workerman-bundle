@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidCacheDirectoryException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidCacheWarmupTimeoutException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidMessengerConfigException;
+use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
 use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Http\XSendfile;
@@ -22,6 +23,7 @@ use CrazyGoat\WorkermanBundle\Worker\FileMonitorWorker;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use CrazyGoat\WorkermanBundle\Worker\MessengerWorker;
+use CrazyGoat\WorkermanBundle\Worker\MiddlewareCheck;
 use CrazyGoat\WorkermanBundle\Worker\ProxyProtocol;
 use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
 use CrazyGoat\WorkermanBundle\Worker\RootFile;
@@ -96,6 +98,7 @@ readonly class Runner implements RunnerInterface
         $this->logUncheckedStaticRoots($config);
         $this->logIgnoredServerOptions($config);
         $this->logProxyProtocolWarnings($config);
+        $this->checkMiddlewares($config);
         $this->createWorkers($config, $schedulerConfig, $processConfig, $consumers);
         $this->configureMasterWorker($config);
         if (Handover::isSuccessor()) {
@@ -104,7 +107,7 @@ readonly class Runner implements RunnerInterface
 
         $this->runWorkers();
 
-        return 0;
+        return MasterWorker::reportStartFailure() ? 1 : 0;
     }
 
     /**
@@ -123,6 +126,25 @@ readonly class Runner implements RunnerInterface
         }
 
         return $configLoader;
+    }
+
+    /**
+     * @param mixed[] $config
+     * @throws InvalidMiddlewareException
+     */
+    private function checkMiddlewares(#[\SensitiveParameter] array $config): void
+    {
+        if (!$this->isStartOrRestart() || Handover::isSuccessor()) {
+            return;
+        }
+
+        try {
+            MiddlewareCheck::assertCreatable($this->kernelFactory, $config, $this->cacheWarmupTimeout);
+        } catch (InvalidMiddlewareException $e) {
+            $this->logStartupWarning('[ERROR] ' . $e->getMessage());
+
+            throw $e;
+        }
     }
 
     /**
@@ -640,7 +662,7 @@ readonly class Runner implements RunnerInterface
         $this->prepareSchedulerDirectory($config, $schedulerConfig, $runtimeDir);
         $restartConfig = $config['restart'] ?? [];
         assert(is_array($restartConfig));
-        $needsBackoff = $consumers !== [] || (int) ($restartConfig['delay'] ?? 0) > 0;
+        $needsBackoff = $config['servers'] !== [] || $consumers !== [] || (int) ($restartConfig['delay'] ?? 0) > 0;
         if (!$needsBackoff) {
             foreach ($processConfig as $process) {
                 if (is_array($process) && (int) ($process['restart_delay'] ?? 0) > 0) {
