@@ -625,7 +625,7 @@ The worker first finishes these:
 The worker closes the rest of its connections 0.5 seconds before this time ends.
 In the foreground, a `SIGINT` reaches the worker about 1 second late, so the worker closes them 1.5 seconds before.
 With the default `stop_timeout` of 2, a download then gets about half a second.
-The worker sends [`WorkerStoppingEvent`](events.md#worker-events) and shuts the kernel down after the last of this work.
+The worker sends [`WorkerStoppingEvent`](events.md#http-worker-events) and shuts the kernel down after the last of this work.
 A graceful stop has the same limit inside the worker, 0.5 seconds before `graceful_stop_timeout`.
 So a client that reads slowly, or not at all, loses the end of its response.
 Set `stop_timeout` above the time of your longest download, or use a graceful stop or reload.
