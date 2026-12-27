@@ -140,7 +140,7 @@ jobs:
           constraint="$(jq -r '.require["workerman/workerman"]' composer.json)"
           installed="$(composer show workerman/workerman --format=json | jq -r '.versions[0]')"
           echo "composer.json: $constraint, installed: $installed"
-          [ "$installed" = "v${constraint#^}.0" ]
+          [ "$installed" = "v${constraint#^}" ]
 
       - name: Run tests with coverage
         env:

@@ -42,7 +42,7 @@
         "symfony/http-kernel": "^6.4|^7.0|^8.0",
         "symfony/runtime": "^6.4|^7.0|^8.0",
         "symfony/service-contracts": "^2.5|^3.0",
-        "workerman/workerman": "^5.2"
+        "workerman/workerman": "^5.2.3"
     },
     "require-dev": {
         "doctrine/dbal": "^3.8 || ^4.0",
