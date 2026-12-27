@@ -7,12 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Breaking**: a wrong host or port in `servers[].listen` now stops the start with an error that names the server. Before, a text port started the server on a random port. Port `0`, a `/` at the end and an IPv6 zone work as before. See [UPGRADE.md](UPGRADE.md#an-invalid-listen-host-or-port-stops-the-start) (#1271)
+
+## [0.37.0] - 2026-12-27
+
 ### Changed
 
 - **Breaking**: a PHAR or BIN file no longer reads the `.env` files again on a reload, also in debug mode. Restart the server. See [UPGRADE.md](UPGRADE.md#a-phar-or-bin-file-does-not-read-env-files-again-on-a-reload) (#1327)
+- **Breaking**: `start` and `restart` now exit with a code other than 0 when the server does not start. With `-d`, the command waits until the master has started the workers. See [UPGRADE.md](UPGRADE.md#a-start-that-fails-gives-an-exit-code) (#1258)
+- **Breaking**: `start` and `restart` now create each middleware one time before the workers start, and stop when one fails. See [UPGRADE.md](UPGRADE.md#start-checks-the-middlewares) (#1254)
 
 ### Fixed
 
+- **Breaking**: in debug mode, a reload after `bin/console workerman:server start` or `restart` now loads new code, configuration and env values. The command replaces itself with a new process, which does not boot the kernel. See [UPGRADE.md](UPGRADE.md#in-debug-mode-start-and-restart-replace-the-console-process) (#1263)
+- **Breaking**: with `ext-grpc`, HTTP, scheduler, supervisor and Messenger workers no longer hang or crash when they end, for example after an exception, `max_requests`, `reload` or `stop`. They now end with `SIGKILL` after their shutdown functions. See [UPGRADE.md](UPGRADE.md#with-ext-grpc-each-worker-ends-with-sigkill) (#1306) (#1265)
 - `StaticFilesMiddleware` now serves a pre-compressed file when the plain file passed `$allowedExtensions`. `br` and `gz` are not necessary in the list (#1231)
 - **Breaking**: with a `pid_file` without the `.pid` suffix, `status` and `connections` no longer delete the PID file. The status file is now `<pid_file>.server-status`, see [UPGRADE.md](UPGRADE.md#status-file-of-a-pid_file-without-the-pid-suffix) (#1311)
 - Scheduled tasks now run when `root` starts the server with a `user` and only `root` can write to the directory of `pid_file`. The task files are then in its subdirectory `workerman.scheduler` (#1325)
@@ -30,7 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In debug mode, a change of a task, a process or a Messenger transport outside `workerman.yaml` now applies at the next `start` (#1295)
 - **Breaking**: output of the application in an HTTP worker no longer breaks later native sessions of the worker. The server catches the output and logs it instead. This does not work when code closes all output buffers and then writes text. The server then logs a warning and replaces the worker. See [UPGRADE.md](UPGRADE.md#output-of-an-http-worker-goes-to-the-log) (#1331)
 - One `echo` or PHP warning on the screen no longer switches Early Hints off for the rest of the worker life (#1297)
-- **Breaking**: a wrong host or port in `servers[].listen` now stops the start with a clear error that names the server, instead of binding a random port (a text port) or failing only at bind time. Port `0`, a trailing `/` and an IPv6 zone work as before. See [UPGRADE.md](UPGRADE.md#an-invalid-listen-host-or-port-stops-the-start) (#1271)
+- `start` and `restart` print the reason on STDERR when the server cannot listen, also with `-d`. `restart` no longer prints `Workerman restarted.` after a failure (#1258)
+- The port check before the start now also checks `https://` servers (#1258)
+- `restart --zero-downtime` through `public/index.php` no longer stops the server without `-d`, and no longer starts one when no server runs (#1258)
+- The messages about a failed start of a worker hide passwords (#1254)
+- An HTTP worker that cannot start now waits longer before each new try, also with `restart.delay: 0`. It recovers when the cause is gone (#1254)
+- A service in `middlewares` that does not implement `MiddlewareInterface` now fails the build of the container (#1254)
+- The scheduler log names a wrong cron expression or a missing `dragonmantank/cron-expression`, not `Invalid interval` (#1332)
+- A graceful stop or reload no longer waits for idle keep-alive connections. A busy client gets `Connection: close` and moves to another worker. See [UPGRADE.md](UPGRADE.md#a-graceful-stop-or-reload-closes-idle-connections) (#1267)
+- A reload with `reuse_port: true` on Linux now answers the connections that wait in the queue of the old worker, also for `max_requests` and the other reload strategies. See [UPGRADE.md](UPGRADE.md#a-reload-with-reuse_port-answers-the-queued-connections) (#1322)
 
 ### Security
 

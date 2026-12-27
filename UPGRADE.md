@@ -24,9 +24,78 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.38
+
+### An invalid listen host or port stops the start
+
+`start` and `restart` now stop with an error when `servers[].listen` has a wrong host or port:
+a port that is not a number, a port over 65535, no port, an empty host, `*` as the host, or an
+IPv6 address without brackets. Before, a text port such as `http://127.0.0.1:abc` bound a random
+port with no error, and the other values failed only when the server bound the socket.
+The error names the server and shows a correct example, and `restart` keeps the old server running.
+
+Fix the address in the config, for example `http://127.0.0.1:8080` or `http://[::1]:9000`.
+Port `0` (a free port), a trailing `/` and an IPv6 zone such as `http://[::1%lo0]:8080` work as
+before, and `http+unix://` addresses do not change. With `http://0.0.0.0:%env(PORT)%`, an empty
+`PORT` now gives this error instead of a bind failure.
+
+---
+
 ## Upgrading to 0.37
 
 The changes about `.env` files and the cache of a build apply to a PHAR or BIN file only. Build the file again to get them.
+
+### With `ext-grpc`, each worker ends with `SIGKILL`
+
+This change applies only when the `grpc` extension is loaded.
+Before, a worker ended with `exit()`, and `grpc` could then hang or crash the process.
+Now the worker runs its `onWorkerStop` listeners, sends its open responses and runs its shutdown functions.
+Then it sends `SIGKILL` to itself.
+
+- Object destructors do not run in a worker. Move necessary work to a shutdown function or an `onWorkerStop` listener.
+- The master writes `exit with status 9` to the Workerman log for each worker that ends, also after a normal reload.
+  Change an alert that reads these lines.
+
+See [troubleshooting.md](docs/troubleshooting.md#grpc-extension-and-fork-safety).
+
+### A start that fails gives an exit code
+
+Before, `start` and `restart` exited with code 0 when the server could not listen.
+Now they exit with a code other than 0, also through `public/index.php`.
+`start` through `public/index.php` when the server already runs now exits with code 1.
+
+With `-d`, the command now waits until the master has started the workers, at most 30 seconds.
+
+Check the scripts that run `start` or `restart`.
+A supervisor with `Restart=on-failure` or `on-failure` now starts the server again after a failed start.
+See [A start that fails](docs/commands.md#a-start-that-fails).
+
+### Start checks the middlewares
+
+`start` and `restart` create each service of the `middlewares` lists one time, before the workers start.
+A constructor that throws stops the command. Before, the workers started again and again.
+
+A service that does not implement `MiddlewareInterface` now fails the build of the container.
+See [The check of the middlewares](docs/middlewares.md#the-check-of-the-middlewares).
+
+A middleware that connects to a service in its constructor now stops `start` when that service is down.
+Connect at the first request, or let the supervisor start the server again, for example with `Restart=on-failure` and `RestartSec=` in systemd, or `restart: on-failure` in Docker.
+See [A dependency that starts later](docs/deployment.md#a-dependency-that-starts-later).
+
+A worker that cannot boot now throws `WorkerStartException`. Its message hides passwords.
+`restart --zero-downtime` through `public/index.php` now needs `-d` and a running server.
+
+### In debug mode, `start` and `restart` replace the console process
+
+Before, the console process became the main process, and a reload could keep old code.
+Now `bin/console workerman:server start` and `restart` replace it with a new PHP process when debug is on.
+The process ID does not change. There is no change with debug off.
+
+- Your console script runs two times. Check code that must run only one time.
+- The server releases the `flock()` locks of the first run. They stay free until the script takes them again. Do not take another kind of lock in the script.
+- The first process does not run its shutdown functions or its destructors.
+
+See [The server process after a start with `bin/console`](docs/development.md#the-server-process-after-a-start-with-binconsole).
 
 ### `.env` files next to a PHAR or BIN file are read
 
@@ -100,6 +169,23 @@ The check for nested quantifiers now also refuses a pattern such as `(?<=x)(a+)+
 
 **Migration:** rewrite the pattern. See [build-packaging.md](docs/build-packaging.md#exclude_patterns-regex-defence-issue-334) ([#1110](https://github.com/crazy-goat/workerman-bundle/issues/1110)).
 
+### A graceful stop or reload closes idle connections
+
+Before, `stop -g`, `restart -g`, `reload -g` and a stop with `graceful_sigterm` waited for idle keep-alive connections.
+A connection stayed open until `keepalive_timeout`, or the master killed the worker.
+Now the server closes an idle keep-alive connection within 0.1 seconds.
+It closes a new connection that sends no data 1 second after the stop starts.
+A request that arrives after the close gets no answer, not a `503`.
+A TLS connection gets this second after its handshake ends.
+A response that the worker makes while it stops has `Connection: close`.
+A health check on an open connection can find it closed, and not get a `503`.
+See [connections at a graceful stop or reload](docs/deployment.md#connections-at-a-graceful-stop-or-reload).
+
+### A reload with `reuse_port` answers the queued connections
+
+On Linux, a worker with `reuse_port: true` now answers the connections in its queue before a reload ends it.
+At a plain reload, such a worker ends later than before. The master kills it after `stop_timeout`, as before.
+
 ### Status file of a `pid_file` without the `.pid` suffix
 
 Before, the status file of such a `pid_file` was the PID file itself, so `status` removed the PID file.
@@ -125,19 +211,6 @@ The task files are now in `workerman.scheduler` in that directory.
 
 Do a full `stop` and then `start` when you move `pid_file` to such a directory, or when you change the rights of its directory.
 Do not use `restart -d --zero-downtime` for this change. Otherwise, a task can run on the old and the new server.
-
-### An invalid listen host or port stops the start
-
-`start` and `restart` now stop with an error when `servers[].listen` has a wrong host or port:
-a port that is not a number, a port over 65535, no port, an empty host, `*` as the host, or an
-IPv6 address without brackets. Before, a text port such as `http://127.0.0.1:abc` bound a random
-port with no error, and the other values failed only when the server bound the socket.
-The error names the server and shows a correct example, and `restart` keeps the old server running.
-
-Fix the address in the config, for example `http://127.0.0.1:8080` or `http://[::1]:9000`.
-Port `0` (a free port), a trailing `/` and an IPv6 zone such as `http://[::1%lo0]:8080` work as
-before, and `http+unix://` addresses do not change. With `http://0.0.0.0:%env(PORT)%`, an empty
-`PORT` now gives this error instead of a bind failure.
 
 ---
 
@@ -890,7 +963,8 @@ WorkermanExceptionInterface
 │   │   ├── ServerStopFailedException
 │   │   ├── UnixSocketException
 │   │   ├── ProxyProtocolException
-│   │   └── ZeroDowntimeRestartException
+│   │   ├── ZeroDowntimeRestartException
+│   │   └── WorkerStartException
 │   ├── KernelException
 │   │   ├── KernelCreationException
 │   │   ├── InvalidCacheDirectoryException

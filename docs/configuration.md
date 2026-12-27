@@ -338,6 +338,8 @@ It needs `symfony/messenger`.
 
 The restart backoff slows down a process or an HTTP worker that fails at once.
 See [supervisor.md](supervisor.md#restart-delay) for how it works and for the per-process override.
+An HTTP worker that cannot boot the application or create a middleware waits also with `delay: 0`.
+The first wait is then 1 second.
 
 | Key | Type | Default | What it does |
 |-----|------|---------|--------------|
@@ -543,6 +545,7 @@ Only `WORKERMAN_CACHE_WARMUP_TIMEOUT` and `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` 
 | `WORKERMAN_CACHE_WARMUP_TIMEOUT` | not set | Seconds to wait for the cache warmup. It must be a whole number of 1 or more. It overrides `cache_warmup_timeout`. | `$_SERVER`, `$_ENV`, `getenv()` |
 | `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` | not set | `1`, `true`, `on` or `yes` turns the owner check of the config cache into a warning. This lowers security. Any other value keeps the strict check. See [security.md](security.md). | `$_SERVER`, `$_ENV`, `getenv()` |
 | `GRPC_ENABLE_FORK_SUPPORT` | not set | It must be `1` or `true` when `ext-grpc` is loaded. Otherwise the server logs a warning. See [troubleshooting.md](troubleshooting.md). | `$_ENV`, `getenv()` |
+| `WORKERMAN_CLEAN_START` | not set | Internal. Do not set it. In debug mode, `bin/console workerman:server start` uses it to give the start data to [its new process](development.md#the-server-process-after-a-start-with-binconsole). The new process removes it at once. | `getenv()` |
 | `SYMFONY_DOTENV_VARS` | not set | Symfony sets it to the names of the variables that came from the `.env` files. In debug mode, a worker reads the files again only when it is set. See [reload strategies](reload-strategies.md#changes-in-env-files). | `$_SERVER`, `getenv()` |
 | `SYMFONY_DOTENV_PATH` | not set | Newer Symfony versions set it to the path of the main `.env` file. The workers use it after a start without the bundle runtime. | `$_SERVER` |
 | `APP_CACHE_DIR` | not set | The base cache directory. The bundle adds the environment name to it. The PHAR stub sets it to `<runtime dir>/var/cache/build-<id>` if you did not set it. | `$_SERVER` |

@@ -159,6 +159,18 @@ A full worker does not change that choice.
 A client that Linux gave to a full worker waits for that worker, also when other workers are free.
 Do not use `max_connections` together with `reuse_port: true`, unless such a wait is acceptable.
 
+Each socket has its own queue of new connections.
+On Linux, a worker answers the connections in its queue before a `reload` or a reload strategy ends it.
+These responses have `Connection: close`.
+Some connections can still be reset:
+
+- A connection that completes between the last check of the queue and the close of the socket.
+- All connections in the queue when `max_execution_time` stops the worker, or when the worker crashes.
+- A request that does not end within `stop_timeout` at a plain `reload`, or at a reload by a strategy.
+
+`net.ipv4.tcp_migrate_req=1` (Linux 5.14 or newer) lets Linux move such a connection to another worker.
+We did not measure this for a reload.
+
 ### Keep-alive and timeouts
 
 Idle keep-alive connections can hold all slots.

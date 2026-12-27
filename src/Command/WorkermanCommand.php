@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Command;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
+use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
@@ -12,9 +13,12 @@ use CrazyGoat\WorkermanBundle\Exception\WorkermanExceptionInterface;
 use CrazyGoat\WorkermanBundle\Exception\ZeroDowntimeRestartException;
 use CrazyGoat\WorkermanBundle\RunOverrides;
 use CrazyGoat\WorkermanBundle\ServerManager;
+use Symfony\Bundle\FrameworkBundle\Console\Application as FrameworkConsole;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Exception\ExceptionInterface as ConsoleException;
+use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -120,8 +124,8 @@ final class WorkermanCommand extends Command
                 ServerAction::STATUS => $this->handleOutput($io, $this->serverManager->getStatus(), 'No status data available.'),
                 ServerAction::CONNECTIONS => $this->handleOutput($io, $this->serverManager->getConnections(), 'No connection data available.'),
             };
-        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidEventLoopException | ZeroDowntimeRestartException $e) {
-            $io->error($e->getMessage());
+        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidEventLoopException | InvalidMiddlewareException | ZeroDowntimeRestartException $e) {
+            ($startsWorkers ? $io->getErrorStyle() : $io)->error($e->getMessage());
 
             return Command::FAILURE;
         } catch (InvalidConfigurationException | WorkermanExceptionInterface | \InvalidArgumentException $e) {
@@ -129,7 +133,7 @@ final class WorkermanCommand extends Command
                 throw $e;
             }
 
-            $io->error($e->getMessage());
+            ($startsWorkers ? $io->getErrorStyle() : $io)->error($e->getMessage());
 
             return Command::FAILURE;
         }
@@ -174,7 +178,7 @@ final class WorkermanCommand extends Command
     {
         $io->text('Workerman is starting...');
 
-        return $this->serverManager->start($daemon, $graceful, $overrides);
+        return $this->serverManager->start($daemon, $graceful, $overrides, $this->getFrameworkConsole());
     }
 
     private function handleStop(SymfonyStyle $io, bool $graceful): int
@@ -196,11 +200,36 @@ final class WorkermanCommand extends Command
             $io->text(\sprintf('Workerman is %s...', $graceful ? 'gracefully restarting' : 'restarting'));
         }
 
-        $result = $this->serverManager->restart($daemon, $graceful, $overrides);
+        $result = $this->serverManager->restart($daemon, $graceful, $overrides, $this->getFrameworkConsole());
 
-        $io->text('Workerman restarted.');
+        if ($result === Command::SUCCESS) {
+            $io->text('Workerman restarted.');
+        }
 
         return $result;
+    }
+
+    private function getFrameworkConsole(): ?FrameworkConsole
+    {
+        $application = $this->getApplication();
+        if (!$application instanceof FrameworkConsole) {
+            return null;
+        }
+
+        $input = new ArgvInput();
+
+        try {
+            $input->bind($application->getDefinition());
+        } catch (ConsoleException) {
+        }
+
+        try {
+            $command = $application->find((string) $input->getFirstArgument());
+        } catch (ConsoleException) {
+            return null;
+        }
+
+        return $command->getName() === $this->getName() ? $application : null;
     }
 
     /**

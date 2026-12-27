@@ -8,6 +8,7 @@ use CrazyGoat\WorkermanBundle\Exception\ZeroDowntimeRestartException;
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
 use CrazyGoat\WorkermanBundle\ProcessInspector;
 use CrazyGoat\WorkermanBundle\Util\Wait;
+use CrazyGoat\WorkermanBundle\Worker\StartReport;
 
 /**
  * @internal
@@ -158,7 +159,7 @@ final class ZeroDowntimeRestart
         try {
             $startMaster();
         } catch (\Throwable $e) {
-            Handover::report(sprintf('fail %s: %s', $e::class, $e->getMessage()));
+            Handover::report('fail ' . StartReport::describe($e));
         }
 
         exit(1);

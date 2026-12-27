@@ -74,6 +74,7 @@ A worker with [`max_connections`](http-server.md#connection-limit) accepts no ne
 A worker that stops accepts no new connections.
 So a probe on a new connection goes to another worker, or it gets no answer when all workers stop.
 A probe gets 503 only on a connection that was open before the stop.
+A graceful stop closes an idle connection at once, so the probe must arrive before the close.
 The stop must also be graceful: `SIGQUIT`, `stop -g`, `reload -g`, `graceful_sigterm` or `restart -d --zero-downtime`.
 During a fast stop (`SIGINT`, or `SIGTERM` without `graceful_sigterm`) the answer stays 200 until the worker ends, usually after about one second.
 Treat no answer in the same way as 503.

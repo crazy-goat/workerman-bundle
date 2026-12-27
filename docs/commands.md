@@ -121,6 +121,7 @@ A `restart` without these options also checks the [TLS files and `ssl_options`](
 
 The command does not check if the port is free or if the host name resolves.
 If one of these fails, `restart` has already stopped the old server.
+The command then exits with code 1 and prints the reason. See [A start that fails](#a-start-that-fails).
 
 You can also start the server through the runtime, without the console:
 
@@ -129,6 +130,47 @@ APP_RUNTIME='CrazyGoat\WorkermanBundle\Runtime' php public/index.php start
 ```
 
 The runtime has no `--listen`, `--processes`, `--max-requests` or `--server` option. It ignores them.
+
+In debug mode, `bin/console workerman:server start` and `restart` replace the console process with a new PHP process before the server starts.
+See [Development](development.md#the-server-process-after-a-start-with-binconsole).
+
+### A start that fails
+
+`start` and `restart` exit with a code other than 0 when the new server does not start.
+This is the same for `bin/console` and for `public/index.php`, with and without `-d`.
+The reason goes to STDERR and to `log_file`.
+
+| Case | Exit code |
+|---|---|
+| The server cannot listen: the port is in use, the host name does not resolve, or the Unix socket is not usable | 1 |
+| A [middleware](middlewares.md#the-check-of-the-middlewares) cannot be created | 1 from `bin/console`, 255 from `public/index.php` |
+| `start` when the server already runs | 1 |
+| `restart` cannot stop the old server | 1 |
+| The server process ends before it is ready | 1 |
+| With `-d`, the server does not report its start within 30 seconds | 1 |
+
+An invalid configuration also gives a code other than 0.
+
+The `public/index.php` runtime has no restart without downtime.
+It refuses `restart --zero-downtime` without `-d`, and also when no server runs.
+With `-d` and a server that runs, it does a normal restart.
+
+With `-d`, the command waits until the master process has started the workers. Then it exits.
+After 30 seconds it stops to wait, and prints this message.
+It does not stop the server, so the server can still start. Run `status` and read `log_file`.
+A service manager that starts it again then gets `already running` and code 1.
+This limit of 30 seconds is fixed.
+
+The check of the middlewares has another limit: `cache_warmup_timeout`, 30 seconds by default.
+The environment variable `WORKERMAN_CACHE_WARMUP_TIMEOUT` replaces it.
+When a warm-up of the config cache runs, the warm-up and the check share this time.
+
+Code 0 means that the master runs and has started the workers.
+It does not mean that each worker is ready.
+A worker that fails later writes to `log_file`, and the master starts it again.
+
+`stop`, `reload`, `status` and `connections` through `public/index.php` exit with code 0 also when no server runs.
+Use `bin/console` if you need the code of these commands.
 
 ### stop, restart and reload
 
@@ -144,8 +186,8 @@ If no server runs, `stop`, `reload`, `status` and `connections` print an error a
 
 `stop` and `restart` wait for the master process to end.
 The wait time is the `stop_timeout` setting plus 3 seconds.
-With `-g`, it is three times `stop_timeout` plus 3 seconds.
-With the default `stop_timeout` of 2, this is 5 seconds, or 9 seconds with `-g`.
+With `-g`, it is the `graceful_stop_timeout` setting plus 3 seconds.
+With the defaults, this is 5 seconds, or 33 seconds with `-g`.
 If the master process does not end in time, `stop` and `restart` print an error and exit with a failure code.
 See [Configuration](configuration.md#top-level-keys).
 

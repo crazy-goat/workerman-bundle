@@ -80,6 +80,41 @@ workerman:
 Each server has its own list.
 A middleware in one server does not run in another server.
 
+### The check of the middlewares
+
+The build of the container fails if a service in a `middlewares` list does not implement `MiddlewareInterface`.
+The build cannot check a service that a factory creates, because the class is not known.
+
+`start` and `restart` also create each middleware one time, in a separate process.
+If a constructor throws, the command stops with one error that names the service, the server and the reason.
+`restart` does this check before it stops the old server, so the old server continues.
+The check also runs when the config cache is fresh.
+It runs as the `user` and `group` of the workers.
+
+`restart --zero-downtime` does not run this check. The new workers report the error, and the old server continues.
+
+The check boots the application, one time for each `start` or `restart`.
+When a warm-up of the config cache runs, one process does both.
+The check has the time limit of `cache_warmup_timeout` (30 seconds by default).
+`WORKERMAN_CACHE_WARMUP_TIMEOUT` replaces it. A slow boot of the application needs a higher value.
+
+A middleware that connects to a service in its constructor stops `start` when that service is down.
+Do one of these:
+
+- Connect at the first request, not in the constructor. This is the better choice.
+- Let your service manager start the server again. See [A dependency that starts later](deployment.md#a-dependency-that-starts-later).
+
+`reload` does not run the check.
+A worker that cannot create a middleware writes the class, the reason, the file and the line to `log_file`.
+Then it tries again.
+The wait is 1 second, then 2, 4 and so on, up to `restart.max_delay`.
+The wait starts at `restart.delay` when you set it.
+The workers recover without a restart when the cause is gone.
+If the worker cannot save its restart state in the directory of `pid_file`, each wait is 5 seconds.
+
+The messages hide passwords: in a URL, and after names such as `password`, `secret`, `token` or `api_key`.
+This cannot find every form. Do not put secrets into the message of an exception.
+
 ## Order of middlewares
 
 The middlewares run in the order of the `middlewares` list.
