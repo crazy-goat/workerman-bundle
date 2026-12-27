@@ -473,6 +473,20 @@ The server **rejects** a certificate or key path that is a symlink. This prevent
 
 The server also runs `is_readable()`. It finds missing files and wrong permissions.
 
+### OpenSSL Check
+
+The start also gives the certificate, the key, the passphrase and `ciphers` to OpenSSL through a local socket.
+OpenSSL can refuse them, for example an RSA key with 1024 bits at security level 2.
+Each TLS handshake would then fail, so the server does not start:
+
+```text
+OpenSSL refuses the SSL certificate or private key, so each TLS handshake would fail: server.crt and server.key: ... ee key too small
+```
+
+The security level depends on the OpenSSL version and on the system.
+`@SECLEVEL=` in `ssl_options.ciphers` changes it.
+The check does not do a full handshake, so it does not find a problem that depends on the client.
+
 ## More TLS Options
 
 `ssl_options` adds options to the TLS context of an `https://` server.
@@ -699,8 +713,25 @@ What this means:
 
 The server does not make these files world-writable, also not in daemon mode.
 It removes the write permission of other users from a file of an earlier start.
-When `root` starts the server with a `user`, the group of that user can write the status and stdout files.
+When `root` starts the server with a `user`, the group of that user can write the status, stdout and log files.
 The workers add to these files.
+For the log file, the server changes the group and the mode only of a file of the user `root` and the group `root`.
+It does this at the start and after each line that `root` writes, so also after a cut.
+A file with another group stays as it is.
+
+At `start` and `restart`, the server also prepares the directory of `log_file`:
+
+- A missing directory that the server creates gets the `user` as its owner.
+  When this directory also holds `pid_file`, the server only adds search (`x`) permission.
+  The `user` can change and delete the log in a directory that the server gave to it.
+  If you need a log that the workers cannot change, create the directory as `root`, or send the log to another system.
+- For a directory that exists, the `user` needs search permission for it and for each of its parents.
+  Without write permission, only `root` can cut the log, so the file can grow beyond `log_file_max_size`.
+  Workers that run when `root` cuts the file can lose a line.
+
+When the workers cannot write to the log, `start` writes a `[WARN]` line into it.
+An existing directory of an earlier version can have the mode `0700` and the owner `root`.
+Then run `chown <user> <directory>`.
 
 Keep these limits in mind:
 

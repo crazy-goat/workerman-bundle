@@ -125,8 +125,11 @@ class MasterWorker extends Worker
             self::$startFailure = $msg;
         }
 
-        $written = self::onFile(static::$logFile, static function () use ($msg, $decorated): bool {
-            parent::log($msg, $decorated);
+        $write = WorkerLogFile::write(...);
+        $written = self::onFile(static::$logFile, static function () use ($msg, $decorated, $write): bool {
+            $write(static::$logFile, static function () use ($msg, $decorated): void {
+                parent::log($msg, $decorated);
+            });
 
             return true;
         });
@@ -245,7 +248,18 @@ class MasterWorker extends Worker
         return \in_array(self::commandWord(), ['start', 'restart'], true);
     }
 
-    private static function commandWord(): string
+    /**
+     * @internal
+     */
+    public static function controlsRunningServer(): bool
+    {
+        return !\in_array(self::commandWord(), ['', 'start', 'restart'], true);
+    }
+
+    /**
+     * @internal
+     */
+    public static function commandWord(): string
     {
         foreach (static::getArgv() as $value) {
             if (\in_array($value, ['start', 'restart', 'stop', 'reload', 'status', 'connections'], true)) {
@@ -267,13 +281,11 @@ class MasterWorker extends Worker
         $reason = match (true) {
             !\in_array('-d', $arguments, true) => '"--zero-downtime" needs "-d": both the old and the new server must run as daemons. The running server was not changed.',
             $pid <= 0 || !static::checkMasterIsAlive($pid) => '"--zero-downtime" needs a running server: use "start".',
-            default => null,
+            default => '"--zero-downtime" does not work through the front controller. Run "bin/console workerman:server restart -d --zero-downtime". The running server was not changed.',
         };
 
-        if ($reason !== null) {
-            \fwrite(\STDERR, $reason . "\n");
-            exit(1);
-        }
+        \fwrite(\STDERR, $reason . "\n");
+        exit(1);
     }
 
     protected static function daemonize(): void
@@ -390,10 +402,17 @@ class MasterWorker extends Worker
                     if (!$keepState) {
                         @\unlink(HandoverState::path($path));
                     }
+                    @\unlink($path . '.fingerprint');
                     @\unlink($path);
                 }
             });
             self::$pidFile = '';
+        }
+
+        foreach (self::$workers as $worker) {
+            if ($worker instanceof UnixSocketWorker) {
+                $worker->keepSocketOfAnotherServer();
+            }
         }
 
         parent::exitAndClearAll();
@@ -606,6 +625,8 @@ class MasterWorker extends Worker
 
     protected static function saveMasterPid(): void
     {
+        self::forgetStateOfTheOldServer();
+
         if (Handover::isSuccessor()) {
             self::announceAsSuccessor();
 
@@ -640,6 +661,14 @@ class MasterWorker extends Worker
         }
 
         self::handoverState()->writeTo($pidFile);
+    }
+
+    private static function forgetStateOfTheOldServer(): void
+    {
+        if (self::$pidFile !== '') {
+            RestartBackoff::reset(\dirname(self::$pidFile));
+            SchedulerWorker::forgetImmediateRuns(\dirname(self::$pidFile));
+        }
     }
 
     private static function announceAsSuccessor(): void

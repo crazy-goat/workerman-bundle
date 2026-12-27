@@ -32,6 +32,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: a response with `Connection: close` and a health check no longer reset the connection when input is unread. Over TLS the server sends `close_notify`. See [UPGRADE.md](UPGRADE.md#the-server-ends-its-side-first-before-it-closes-a-connection) (#1344)
 - **Breaking**: `WorkerStoppingEvent`, the kernel shutdown and the span flush now happen after the last request of a stop or reload, so no request boots the kernel again. See [UPGRADE.md](UPGRADE.md#workerstoppingevent-comes-after-the-last-request) (#1345)
 - A worker with the `select` event loop no longer misses a stop or reload signal until its next timer or network event. It wakes once a second (#1360)
+- A scheduled task runs again after a change of `user` when an old task file of the earlier user stays. The scheduler removes the file, or writes one line that names it (#1337)
+- **Breaking**: workers now write to `log_file` when `root` starts the server with a `user`. A log directory that the server creates belongs to that user. In other cases the group of that user can write a file of `root:root`, and `start` warns when the workers still cannot write. See [UPGRADE.md](UPGRADE.md#log-file-permissions-on-a-root-start) (#1261)
+- A stop no longer removes a Unix socket file that another server made, and a server waits up to 5 seconds for another server that starts at the same time on the same path (#1260)
+- **Breaking**: the `status` command now shows a line with `[busy]` for a process that does not answer, for example a process that blocks in its method. It waits for each process, at most `status_timeout`. See [UPGRADE.md](UPGRADE.md#status-waits-for-each-process) (#1296)
+- **Breaking**: `php public/index.php restart -d --zero-downtime` no longer does a normal restart. It refuses the option and names the console command. See [UPGRADE.md](UPGRADE.md#the-front-controller-refuses-restart--d---zero-downtime) (#1355)
+- **Breaking**: a server command of a user who cannot signal the master now says that the permission is missing, not that the server is not alive. See [UPGRADE.md](UPGRADE.md#a-command-of-another-user-says-that-the-permission-is-missing) (#1317)
+- **Breaking**: `restart` now checks the static files roots, the sockets and the server options before it stops the old server. A refused start through `public/index.php` now gives one line and exit code 1. `reload` warns about a missing static files root. See [UPGRADE.md](UPGRADE.md#a-refused-start-through-publicindexphp-gives-one-line-and-exit-code-1) (#1244)
+- A wrong value from `%env()%` no longer stops `stop`, `status`, `connections` and `reload` of a running server (#1286)
+- No `.fingerprint` file stays after a refused start, or after `stop` through `public/index.php` (#1283)
+- `file_monitor` now reloads the workers after a removed or moved file, and watches a `source_dir` directory that is created again (#1274)
+- **Breaking**: `start` and `restart` now stop when OpenSSL refuses the TLS certificate or key, for example a key that is too small. See [UPGRADE.md](UPGRADE.md#a-certificate-that-openssl-refuses-stops-the-start) (#1278)
+- **Breaking**: a `StreamedResponse` no longer sends output that the callback discards, and drops the unsent rest of the body when the callback throws. A cut is also reported when the callback then throws another error, and the logger no longer gets the exception object. See [UPGRADE.md](UPGRADE.md#a-streamedresponse-does-not-send-discarded-output) (#1246)
+- Buffered Sentry logs and metrics of a scheduled task, a supervised process and a Messenger consumer are no longer lost. The bundle now flushes Sentry, with a time limit of `stop_timeout`, before each process ends (#1309)
 
 ### Security
 
@@ -41,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The zero-downtime test waits until the slow request runs before it starts the restart (#1351)
 - `bin/check-upgrade-exceptions.php` no longer reads type names from the exception hierarchy tree (#1235)
+- A failed test of the runtime files no longer leaves a running server (#1339)
 
 ## [0.37.0] - 2026-12-27
 

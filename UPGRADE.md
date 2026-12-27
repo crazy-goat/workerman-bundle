@@ -122,6 +122,71 @@ Before, unread input could reset the connection.
 A client that does not close its side keeps the connection open for this second.
 The connection counts for `max_connections` during this time.
 
+### Log file permissions on a root start
+
+This applies when `root` starts the server with a `user`.
+A log directory that the server creates now belongs to the `user`, so the `user` can change and delete the log.
+A log file of `root:root` gets the group of the `user` and group write access.
+A log file with another group does not change.
+If `start` writes a `[WARN]` line about the log, give the `user` write access to it.
+
+### `status` waits for each process
+
+`workerman:server status` now waits until each process gave its data, at most `status_timeout`.
+With a busy process it takes the full time and prints a `[busy]` line.
+If a script or a health check has a shorter timeout, use a longer one.
+
+### The front controller refuses `restart -d --zero-downtime`
+
+Before, `php public/index.php restart -d --zero-downtime` did a normal restart of a running server, with downtime.
+Now it prints one line on STDERR, exits with code 1 and does not change the server.
+Run `bin/console workerman:server restart -d --zero-downtime`, or remove the option.
+
+### A command of another user says that the permission is missing
+
+When a user cannot signal the master process, each server command now exits with code 1.
+It prints `Permission denied` on STDERR or in the console error output.
+Before, `bin/console` said that the master process was not alive.
+Through `public/index.php`, `stop`, `reload`, `status` and `connections` could exit with code 0.
+`ServerManager` methods, `isRunning()` also, now throw `ServerPermissionException` in this case.
+
+### A refused start through `public/index.php` gives one line and exit code 1
+
+Before, a refused check of `start`, `restart` or a server command threw an exception.
+`public/index.php` then printed a trace and exited with code 255.
+Now it prints the message on one line on STDERR and exits with code 1.
+Change a script that expects code 255.
+
+`ServerManager::restart()` keeps its exception types.
+It now throws them before it stops the old server, with `The running server was not stopped.` at the end of the message.
+A stream path in `log_file` now gives `UnusableRuntimePathException`, which is a `\RuntimeException`.
+
+### A certificate that OpenSSL refuses stops the start
+
+`start` and `restart` now give `local_cert`, `local_pk`, the passphrase and `ciphers` to OpenSSL before the server starts.
+When OpenSSL refuses them, the command stops with a non-zero exit code.
+`restart` then keeps the old server.
+
+Before, the server started, but each TLS handshake failed.
+An example is an RSA key with 1024 bits at security level 2.
+
+**Migration:** use a certificate that your OpenSSL accepts.
+To keep the old certificate, lower the security level, for example `ciphers: 'DEFAULT@SECLEVEL=0'`.
+This makes TLS weaker.
+
+### A `StreamedResponse` does not send discarded output
+
+Before, the client also got output that your callback discarded with `ob_clean()`, `ob_end_clean()` or `ob_get_clean()`.
+Now it gets only the output that you keep.
+
+When the callback throws, the client no longer gets the part of the body that was still in the buffer.
+The body is broken in both cases.
+
+The warning `The stream callback threw after the response was cut.` no longer has the exception object in `context.exception`.
+It has `exception_class`, `exception_message`, `file` and `line`.
+
+**Migration:** to send output, do not discard it. Use `ob_flush()` before you clean a buffer.
+
 ### With `reuse_port`, the workers of a server reload in turns
 
 This applies to a server with `reuse_port: true` and more than one worker.
@@ -1076,12 +1141,14 @@ WorkermanExceptionInterface
 │   │   ├── UnixSocketException
 │   │   ├── ProxyProtocolException
 │   │   ├── ZeroDowntimeRestartException
+│   │   ├── ServerPermissionException
 │   │   └── WorkerStartException
 │   ├── KernelException
 │   │   ├── KernelCreationException
 │   │   ├── InvalidCacheDirectoryException
 │   │   ├── CacheWarmupException
 │   │   ├── InvalidStaticRootException
+│   │   ├── ConfigurationNotLoadedException
 │   │   └── UnusableRuntimePathException
 │   └── UnsupportedListenSchemeException
 ├── SfxExtractionException (extends \RuntimeException)

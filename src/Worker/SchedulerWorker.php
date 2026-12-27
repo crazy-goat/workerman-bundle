@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
-use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
+use CrazyGoat\WorkermanBundle\Integration\TelemetryFlusher;
 use CrazyGoat\WorkermanBundle\KernelFactory;
+use CrazyGoat\WorkermanBundle\Scheduler\ForeignTaskFile;
 use CrazyGoat\WorkermanBundle\Scheduler\SharedTaskLocks;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\JitterTrigger;
@@ -46,12 +47,15 @@ final class SchedulerWorker
 
     private ?SharedTaskLocks $sharedLocks = null;
 
-    private ?OpenTelemetryFlusher $spans = null;
+    private ?TelemetryFlusher $telemetry = null;
 
     private ?string $runtimeDir = null;
 
     /** @var array<string, true> */
     private array $heldAtPreviousPath = [];
+
+    /** @var array<string, string> */
+    private array $foreignTaskFiles = [];
 
     /**
      * @param mixed[] $schedulerConfig
@@ -88,7 +92,7 @@ final class SchedulerWorker
                     $kernel = $kernelFactory->bootKernel();
                     $handler = $kernel->getContainer()->get('workerman.task_handler');
                     assert($handler instanceof TaskHandler);
-                    $this->spans = OpenTelemetryFlusher::fromContainer($kernel->getContainer());
+                    $this->telemetry = TelemetryFlusher::fromContainer($kernel->getContainer());
 
                     return [$kernel, $handler];
                 },
@@ -110,7 +114,7 @@ final class SchedulerWorker
             $this->scheduleTasks($schedulerConfig, $handler);
         };
         $this->worker->onWorkerStop = function (): void {
-            $this->spans?->shutdown();
+            $this->telemetry?->shutdown();
         };
         $this->worker->onWorkerReload = function () use ($backoff): void {
             $backoff->forget(self::RESTART_STATE_KEY);
@@ -262,7 +266,7 @@ final class SchedulerWorker
                 }
                 if ($signal === \SIGALRM && @unlink($this->spansMarker($pid))) {
                     $this->worker->log(
-                        sprintf('%s [warning] Child process %d: sending the OpenTelemetry spans took longer than stop_timeout, so the process was stopped', $this->worker->name, $pid),
+                        sprintf('%s [warning] Child process %d: sending the telemetry data took longer than stop_timeout, so the process was stopped', $this->worker->name, $pid),
                     );
 
                     continue;
@@ -498,6 +502,10 @@ final class SchedulerWorker
             return null;
         }
 
+        if ($this->isBlockedByForeignFile($pidFile, $taskName)) {
+            return null;
+        }
+
         $fp = $this->tryOpenPidFile($pidFile, $taskName);
         if ($fp === null) {
             return null;
@@ -512,6 +520,23 @@ final class SchedulerWorker
         $this->pidFileHandles[$pidFile] = $fp;
 
         return $fp;
+    }
+
+    private function isBlockedByForeignFile(string $pidFile, string $taskName): bool
+    {
+        $problem = ForeignTaskFile::remove($pidFile);
+        if ($problem === null) {
+            unset($this->foreignTaskFiles[$pidFile]);
+
+            return false;
+        }
+
+        if (($this->foreignTaskFiles[$pidFile] ?? null) !== $problem) {
+            $this->foreignTaskFiles[$pidFile] = $problem;
+            $this->worker->log(sprintf('%s [warning] Task "%s" does not start: %s', $this->worker->name, $taskName, $problem));
+        }
+
+        return true;
     }
 
     /**
@@ -586,6 +611,8 @@ final class SchedulerWorker
 
     private function handleChild(string $pidFile, ServiceMethod $service, string $taskName, TaskHandler $handler): void
     {
+        $this->telemetry?->discardInherited();
+
         $fp = $this->openChildPidFile($pidFile);
         if ($fp === null) {
             $this->terminateTaskChild(0);
@@ -659,9 +686,9 @@ final class SchedulerWorker
             @fflush(STDERR);
         }
 
-        $spans = $this->spans;
-        $this->spans = null;
-        $spans?->shutdown($this->spansMarker(posix_getpid()));
+        $telemetry = $this->telemetry;
+        $this->telemetry = null;
+        $telemetry?->shutdown($this->spansMarker(posix_getpid()));
 
         if (function_exists('pcntl_exec') && DIRECTORY_SEPARATOR === '/') {
             @pcntl_exec(PHP_BINARY, ['-n', '-r', sprintf('exit(%d);', $childExitCode)]);

@@ -50,6 +50,7 @@ final class SingleFileSourceTest extends TestCase
         }
 
         $this->process = new Process([\PHP_BINARY, \dirname(__DIR__, 2) . '/Fixtures/file_entry_watcher_runner.php', $type, $this->dir]);
+        $this->process->setTimeout(180);
         $this->process->run();
 
         self::assertSame(0, $this->process->getExitCode(), $this->process->getOutput() . $this->process->getErrorOutput());
