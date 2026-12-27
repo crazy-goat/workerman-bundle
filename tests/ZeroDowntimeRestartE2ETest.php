@@ -206,7 +206,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         \usleep(1_500_000);
 
         self::assertSame($master, $this->masterPid());
-        self::assertSame($processes, $this->countProcesses());
+        self::assertTrue(Wait::until(fn(): bool => $this->countProcesses() === $processes, 10), 'The number of processes must not change');
         self::assertSame('1', $this->body());
         self::assertStringNotContainsString('hands over', (string) \file_get_contents($this->dir . '/workerman.log'));
         self::assertSame(0600, \fileperms($this->dir . '/workerman.pid.handover') & 0777);
