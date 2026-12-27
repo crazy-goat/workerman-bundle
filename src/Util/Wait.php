@@ -62,4 +62,23 @@ final class Wait
             $sleepMs = min($sleepMs * 2, $maxDelayMs);
         }
     }
+
+    /**
+     * @param-out int $status
+     */
+    public static function forChild(int $pid, mixed &$status, int $timeout): ?bool
+    {
+        $status = 0;
+        $result = 0;
+        $completed = self::until(
+            static function () use ($pid, &$status, &$result): bool {
+                $result = \pcntl_waitpid($pid, $status, \WNOHANG);
+
+                return $result === $pid || $result === -1;
+            },
+            $timeout,
+        );
+
+        return $result === -1 ? null : $completed;
+    }
 }

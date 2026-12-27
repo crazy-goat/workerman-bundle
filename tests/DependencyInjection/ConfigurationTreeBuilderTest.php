@@ -12,6 +12,7 @@ use Symfony\Component\Config\Definition\BaseNode;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Loader\DefinitionFileLoader;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Config\Definition\PrototypedArrayNode;
@@ -27,6 +28,47 @@ final class ConfigurationTreeBuilderTest extends TestCase
 
         $root = $configurator->rootNode();
         self::assertInstanceOf(ArrayNodeDefinition::class, $root);
+    }
+
+    public function testXSendfileIsOffByDefault(): void
+    {
+        self::assertSame(['enabled' => false, 'header' => 'X-Sendfile', 'roots' => []], $this->processXSendfile([]));
+    }
+
+    /**
+     * @return iterable<string, array{mixed[]}>
+     */
+    public static function provideInvalidXSendfileOptions(): iterable
+    {
+        yield 'enabled without roots' => [['enabled' => true]];
+        yield 'unknown header' => [['header' => 'X-LIGHTTPD-send-file']];
+    }
+
+    /**
+     * @param mixed[] $options
+     */
+    #[DataProvider('provideInvalidXSendfileOptions')]
+    public function testInvalidXSendfileOptionsAreRejected(array $options): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+
+        $this->processXSendfile($options);
+    }
+
+    /**
+     * @param mixed[] $options
+     * @return mixed[]
+     */
+    private function processXSendfile(array $options): array
+    {
+        $configurator = $this->createDefinitionConfigurator();
+        (new ConfigurationTreeBuilder())->configure($configurator);
+        $root = $configurator->rootNode();
+        self::assertInstanceOf(ArrayNodeDefinition::class, $root);
+
+        $config = (new Processor())->process($root->getNode(true), [$options === [] ? [] : ['x_sendfile' => $options]]);
+
+        return $config['x_sendfile'];
     }
 
     public function testConfiguredTreeProcessesFullConfig(): void
@@ -713,6 +755,60 @@ final class ConfigurationTreeBuilderTest extends TestCase
         self::assertSame('/var/log/php://weird.log', $config['log_file']);
     }
 
+    /**
+     * @return iterable<string, array{array<string, mixed>, ?int}>
+     */
+    public static function validMaxConnections(): iterable
+    {
+        yield 'not set' => [[], null];
+        yield 'explicit null' => [['max_connections' => null], null];
+        yield 'positive' => [['max_connections' => 1000], 1000];
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    #[DataProvider('validMaxConnections')]
+    public function testMaxConnectionsAcceptsNullAndAPositiveInteger(array $options, ?int $expected): void
+    {
+        self::assertSame($expected, $this->processServer($options)['max_connections']);
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function invalidMaxConnections(): iterable
+    {
+        yield 'zero' => [0];
+        yield 'negative' => [-1];
+        yield 'string' => ['10'];
+    }
+
+    #[DataProvider('invalidMaxConnections')]
+    public function testMaxConnectionsRejectsOtherValues(mixed $value): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('max_connections');
+
+        $this->processServer(['max_connections' => $value]);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    private function processServer(array $options): array
+    {
+        $configurator = $this->createDefinitionConfigurator();
+        (new ConfigurationTreeBuilder())->configure($configurator);
+        $root = $configurator->rootNode();
+        self::assertInstanceOf(ArrayNodeDefinition::class, $root);
+
+        $config = (new Processor())->process($root->getNode(true), [['servers' => [['name' => 'web', ...$options]]]]);
+
+        return $config['servers'][0];
+    }
+
     private function createDefinitionConfigurator(): DefinitionConfigurator
     {
         $treeBuilder = new TreeBuilder('workerman');
@@ -720,5 +816,184 @@ final class ConfigurationTreeBuilderTest extends TestCase
         $loader = new DefinitionFileLoader($treeBuilder, $fileLocator);
 
         return new DefinitionConfigurator($treeBuilder, $loader, __FILE__, __FILE__);
+    }
+
+    public function testConfiguredTreeKeepsOnlyTheSetSslOptions(): void
+    {
+        $options = [
+            'passphrase' => 'secret',
+            'cafile' => '/ca.pem',
+            'verify_peer' => true,
+            'crypto_method' => 'TLSv1.2',
+            'ciphers' => 'HIGH',
+            'disable_compression' => true,
+        ];
+
+        self::assertSame($options, $this->processServer(['ssl_options' => $options])['ssl_options']);
+        self::assertSame(['verify_peer' => false], $this->processServer(['ssl_options' => ['verify_peer' => false]])['ssl_options']);
+        self::assertArrayNotHasKey('ssl_options', $this->processServer([]));
+    }
+
+    /**
+     * @return iterable<string, array{mixed, string}>
+     */
+    public static function invalidSslOptions(): iterable
+    {
+        yield 'unknown key' => [['pass_phrase_typo' => 'x'], 'Unrecognized option "pass_phrase_typo"'];
+        yield 'local_cert' => [['local_cert' => '/c.pem'], 'Unrecognized option "local_cert"'];
+        yield 'local_pk' => [['local_pk' => '/k.pem'], 'Unrecognized option "local_pk"'];
+        yield 'not a map' => ['secret-value', 'Expected "array"'];
+        yield 'passphrase' => [['passphrase' => 12345], 'The "passphrase" option must be a string.'];
+        yield 'cafile' => [['cafile' => true], 'The "cafile" option must be a string.'];
+        yield 'ciphers' => [['ciphers' => 1], 'The "ciphers" option must be a string.'];
+        yield 'verify_peer' => [['verify_peer' => 'yes'], 'Expected "bool"'];
+        yield 'disable_compression' => [['disable_compression' => 1], 'Expected "bool"'];
+        yield 'old version' => [['crypto_method' => 'TLSv1.0'], 'must be "TLSv1.2" or "TLSv1.3"'];
+        yield 'PHP constant value' => [['crypto_method' => 64], 'must be "TLSv1.2" or "TLSv1.3"'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidSslOptions')]
+    public function testConfiguredTreeRejectsInvalidSslOptions(mixed $options, string $message): void
+    {
+        $this->expectException(\Symfony\Component\Config\Definition\Exception\InvalidConfigurationException::class);
+        $this->expectExceptionMessage($message);
+
+        $this->processServer(['ssl_options' => $options]);
+    }
+
+    public function testNullSslOptionIsNotSet(): void
+    {
+        self::assertSame([], $this->processServer(['ssl_options' => ['verify_peer' => null, 'disable_compression' => null]])['ssl_options']);
+    }
+
+    public function testSocketOptionsReachTheServerConfig(): void
+    {
+        self::assertSame(
+            ['backlog' => 1024, 'ipv6_v6only' => false],
+            $this->processServer(['socket' => ['backlog' => 1024, 'ipv6_v6only' => false]])['socket'],
+        );
+    }
+
+    public function testSocketOptionsAreNotSetByDefault(): void
+    {
+        self::assertArrayNotHasKey('socket', $this->processServer([]));
+        self::assertSame([], $this->processServer(['socket' => null])['socket']);
+        self::assertSame([], $this->processServer(['socket' => ['backlog' => null, 'ipv6_v6only' => null]])['socket']);
+    }
+
+    /**
+     * @return iterable<string, array{mixed, string}>
+     */
+    public static function invalidSocketOptions(): iterable
+    {
+        yield 'zero backlog' => [['backlog' => 0], 'too small'];
+        yield 'negative backlog' => [['backlog' => -1], 'too small'];
+        yield 'backlog above an int of C' => [['backlog' => 2_147_483_648], 'too big'];
+        yield 'string backlog' => [['backlog' => '10'], 'Expected "int"'];
+        yield 'int ipv6_v6only' => [['ipv6_v6only' => 1], 'Expected "bool"'];
+        yield 'other option' => [['bindto' => '0:0'], 'Unrecognized option "bindto"'];
+        yield 'not a map' => ['1024', 'Expected "array"'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidSocketOptions')]
+    public function testConfiguredTreeRejectsInvalidSocketOptions(mixed $options, string $message): void
+    {
+        $this->expectException(\Symfony\Component\Config\Definition\Exception\InvalidConfigurationException::class);
+        $this->expectExceptionMessage($message);
+
+        $this->processServer(['socket' => $options]);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, int|null}>
+     */
+    public static function validSendBufferSizes(): iterable
+    {
+        yield 'not set' => [[], null];
+        yield 'explicit null' => [['max_send_buffer_size' => null], null];
+        yield 'minimum' => [['max_send_buffer_size' => 1_048_576], 1_048_576];
+        yield 'very big' => [['max_send_buffer_size' => PHP_INT_MAX], PHP_INT_MAX];
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('validSendBufferSizes')]
+    public function testMaxSendBufferSizeAcceptsNullAndAnIntegerFromOneMegabyte(array $config, ?int $expected): void
+    {
+        self::assertSame($expected, $this->processRoot($config)['max_send_buffer_size'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function invalidSendBufferSizes(): iterable
+    {
+        yield 'zero' => [0];
+        yield 'negative' => [-1];
+        yield 'below the default of Workerman' => [1_048_575];
+        yield 'string' => ['4194304'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidSendBufferSizes')]
+    public function testMaxSendBufferSizeRejectsOtherValues(mixed $value): void
+    {
+        $this->expectException(\Symfony\Component\Config\Definition\Exception\InvalidConfigurationException::class);
+        $this->expectExceptionMessage('max_send_buffer_size');
+
+        $this->processRoot(['max_send_buffer_size' => $value]);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, int|null}>
+     */
+    public static function validLogFileSizes(): iterable
+    {
+        yield 'not set' => [[], null];
+        yield 'explicit null' => [['log_file_max_size' => null], null];
+        yield 'never cut' => [['log_file_max_size' => 0], 0];
+        yield 'a size' => [['log_file_max_size' => 52_428_800], 52_428_800];
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('validLogFileSizes')]
+    public function testLogFileMaxSizeAcceptsNullAndAnIntegerFromZero(array $config, ?int $expected): void
+    {
+        self::assertSame($expected, $this->processRoot($config)['log_file_max_size'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function invalidLogFileSizes(): iterable
+    {
+        yield 'negative' => [-1];
+        yield 'string' => ['1024'];
+        yield 'float' => [1.5];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidLogFileSizes')]
+    public function testLogFileMaxSizeRejectsOtherValues(mixed $value): void
+    {
+        $this->expectException(\Symfony\Component\Config\Definition\Exception\InvalidConfigurationException::class);
+        $this->expectExceptionMessage('log_file_max_size');
+
+        $this->processRoot(['log_file_max_size' => $value]);
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @return array<string, mixed>
+     */
+    private function processRoot(array $config): array
+    {
+        $configurator = $this->createDefinitionConfigurator();
+        (new ConfigurationTreeBuilder())->configure($configurator);
+        $root = $configurator->rootNode();
+        self::assertInstanceOf(ArrayNodeDefinition::class, $root);
+
+        return (new Processor())->process($root->getNode(true), [$config]);
     }
 }

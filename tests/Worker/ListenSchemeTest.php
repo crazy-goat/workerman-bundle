@@ -23,6 +23,7 @@ final class ListenSchemeTest extends TestCase
         yield 'http with port' => ['http://0.0.0.0:80', ListenScheme::Http];
         yield 'http with ipv6' => ['http://[::]:8080', ListenScheme::Http];
         yield 'http with hostname' => ['http://localhost:8000', ListenScheme::Http];
+        yield 'http on a unix socket' => ['http+unix:///run/app/app.sock', ListenScheme::HttpUnix];
         yield 'https with port' => ['https://0.0.0.0:443', ListenScheme::Https];
         yield 'https with hostname' => ['https://example.com:8443', ListenScheme::Https];
     }
@@ -32,7 +33,7 @@ final class ListenSchemeTest extends TestCase
     {
         $this->expectException(UnsupportedListenSchemeException::class);
         $this->expectExceptionMessage(sprintf(
-            'Unsupported listen scheme in "%s". Supported schemes: http://, https://',
+            'Unsupported listen scheme in "%s". Supported schemes: http://, https://, http+unix://',
             $listen,
         ));
 
@@ -49,6 +50,22 @@ final class ListenSchemeTest extends TestCase
         yield 'no scheme just path' => ['/var/run/workerman.sock'];
         yield 'random string' => ['not-a-url'];
         yield 'only port' => [':8080'];
+    }
+
+    #[DataProvider('provideUnixHints')]
+    public function testFromListenExplainsOtherUnixForms(string $listen, string $message): void
+    {
+        $this->expectException(UnsupportedListenSchemeException::class);
+        $this->expectExceptionMessage($message);
+
+        ListenScheme::fromListen($listen);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function provideUnixHints(): iterable
+    {
+        yield 'https on a unix socket' => ['https+unix:///run/app.sock', 'TLS is not supported on a Unix socket'];
+        yield 'bare unix' => ['unix:///run/app.sock', 'http+unix://'];
     }
 
     #[DataProvider('provideWebSocketListenUrls')]
@@ -83,6 +100,7 @@ final class ListenSchemeTest extends TestCase
     {
         yield 'http keeps http' => [ListenScheme::Http, 'http://'];
         yield 'https becomes http' => [ListenScheme::Https, 'http://'];
+        yield 'http+unix becomes unix' => [ListenScheme::HttpUnix, 'unix://'];
     }
 
     #[DataProvider('provideTransportExpectations')]
@@ -96,6 +114,7 @@ final class ListenSchemeTest extends TestCase
     {
         yield 'http uses tcp' => [ListenScheme::Http, 'tcp'];
         yield 'https uses ssl' => [ListenScheme::Https, 'ssl'];
+        yield 'http+unix uses unix' => [ListenScheme::HttpUnix, 'unix'];
     }
 
     #[DataProvider('provideSslExpectations')]
@@ -109,12 +128,13 @@ final class ListenSchemeTest extends TestCase
     {
         yield 'http needs no ssl' => [ListenScheme::Http, false];
         yield 'https needs ssl' => [ListenScheme::Https, true];
+        yield 'http+unix needs no ssl' => [ListenScheme::HttpUnix, false];
     }
 
     public function testEnumValuesMatchListenPrefixes(): void
     {
         $this->assertSame('http', ListenScheme::Http->value);
         $this->assertSame('https', ListenScheme::Https->value);
-        $this->assertSame(['http', 'https'], array_column(ListenScheme::cases(), 'value'));
+        $this->assertSame(['http', 'https', 'http+unix'], array_column(ListenScheme::cases(), 'value'));
     }
 }

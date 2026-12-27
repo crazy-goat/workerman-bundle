@@ -9,6 +9,8 @@ use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\ResponseConverter;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\BinaryFileResponseStrategy;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\DefaultResponseStrategy;
+use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
+use CrazyGoat\WorkermanBundle\Http\Response\Strategy\NotModifiedResponse;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\Middleware\SymfonyController;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\RebootStrategyInterface;
@@ -650,6 +652,59 @@ final class HttpRequestHandlerTest extends TestCase
         }
 
         return $count;
+    }
+
+    /**
+     * @return iterable<string, array{WorkermanResponse, ?string}>
+     */
+    public static function emptyStatusResponses(): iterable
+    {
+        yield '204' => [new WorkermanResponse(204), null];
+        yield '204 with a length' => [new WorkermanResponse(204, ['content-length' => '5'], 'hello'), null];
+        yield '304' => [new WorkermanResponse(304, ['ETag' => '"abc"'], 'hello'), null];
+        yield '304 with the length of the full response' => [new HeadResponse(304, [], 7), '7'];
+        yield '304 from the static files middleware' => [new NotModifiedResponse(['ETag' => '"abc"']), null];
+    }
+
+    #[DataProvider('emptyStatusResponses')]
+    public function testEmptyStatusHasNoDefaultContentHeaders(WorkermanResponse $response, ?string $length): void
+    {
+        $wire = $this->wireOf(static fn(): WorkermanResponse => $response);
+
+        self::assertStringEndsWith("\r\n\r\n", $wire);
+        self::assertStringNotContainsStringIgnoringCase('Content-Type', $wire);
+        self::assertSame($length === null ? 0 : 1, preg_match_all('/^content-length: (.*)\r$/mi', $wire, $matches));
+        self::assertSame($length, $matches[1][0] ?? null);
+    }
+
+    public function testEmptyStatusKeepsTheContentTypeOfTheApplication(): void
+    {
+        $wire = $this->wireOf(static fn(): WorkermanResponse => new WorkermanResponse(304, ['Content-Type' => 'text/css']));
+
+        self::assertStringContainsString("\r\nContent-Type: text/css\r\n", $wire);
+        self::assertStringNotContainsString('Content-Length', $wire);
+    }
+
+    /**
+     * @param \Closure(): WorkermanResponse $respond
+     */
+    private function wireOf(\Closure $respond): string
+    {
+        $middleware = new class ($respond) implements MiddlewareInterface {
+            public function __construct(private readonly \Closure $respond)
+            {
+            }
+
+            public function __invoke(Request $request, callable $next): WorkermanResponse
+            {
+                return ($this->respond)();
+            }
+        };
+        $connection = new MockTcpConnection();
+        $this->handler->withMiddlewares($middleware);
+        ($this->handler)($connection, new Request(self::HTTP11));
+
+        return $connection->sentData[0];
     }
 
     public function testDoTerminateCallsControllerTerminateIfNeeded(): void
@@ -1567,5 +1622,122 @@ final class HttpRequestHandlerTest extends TestCase
 
         self::assertStringContainsString('X-Short: true', $connection2->sentData[0]);
         self::assertStringNotContainsString('X-Pass: pass-value', $connection2->sentData[0]);
+    }
+
+    public function testReusedResponseGetsOnlyTheHeadersOfTheCurrentConnection(): void
+    {
+        $shared = new WorkermanResponse(200, [], 'shared');
+        $this->handler->withMiddlewares($this->middlewareReturning($shared, $first = new MockTcpConnection(), 'PHPSID=first'));
+        ($this->handler)($first, new Request("GET / HTTP/1.0\r\nHost: test\r\n\r\n"));
+
+        $this->handler->withMiddlewares($this->middlewareReturning($shared));
+        $second = new MockTcpConnection();
+        ($this->handler)($second, new Request(self::HTTP11));
+
+        self::assertStringContainsString('Set-Cookie: PHPSID=first', $first->sentData[0]);
+        self::assertStringStartsWith('HTTP/1.1 200', $second->sentData[0]);
+        self::assertStringNotContainsString('Set-Cookie', $second->sentData[0]);
+        self::assertStringNotContainsString('Connection: close', $second->sentData[0]);
+        self::assertSame([], $shared->getHeaders(), 'The response of the middleware must stay as it was');
+    }
+
+    public function testReusedFileResponseHasOneContentLength(): void
+    {
+        $this->handler->withMiddlewares($this->middlewareReturning((new WorkermanResponse())->withFile(__FILE__)));
+        $connection = new MockTcpConnection();
+
+        ($this->handler)($connection, new Request(self::HTTP11));
+        ($this->handler)($connection, new Request(self::HTTP11));
+
+        self::assertSame(1, substr_count($connection->sentData[2], "\r\nContent-Length: "));
+        self::assertSame(1, substr_count($connection->sentData[2], "\r\nAccept-Ranges: "));
+    }
+
+    /**
+     * @return iterable<string, array{WorkermanResponse, string}>
+     */
+    public static function bundleResponses(): iterable
+    {
+        yield 'HEAD answer' => [new HeadResponse(200, [], 42), "\r\nContent-Length: 42\r\n"];
+        yield '304 answer' => [new NotModifiedResponse(['ETag' => '"a"']), 'HTTP/1.1 304 '];
+    }
+
+    #[DataProvider('bundleResponses')]
+    public function testCopiedBundleResponseKeepsItsWireFormat(WorkermanResponse $shared, string $expected): void
+    {
+        $this->handler->withMiddlewares($this->middlewareReturning($shared));
+        $connection = new MockTcpConnection();
+
+        ($this->handler)($connection, new Request("GET / HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n"));
+
+        self::assertStringContainsString($expected, $connection->sentData[0]);
+        self::assertStringContainsString("Connection: close\r\n", $connection->sentData[0]);
+        self::assertNull($shared->getHeader('Connection'));
+    }
+
+    /**
+     * @return iterable<string, array{WorkermanResponse|null, string, int}>
+     */
+    public static function headAnswers(): iterable
+    {
+        yield 'text' => [new WorkermanResponse(403, ['X-A' => 'b'], 'Forbidden'), 'HTTP/1.1 403 Forbidden', 9];
+        yield 'file' => [(new WorkermanResponse())->withFile(__FILE__), 'HTTP/1.1 200 OK', (int) filesize(__FILE__)];
+        yield 'part of a file' => [(new WorkermanResponse())->withFile(__FILE__, 10, 5), 'HTTP/1.1 200 OK', 5];
+        yield 'exception' => [null, 'HTTP/1.1 500 Internal Server Error', 21];
+    }
+
+    #[DataProvider('headAnswers')]
+    public function testHeadAnswerHasNoBody(?WorkermanResponse $response, string $statusLine, int $length): void
+    {
+        $this->handler->withMiddlewares($response instanceof WorkermanResponse ? $this->middlewareReturning($response) : new class implements MiddlewareInterface {
+            public function __invoke(Request $request, callable $next): WorkermanResponse
+            {
+                throw new \RuntimeException('Expected by the test');
+            }
+        });
+        $connection = new MockTcpConnection();
+
+        ($this->handler)($connection, new Request("HEAD / HTTP/1.1\r\nHost: test\r\n\r\n"));
+
+        self::assertCount(1, $connection->sentData);
+        self::assertStringStartsWith($statusLine . "\r\n", $connection->sentData[0]);
+        self::assertStringEndsWith("\r\n\r\n", $connection->sentData[0]);
+        self::assertStringContainsString("\r\nContent-Length: {$length}\r\n", $connection->sentData[0]);
+    }
+
+    public function testHeadersLeftOnTheConnectionDoNotReachTheNextResponse(): void
+    {
+        $connection = new MockTcpConnection();
+        $connection->context = new \stdClass();
+        $connection->context->responseSentDirectly = true;
+        $this->handler->withMiddlewares($this->middlewareReturning(new WorkermanResponse(), $connection, 'PHPSID=earlier'));
+        ($this->handler)($connection, new Request(self::HTTP11));
+
+        $this->handler->withMiddlewares($this->middlewareReturning(new WorkermanResponse()));
+        ($this->handler)($connection, new Request(self::HTTP11));
+
+        self::assertCount(1, $connection->sentData);
+        self::assertStringNotContainsString('Set-Cookie', $connection->sentData[0]);
+    }
+
+    private function middlewareReturning(WorkermanResponse $response, ?MockTcpConnection $connection = null, string $cookie = ''): MiddlewareInterface
+    {
+        return new class ($response, $connection, $cookie) implements MiddlewareInterface {
+            public function __construct(
+                private readonly WorkermanResponse $response,
+                private readonly ?MockTcpConnection $connection,
+                private readonly string $cookie,
+            ) {
+            }
+
+            public function __invoke(Request $request, callable $next): WorkermanResponse
+            {
+                if ($this->connection instanceof MockTcpConnection) {
+                    $this->connection->headers['Set-Cookie'] = [$this->cookie];
+                }
+
+                return $this->response;
+            }
+        };
     }
 }

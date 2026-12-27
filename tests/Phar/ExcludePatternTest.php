@@ -69,6 +69,9 @@ final class ExcludePatternTest extends TestCase
         yield 'delimited pattern'              => ['#(a+)+#'];
         yield 'escaped char before quantifier' => ['(\.+)+'];
         yield 'class before quantifier'        => ['([ab]+)+'];
+        yield 'group after lookbehind'         => ['(?<=x)(a+)+'];
+        yield 'group after negative lookbehind' => ['(?<!x)(a+)+'];
+        yield 'group inside lookbehind'        => ['(?<=(a+)+)b'];
     }
 
     /** @return iterable<string, array{0:string, 1:string, 2:bool}> */
@@ -103,14 +106,27 @@ final class ExcludePatternTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage(
             'Exclude pattern "#(a+)+#" contains a nested unbounded quantifier '
-            . '(e.g. "(a+)+", "(.+)*", "(a|a)+"). Such patterns can trigger '
+            . '(e.g. "(a+)+", "(.+)*"). Such patterns can trigger '
             . 'catastrophic PCRE backtracking and would hang the PHAR build. '
-            . 'Please rewrite the pattern using atomic groups ("(?>...)") '
-            . 'or possessive quantifiers supported by PCRE, or constrain it '
-            . 'with explicit non-nested bounds.',
+            . 'Remove the outer quantifier.',
         );
 
         new ExcludePattern('#(a+)+#');
+    }
+
+    public function testMatchThrowsOnPcreErrorAndNamesThePattern(): void
+    {
+        $pattern = new ExcludePattern('#((a|aa)+b|a+)$#');
+        $previous = ini_set('pcre.backtrack_limit', '1000');
+
+        try {
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('Exclude pattern "#((a|aa)+b|a+)$#" failed on path "' . str_repeat('a', 30) . '"');
+
+            $pattern->matches(str_repeat('a', 30));
+        } finally {
+            ini_set('pcre.backtrack_limit', (string) $previous);
+        }
     }
 
     public function testRejectsInvalidPcreAtConstruction(): void

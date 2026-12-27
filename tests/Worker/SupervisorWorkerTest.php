@@ -306,6 +306,19 @@ final class SupervisorWorkerTest extends TestCase
         );
     }
 
+    public function testAsyncValueThatIsNotABooleanIsRejected(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('"async"');
+
+        new SupervisorWorker(
+            $this->kernelFactory,
+            null,
+            null,
+            ['service1' => ['async' => 'false']],
+        );
+    }
+
     public function testOnWorkerStartClosureCarriesRestartBackoff(): void
     {
         new SupervisorWorker(

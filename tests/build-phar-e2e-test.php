@@ -120,34 +120,41 @@ try {
     assertEq('ok', $data['status'] ?? null, 'Response status');
     echo "   HTTP/{$code}: {$body}\n";
 
-    echo "\n5) Reloading server...\n";
+    echo "\n5) Server status...\n";
+    [$out, $ret] = pharExec($pharPath, 'status');
+    assertCommandSucceeds([$out, $ret], 'PHAR status failed');
+    if (!str_contains(implode("\n", $out), 'Integration test server')) {
+        throw new \RuntimeException('PHAR status does not show the server: ' . implode("\n", $out));
+    }
+
+    echo "\n6) Reloading server...\n";
     [$out, $ret] = pharExec($pharPath, 'reload');
     assertCommandSucceeds([$out, $ret], 'PHAR reload failed');
     echo "   " . trim(implode("\n   ", $out)) . "\n";
 
-    echo "\n6) HTTP after reload...\n";
+    echo "\n7) HTTP after reload...\n";
     [$code, $body] = waitForHealth('http://127.0.0.1:8887/health');
     assertEq(200, $code, 'HTTP status after reload');
     assertEq('ok', json_decode($body, true)['status'] ?? null, 'Response status after reload');
     echo "   HTTP/{$code}: {$body}\n";
 
-    echo "\n7) Restarting server...\n";
+    echo "\n8) Restarting server...\n";
     [$out, $ret] = pharExec($pharPath, 'restart -d');
     assertCommandSucceeds([$out, $ret], 'PHAR restart failed');
     echo "   " . (trim(implode("\n   ", $out)) ?: 'Restarted') . "\n";
 
-    echo "\n8) HTTP after restart...\n";
+    echo "\n9) HTTP after restart...\n";
     [$code, $body] = waitForHealth('http://127.0.0.1:8887/health');
     assertEq(200, $code, 'HTTP status after restart');
     assertEq('ok', json_decode($body, true)['status'] ?? null, 'Response status after restart');
     echo "   HTTP/{$code}: {$body}\n";
 
-    echo "\n9) Stopping server...\n";
+    echo "\n10) Stopping server...\n";
     [$out, $ret] = pharExec($pharPath, 'stop');
     assertCommandSucceeds([$out, $ret], 'PHAR stop failed');
     echo "   " . trim(implode("\n   ", $out)) . "\n";
 
-    echo "\n10) Verifying server is stopped...\n";
+    echo "\n11) Verifying server is stopped...\n";
     [$code, , ] = httpGet('http://127.0.0.1:8887/health', 2);
     if ($code !== 0) {
         throw new \RuntimeException('Server still responding after stop (HTTP ' . $code . ')');
