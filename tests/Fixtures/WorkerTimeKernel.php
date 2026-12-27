@@ -168,7 +168,7 @@ final class WorkerTimeKernel extends Kernel
             'servers' => [[
                 'name' => 'time',
                 'listen' => 'http+unix://' . $this->dir . '/app.sock',
-                'processes' => 1,
+                'processes' => $options['processes'] ?? 1,
                 'max_execution_time' => $options['max_execution_time'] ?? 0,
                 'hard_execution_time' => $options['hard_execution_time'] ?? 0,
                 'request_id' => $options['request_id'] ?? false,

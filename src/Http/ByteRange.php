@@ -32,10 +32,10 @@ final readonly class ByteRange
 
         [, $first, $last] = $match;
         if ($first === '') {
-            return $last === '' ? null : self::between(max(0, $size - (int) $last), $size - 1, $size);
+            return self::suffix($last, $size);
         }
 
-        if ($last !== '' && (int) $last < (int) $first) {
+        if ($last !== '' && self::isBelow($last, $first)) {
             return null;
         }
 
@@ -45,6 +45,22 @@ final readonly class ByteRange
     public function isSatisfiable(): bool
     {
         return $this->length > 0;
+    }
+
+    private static function suffix(string $length, int $size): ?self
+    {
+        if ($length === '' || ($size === 0 && ltrim($length, '0') !== '')) {
+            return null;
+        }
+
+        return self::between(max(0, $size - (int) $length), $size - 1, $size);
+    }
+
+    private static function isBelow(string $number, string $other): bool
+    {
+        [$number, $other] = [ltrim($number, '0'), ltrim($other, '0')];
+
+        return (\strlen($number) <=> \strlen($other) ?: strcmp($number, $other)) < 0;
     }
 
     private static function between(int $first, int $last, int $size): self

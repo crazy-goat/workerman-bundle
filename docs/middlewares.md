@@ -285,6 +285,8 @@ The middleware supports one range: `bytes=0-3`, `bytes=4-` or `bytes=-4`.
 | A range that starts after the end of the file, or `bytes=-0` | 416 with `Content-Range: bytes */<size>`. |
 | A wrong value, another unit, or more than one range | 200 with the whole file. |
 
+An empty file has no bytes, so the answer to `bytes=-4` for it is 200 with the empty file. Another range gives 416.
+
 `If-Range` uses a strong comparison.
 The value must be equal to the `ETag` or to the `Last-Modified` value of the file.
 A tag with `W/` never matches.

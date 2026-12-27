@@ -33,18 +33,31 @@ final class HardExecutionTimeE2ETest extends WorkerTimeTestCase
         self::assertSame([], glob($this->dir . '/workerman.shared-*'));
     }
 
-    public function testManyShortRequestsAndAnIdleWorkerKeepTheWorker(): void
+    public function testRequestsThatAreShorterThanTheLimitKeepTheWorker(): void
     {
         $first = $this->start(['hard_execution_time' => 2]);
         $until = microtime(true) + 3.5;
         while (microtime(true) < $until) {
             self::assertStringContainsString("\r\n\r\n$first", $this->exchange('/pid?ms=900'));
         }
-        \usleep(3_000_000);
 
-        self::assertStringContainsString("\r\n\r\n$first", $this->exchange('/pid'));
         self::assertSame([$first], $this->workers());
         self::assertStringNotContainsString('hard_execution_time', $this->log());
+    }
+
+    public function testAnIdleWorkerStaysWhileTheMasterKillsAStuckOne(): void
+    {
+        $this->start(['hard_execution_time' => 1, 'processes' => 2]);
+        $this->waitForWorkers(2);
+        $workers = $this->workers();
+        $served = (int) explode("\r\n\r\n", $this->exchange('/pid'))[1];
+        self::assertContains($served, $workers);
+
+        self::assertSame('', $this->exchange('/stuck'), $this->log());
+
+        $this->waitForWorkers(3);
+        self::assertSame(1, substr_count($this->log(), 'gets SIGKILL'));
+        self::assertCount(1, array_filter($workers, static fn(int $pid): bool => posix_kill($pid, 0)));
     }
 
     public function testTheLimitActsAfterAReload(): void

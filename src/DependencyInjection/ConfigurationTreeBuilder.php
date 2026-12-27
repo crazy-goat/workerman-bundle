@@ -267,6 +267,10 @@ final readonly class ConfigurationTreeBuilder
                             ->end()
                         ->end()
                     ->end()
+                ->validate()
+                    ->ifTrue(static fn(array $options): bool => $options['enabled'] === true && $options['listen'] === '')
+                    ->thenInvalid('The "metrics.listen" option must not be empty when "metrics.enabled" is true.')
+                    ->end()
             ->end();
     }
 

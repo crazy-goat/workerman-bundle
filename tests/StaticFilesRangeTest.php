@@ -76,7 +76,8 @@ final class StaticFilesRangeTest extends TestCase
         yield 'start after the end' => ['/file.txt', 'bytes=99999999999999999999-'];
         yield 'empty suffix' => ['/file.txt', 'bytes=-0'];
         yield 'empty file' => ['/empty.txt', 'bytes=0-'];
-        yield 'suffix of an empty file' => ['/empty.txt', 'bytes=-4'];
+        yield 'empty suffix of an empty file' => ['/empty.txt', 'bytes=-0'];
+        yield 'huge start and end' => ['/file.txt', 'bytes=99999999999999999998-99999999999999999999'];
     }
 
     #[DataProvider('unsatisfiableRanges')]
@@ -98,6 +99,8 @@ final class StaticFilesRangeTest extends TestCase
         foreach (['', 'bytes=', 'bytes=-', 'bytes=3-1', 'bytes=a-b', 'bytes=0-1,3-4', 'items=0-3', 'bytes 0-3', 'bytes=+1-3'] as $range) {
             yield '"' . $range . '"' => ["Range: {$range}\r\n"];
         }
+        yield 'end before the start, above PHP_INT_MAX' => ["Range: bytes=99999999999999999999-99999999999999999998\r\n"];
+        yield 'end with fewer digits than the start' => ["Range: bytes=100000000000000000000-0099999999999999999999\r\n"];
         yield 'two header lines' => ["Range: bytes=0-1\r\nRange: bytes=3-4\r\n"];
     }
 
@@ -109,6 +112,15 @@ final class StaticFilesRangeTest extends TestCase
         self::assertStringStartsWith('HTTP/1.1 200 ', $wire);
         self::assertStringNotContainsString('Content-Range', $wire);
         self::assertStringEndsWith("\r\n\r\n" . self::CONTENT, $wire);
+    }
+
+    public function testASuffixRangeOfAnEmptyFileSendsTheEmptyFile(): void
+    {
+        $wire = $this->wire($this->get('/empty.txt', "Range: bytes=-4\r\n"));
+
+        self::assertStringStartsWith('HTTP/1.1 200 ', $wire);
+        self::assertStringContainsString("\r\nContent-Length: 0\r\n", $wire);
+        self::assertStringNotContainsString('Content-Range', $wire);
     }
 
     public function testIfRangeComparesStrongly(): void
