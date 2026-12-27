@@ -97,19 +97,42 @@ final class WorkerDrain
     {
         Handover::startDraining();
 
-        $firstRequestUntil = hrtime(true) + (int) (self::$firstRequestSeconds * 1_000_000_000);
-        Timer::add(self::CHECK_INTERVAL, static function () use ($worker, $firstRequestUntil): void {
-            $isFirstRequestOver = hrtime(true) >= $firstRequestUntil;
+        $window = (int) (self::$firstRequestSeconds * 1_000_000_000);
+        $firstRequestUntil = hrtime(true) + $window;
+        Timer::add(self::CHECK_INTERVAL, static function () use ($worker, $window, $firstRequestUntil): void {
             foreach ($worker->connections as $connection) {
-                if ($connection instanceof TcpConnection
-                    && self::isIdle($connection)
-                    && ($isFirstRequestOver || ($connection->context->requestCompleted ?? false) === true)
-                ) {
-                    $connection->lingerTimeout = self::LINGER_SECONDS;
-                    FileStream::closeInStages($connection);
+                if (!$connection instanceof TcpConnection || !$connection->context instanceof \stdClass) {
+                    continue;
+                }
+
+                if (self::isHandshaking($connection)) {
+                    $connection->context->firstRequestUntil = hrtime(true) + $window;
+                } else {
+                    self::closeIfIdle($connection, $connection->context, $firstRequestUntil);
                 }
             }
         });
+    }
+
+    private static function closeIfIdle(TcpConnection $connection, \stdClass $context, int $firstRequestUntil): void
+    {
+        $isUsed = ($context->requestCompleted ?? false) === true;
+        if (!$isUsed && hrtime(true) < ($context->firstRequestUntil ?? $firstRequestUntil)) {
+            return;
+        }
+
+        if (!self::isIdle($connection)) {
+            return;
+        }
+
+        $connection->lingerTimeout = $isUsed ? self::LINGER_SECONDS : 0.0;
+        FileStream::closeInStages($connection);
+    }
+
+    private static function isHandshaking(TcpConnection $connection): bool
+    {
+        return $connection->transport === 'ssl'
+            && (fn(): bool => $this->sslHandshakeCompleted !== true)->call($connection);
     }
 
     private static function isIdle(TcpConnection $connection): bool

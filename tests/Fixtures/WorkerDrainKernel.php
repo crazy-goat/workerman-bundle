@@ -98,6 +98,9 @@ final class WorkerDrainKernel extends Kernel
         $container->extension('framework', ['test' => true]);
 
         $maxRequests = (int) \getenv('WMB_DRAIN_MAX_REQUESTS');
+        $tls = \str_starts_with((string) \getenv('WMB_DRAIN_LISTEN'), 'https://')
+            ? ['local_cert' => $this->runtimeDir . '/server.pem', 'local_pk' => $this->runtimeDir . '/server.key']
+            : [];
         $container->extension('workerman', [
             'pid_file' => $this->runtimeDir . '/workerman.pid',
             'log_file' => $this->runtimeDir . '/workerman.log',
@@ -115,6 +118,7 @@ final class WorkerDrainKernel extends Kernel
                 'processes' => 1,
                 'reuse_port' => (bool) \getenv('WMB_DRAIN_REUSE_PORT'),
                 'health_check' => '/health',
+                ...$tls,
             ]],
         ]);
     }

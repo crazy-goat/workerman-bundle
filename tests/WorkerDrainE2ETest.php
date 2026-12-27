@@ -136,6 +136,52 @@ final class WorkerDrainE2ETest extends TestCase
         $this->assertStopped($start);
     }
 
+    public function testGracefulStopLetsATlsHandshakeFinish(): void
+    {
+        TlsTestCertificates::create($this->dir, 'secret');
+        $this->start(scheme: 'https');
+        $client = $this->connect();
+        \stream_set_blocking($client, false);
+        self::assertSame(0, \stream_socket_enable_crypto($client, true, \STREAM_CRYPTO_METHOD_TLS_CLIENT));
+        $unused = $this->connect();
+        self::assertTrue(\stream_socket_enable_crypto($unused, true, \STREAM_CRYPTO_METHOD_TLS_CLIENT));
+
+        $start = \microtime(true);
+        $this->command('stop -g');
+        $this->assertClosed($unused);
+
+        $handshake = 0;
+        Wait::until(static function () use ($client, &$handshake): bool {
+            $handshake = \stream_socket_enable_crypto($client, true, \STREAM_CRYPTO_METHOD_TLS_CLIENT);
+
+            return $handshake !== 0;
+        }, self::END_WITHIN);
+        self::assertTrue($handshake);
+        \stream_set_blocking($client, true);
+        $this->request($client, '/pid');
+        self::assertStringContainsString('Connection: close', $this->readResponse($client));
+        $this->assertStopped($start);
+    }
+
+    public function testGracefulStopDoesNotAnswerAPipelinedRequestAfterTheClose(): void
+    {
+        $this->start();
+        $witness = $this->keptAlive();
+        $client = $this->connect();
+        \fwrite($client, "GET /pid HTTP/1.1\r\n");
+
+        $start = \microtime(true);
+        $this->command('stop -g');
+        $this->assertClosed($witness);
+        \fwrite($client, "Host: localhost\r\n\r\n");
+        $this->request($client, '/pid');
+
+        $response = $this->readToEnd($client);
+        self::assertSame(1, \substr_count($response, 'HTTP/1.1 200 OK'), $response);
+        self::assertStringContainsString('Connection: close', $response);
+        $this->assertStopped($start);
+    }
+
     #[TestWith(['/slow', '/\r\n\r\n\d+$/'])]
     #[TestWith(['/stream', '/first .*last\r\n0\r\n\r\n$/s'])]
     public function testGracefulStopLetsARunningResponseFinish(string $path, string $expected): void
@@ -191,20 +237,22 @@ final class WorkerDrainE2ETest extends TestCase
         $this->assertNoKill();
     }
 
-    private function start(bool $reusePort = false, int $maxRequests = 0): void
+    private function start(bool $reusePort = false, int $maxRequests = 0, string $scheme = 'http'): void
     {
         $probe = \stream_socket_server('tcp://127.0.0.1:0');
         self::assertIsResource($probe);
         $name = (string) \stream_socket_get_name($probe, false);
         \fclose($probe);
         $this->address = 'tcp://' . $name;
+        $context = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]];
+        \stream_context_set_default($context);
 
         $output = ['file', $this->dir . '/server.log', 'a'];
         $server = \proc_open([\PHP_BINARY, self::APP, 'start'], [1 => $output, 2 => $output], $pipes, null, \getenv() + [
             'WMB_DRAIN_DIR' => $this->dir,
             'APP_CACHE_DIR' => $this->dir . '/cache',
             'APP_LOG_DIR' => $this->dir . '/log',
-            'WMB_DRAIN_LISTEN' => 'http://' . $name,
+            'WMB_DRAIN_LISTEN' => $scheme . '://' . $name,
             'WMB_DRAIN_REUSE_PORT' => $reusePort ? '1' : '',
             'WMB_DRAIN_MAX_REQUESTS' => (string) $maxRequests,
         ]);

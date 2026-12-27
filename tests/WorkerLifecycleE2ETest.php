@@ -31,13 +31,13 @@ final class WorkerLifecycleE2ETest extends TestCase
 
     protected function tearDown(): void
     {
-        if (\is_file($this->dir . '/workerman.pid')) {
-            $this->command(['stop']);
+        if ($this->pending !== null) {
+            $this->close($this->pending, 10);
+            $this->pending = null;
         }
 
-        if ($this->pending !== null) {
-            \proc_close($this->pending);
-            $this->pending = null;
+        if (\is_file($this->dir . '/workerman.pid')) {
+            $this->command(['stop']);
         }
 
         \exec('rm -rf ' . \escapeshellarg($this->dir));
@@ -112,11 +112,10 @@ final class WorkerLifecycleE2ETest extends TestCase
         $connection = $this->connect();
         $first = $this->send($connection);
 
-        \fwrite($connection, "GET /pid HTTP/1.1\r\n");
         $this->pending = $this->open($command);
         self::assertTrue(Wait::until(fn(): bool => \in_array("shutdown $first", $this->events(), true), 10));
 
-        self::assertSame($first, $this->finish($connection, "Host: x\r\n\r\n"), 'The kernel boots again for a late request');
+        self::assertSame($first, $this->send($connection), 'The kernel boots again for a late request');
         self::assertCount(1, \array_keys($this->events(), "started lifecycle 0 $first", true));
         self::assertCount(1, \array_keys($this->events(), "built $first", true));
         \fclose($connection);
@@ -194,15 +193,7 @@ final class WorkerLifecycleE2ETest extends TestCase
      */
     private function send($connection): int
     {
-        return $this->finish($connection, "GET /pid HTTP/1.1\r\nHost: x\r\n\r\n");
-    }
-
-    /**
-     * @param resource $connection
-     */
-    private function finish($connection, string $rest): int
-    {
-        \fwrite($connection, $rest);
+        \fwrite($connection, "GET /pid HTTP/1.1\r\nHost: x\r\n\r\n");
         $response = '';
         while (\preg_match('/\r\n\r\n\d+$/', $response) !== 1) {
             $chunk = \fread($connection, 8192);
@@ -234,13 +225,25 @@ final class WorkerLifecycleE2ETest extends TestCase
     }
 
     /**
+     * @param resource $process
+     */
+    private function close($process, int $seconds): bool
+    {
+        $ended = Wait::until(static fn(): bool => !\proc_get_status($process)['running'], $seconds);
+        if (!$ended) {
+            \proc_terminate($process, \SIGKILL);
+        }
+        \proc_close($process);
+
+        return $ended;
+    }
+
+    /**
      * @param list<string> $arguments
      */
     private function command(array $arguments): string
     {
-        $process = $this->open($arguments);
-        self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($process)['running'], 20), 'The command did not finish');
-        \proc_close($process);
+        self::assertTrue($this->close($this->open($arguments), 20), 'The command did not finish');
 
         return (string) \file_get_contents($this->dir . '/command.log');
     }
