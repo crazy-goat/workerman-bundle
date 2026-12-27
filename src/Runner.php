@@ -570,7 +570,7 @@ readonly class Runner implements RunnerInterface
             return;
         }
 
-        $this->logStartupWarning('[WARN] grpc extension detected: supervised processes and forked task children are terminated with SIGKILL on completion because grpc_shutdown() can hang in forked children — destructors and shutdown functions are skipped for them. See docs/troubleshooting.md "gRPC Extension and Fork Safety".');
+        $this->logStartupWarning('[WARN] grpc extension detected: workers and forked task children are terminated with SIGKILL on completion because grpc_shutdown() can hang in forked children — destructors are skipped for them. See docs/troubleshooting.md "gRPC Extension and Fork Safety".');
     }
 
     protected static function grpcLoaded(): bool
