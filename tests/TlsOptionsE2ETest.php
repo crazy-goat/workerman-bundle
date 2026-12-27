@@ -165,7 +165,7 @@ final class TlsOptionsE2ETest extends TestCase
 
         self::assertTrue(Wait::until(fn(): bool => \str_contains(
             (string) @\file_get_contents($this->dir . '/workerman.log'),
-            'The server "tls" ignores "ssl_options"',
+            'The server "tls" ignores "local_cert", "local_pk", "ssl_options"',
         ), 15));
     }
 

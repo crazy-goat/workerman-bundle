@@ -24,20 +24,63 @@ final class WorkerDrain
 
     private const LINGER_SECONDS = 0.5;
 
+    private const EXIT_BEFORE_KILL_SECONDS = 0.5;
+
+    private const END_CHECK_INTERVAL = 0.01;
+
     private static float $firstRequestSeconds = self::FIRST_REQUEST_SECONDS;
+
+    private static bool $finishing = false;
+
+    /**
+     * @var array<int, true>
+     */
+    private static array $queuedIds = [];
+
+    private static ?Worker $worker = null;
+
+    private static ?\Closure $whenDrained = null;
+
+    private static float $endAt = \INF;
 
     public static function attach(Worker $worker): void
     {
+        self::$worker = $worker;
         $previous = $worker->onWorkerStop;
         $worker->onWorkerStop = static function (Worker $worker) use ($previous): void {
+            if (!Worker::getGracefulStop()) {
+                self::finishWhatArrived($worker);
+            }
+
             if (Worker::getGracefulStop()) {
                 self::closeIdleConnections($worker);
             }
 
             if ($previous !== null) {
-                $previous($worker);
+                self::runWhenDrained($worker, $previous);
             }
         };
+    }
+
+    public static function endBeforeKill(float $killAfter): void
+    {
+        $worker = self::$worker;
+        $seconds = max(0.1, $killAfter - self::EXIT_BEFORE_KILL_SECONDS);
+        $endAt = microtime(true) + $seconds;
+        if (!$worker instanceof Worker || $endAt >= self::$endAt) {
+            return;
+        }
+
+        self::$endAt = $endAt;
+        Timer::add($seconds, static function () use ($worker): void {
+            foreach ($worker->connections as $connection) {
+                if ($connection instanceof TcpConnection) {
+                    $connection->destroy();
+                }
+            }
+            self::runPending();
+            MasterWorker::stopAtOnce();
+        }, [], false);
     }
 
     public static function acceptQueuedBeforeReload(Worker $worker): void
@@ -49,14 +92,12 @@ final class WorkerDrain
         $open = $worker->connections;
         Handover::drain([$worker]);
         $worker->unlisten();
+        self::$queuedIds = array_fill_keys(array_keys(array_diff_key($worker->connections, $open)), true);
+    }
 
-        if (Worker::getGracefulStop() || !self::closeAllWithoutRequest($worker, $open)) {
-            return;
-        }
-        unset($open);
-
-        self::$firstRequestSeconds = self::FIRST_REQUEST_SECONDS_AT_A_FAST_RELOAD;
-        MasterWorker::stopGracefully();
+    public static function isFinishing(): bool
+    {
+        return self::$finishing;
     }
 
     public static function releaseClosed(TcpConnection $connection): void
@@ -69,28 +110,70 @@ final class WorkerDrain
         })->call($connection);
     }
 
-    /**
-     * @param array<mixed> $open
-     */
-    private static function closeAllWithoutRequest(Worker $worker, array $open): bool
+    private static function finishWhatArrived(Worker $worker): void
     {
-        $unanswered = array_diff_key($worker->connections, $open);
-        foreach ($open as $id => $connection) {
-            if ($connection instanceof TcpConnection && self::hasUnreadData($connection)) {
-                $unanswered[$id] = $connection;
+        $unfinished = array_intersect_key($worker->connections, self::$queuedIds);
+        foreach ($worker->connections as $id => $connection) {
+            if ($connection instanceof TcpConnection && self::isUnfinished($connection)) {
+                $unfinished[$id] = $connection;
             }
         }
-        if ($unanswered === []) {
-            return false;
+        if ($unfinished === []) {
+            return;
         }
 
-        foreach (array_diff_key($open, $unanswered) as $connection) {
-            if ($connection instanceof TcpConnection && $connection->getRecvBufferQueueSize() === 0) {
+        foreach (array_diff_key($worker->connections, $unfinished) as $connection) {
+            if ($connection instanceof TcpConnection) {
                 $connection->close();
             }
         }
 
-        return true;
+        self::$finishing = true;
+        self::$firstRequestSeconds = self::FIRST_REQUEST_SECONDS_AT_A_FAST_RELOAD;
+        MasterWorker::stopGracefully();
+        self::endBeforeKill(MasterWorker::stopTimeout());
+    }
+
+    private static function runWhenDrained(Worker $worker, callable $stop): void
+    {
+        if (!Worker::getGracefulStop() || $worker->connections === []) {
+            $stop($worker);
+
+            return;
+        }
+
+        $pid = getmypid();
+        self::$whenDrained = static function () use ($worker, $stop, $pid): void {
+            if (getmypid() === $pid) {
+                $stop($worker);
+            }
+        };
+        register_shutdown_function(self::runPending(...));
+
+        $timer = 0;
+        $timer = Timer::add(self::END_CHECK_INTERVAL, static function () use ($worker, &$timer): void {
+            if ($worker->connections === []) {
+                Timer::del($timer);
+                self::runPending();
+            }
+        });
+    }
+
+    private static function runPending(): void
+    {
+        $pending = self::$whenDrained;
+        self::$whenDrained = null;
+        if ($pending instanceof \Closure) {
+            $pending();
+        }
+    }
+
+    private static function isUnfinished(TcpConnection $connection): bool
+    {
+        return $connection->getRecvBufferQueueSize() > 0
+            || $connection->getSendBufferQueueSize() > 0
+            || ($connection->context->streamSending ?? false) === true
+            || self::hasUnreadData($connection);
     }
 
     private static function closeIdleConnections(Worker $worker): void
@@ -100,12 +183,16 @@ final class WorkerDrain
         $window = (int) (self::$firstRequestSeconds * 1_000_000_000);
         $firstRequestUntil = hrtime(true) + $window;
         Timer::add(self::CHECK_INTERVAL, static function () use ($worker, $window, $firstRequestUntil): void {
+            if (self::$finishing && $worker->connections === []) {
+                MasterWorker::stopAtOnce();
+            }
+
             foreach ($worker->connections as $connection) {
                 if (!$connection instanceof TcpConnection || !$connection->context instanceof \stdClass) {
                     continue;
                 }
 
-                if (self::isHandshaking($connection)) {
+                if (!self::$finishing && self::isHandshaking($connection)) {
                     $connection->context->firstRequestUntil = hrtime(true) + $window;
                 } else {
                     self::closeIfIdle($connection, $connection->context, $firstRequestUntil);

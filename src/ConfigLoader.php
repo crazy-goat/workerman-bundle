@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle;
 
+use CrazyGoat\WorkermanBundle\Exception\ConfigurationNotLoadedException;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Config\ConfigCache;
 use Symfony\Component\Config\Resource\FileResource;
@@ -35,6 +36,46 @@ final class ConfigLoader implements CacheWarmerInterface
         $this->yamlConfigFilePath = sprintf('%s/config/packages/workerman.yaml', $this->projectDir);
         $cacheConfigFilePath = sprintf('%s/workerman/config.cache.php', $cacheDir);
         $this->cache = new ConfigCache($cacheConfigFilePath, $isDebug);
+    }
+
+    private ?\Throwable $loadFailure = null;
+
+    /**
+     * @internal
+     * @param \Closure(): self $load
+     */
+    public static function forServerCommands(\Closure $load, string $projectDir, string $cacheDir, bool $isDebug): self
+    {
+        try {
+            return $load();
+        } catch (\Throwable $e) {
+            $cached = new self($projectDir, $cacheDir, $isDebug);
+            if (!$cached->isCached()) {
+                throw $e;
+            }
+            $cached->loadFailure = $e;
+
+            return $cached;
+        }
+    }
+
+    /**
+     * @internal
+     * @throws ConfigurationNotLoadedException
+     */
+    public function assertLoaded(): void
+    {
+        if ($this->loadFailure instanceof \Throwable) {
+            throw new ConfigurationNotLoadedException('Workerman cannot read the configuration: ' . $this->loadFailure->getMessage(), 0, $this->loadFailure);
+        }
+    }
+
+    /**
+     * @internal
+     */
+    public function isCached(): bool
+    {
+        return is_file($this->cache->getPath());
     }
 
     public function isOptional(): bool

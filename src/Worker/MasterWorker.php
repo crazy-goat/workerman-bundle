@@ -10,12 +10,18 @@ use CrazyGoat\WorkermanBundle\Handover\HandoverWorker;
 use CrazyGoat\WorkermanBundle\Handover\Predecessor;
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
+use Workerman\Events\EventInterface;
+use Workerman\Events\Select;
 use Workerman\Timer;
 use Workerman\Worker;
 
 class MasterWorker extends Worker
 {
     private const OPEN_STDERR = '/dev/fd/2';
+
+    private const SIGNAL_CHECK_SECONDS = 1.0;
+
+    private const FOREGROUND_SIGINT_DELAY = 1;
 
     /** @internal */
     public ?bool $hardExit = null;
@@ -61,6 +67,16 @@ class MasterWorker extends Worker
     public static function stopGracefully(): void
     {
         self::$gracefulStop = true;
+    }
+
+    public static function stopAtOnce(): void
+    {
+        self::$gracefulStop = false;
+    }
+
+    public static function stopTimeout(): float
+    {
+        return self::$stopTimeout;
     }
 
     /**
@@ -109,8 +125,11 @@ class MasterWorker extends Worker
             self::$startFailure = $msg;
         }
 
-        $written = self::onFile(static::$logFile, static function () use ($msg, $decorated): bool {
-            parent::log($msg, $decorated);
+        $write = WorkerLogFile::write(...);
+        $written = self::onFile(static::$logFile, static function () use ($msg, $decorated, $write): bool {
+            $write(static::$logFile, static function () use ($msg, $decorated): void {
+                parent::log($msg, $decorated);
+            });
 
             return true;
         });
@@ -128,9 +147,11 @@ class MasterWorker extends Worker
             return;
         }
 
-        if (self::refusesReload($signal)) {
+        if (self::isRepeatedStop($signal) || self::refusesReload($signal)) {
             return;
         }
+
+        self::limitTheDrain($signal);
 
         $gracefulTerm = $signal === \SIGTERM && self::$gracefulSigterm;
         if (($signal !== \SIGQUIT && !$gracefulTerm) || self::$masterPid !== \posix_getpid()) {
@@ -155,6 +176,7 @@ class MasterWorker extends Worker
                 return;
             }
 
+            WorkerDrain::endBeforeKill(self::$gracefulStopTimeout);
             Handover::drain(self::$workers);
             self::$gracefulStop = true;
             self::stopAll();
@@ -226,7 +248,18 @@ class MasterWorker extends Worker
         return \in_array(self::commandWord(), ['start', 'restart'], true);
     }
 
-    private static function commandWord(): string
+    /**
+     * @internal
+     */
+    public static function controlsRunningServer(): bool
+    {
+        return !\in_array(self::commandWord(), ['', 'start', 'restart'], true);
+    }
+
+    /**
+     * @internal
+     */
+    public static function commandWord(): string
     {
         foreach (static::getArgv() as $value) {
             if (\in_array($value, ['start', 'restart', 'stop', 'reload', 'status', 'connections'], true)) {
@@ -248,13 +281,11 @@ class MasterWorker extends Worker
         $reason = match (true) {
             !\in_array('-d', $arguments, true) => '"--zero-downtime" needs "-d": both the old and the new server must run as daemons. The running server was not changed.',
             $pid <= 0 || !static::checkMasterIsAlive($pid) => '"--zero-downtime" needs a running server: use "start".',
-            default => null,
+            default => '"--zero-downtime" does not work through the front controller. Run "bin/console workerman:server restart -d --zero-downtime". The running server was not changed.',
         };
 
-        if ($reason !== null) {
-            \fwrite(\STDERR, $reason . "\n");
-            exit(1);
-        }
+        \fwrite(\STDERR, $reason . "\n");
+        exit(1);
     }
 
     protected static function daemonize(): void
@@ -340,9 +371,21 @@ class MasterWorker extends Worker
         }
     }
 
+    public static function wakeForSignals(EventInterface $loop): void
+    {
+        if ($loop instanceof Select) {
+            $loop->repeat(self::SIGNAL_CHECK_SECONDS, static function (): void {
+            });
+        }
+    }
+
     protected static function reinstallSignal(): void
     {
         parent::reinstallSignal();
+
+        if (self::$globalEvent instanceof EventInterface) {
+            self::wakeForSignals(self::$globalEvent);
+        }
 
         if (self::$daemonize) {
             self::$globalEvent?->onSignal(\SIGURG, self::signalHandler(...));
@@ -359,10 +402,17 @@ class MasterWorker extends Worker
                     if (!$keepState) {
                         @\unlink(HandoverState::path($path));
                     }
+                    @\unlink($path . '.fingerprint');
                     @\unlink($path);
                 }
             });
             self::$pidFile = '';
+        }
+
+        foreach (self::$workers as $worker) {
+            if ($worker instanceof UnixSocketWorker) {
+                $worker->keepSocketOfAnotherServer();
+            }
         }
 
         parent::exitAndClearAll();
@@ -421,6 +471,30 @@ class MasterWorker extends Worker
             throw new \RuntimeException(\sprintf('Cannot listen on %s: %s', $probe, $error));
         }
         \fclose($server);
+    }
+
+    private static function isRepeatedStop(int $signal): bool
+    {
+        return self::isFastStop($signal) && WorkerDrain::isFinishing();
+    }
+
+    private static function isFastStop(int $signal): bool
+    {
+        return \in_array($signal, [\SIGINT, \SIGTERM, \SIGHUP, \SIGTSTP], true);
+    }
+
+    private static function limitTheDrain(int $signal): void
+    {
+        if (self::$masterPid === \posix_getpid()) {
+            return;
+        }
+
+        if ($signal === \SIGQUIT) {
+            WorkerDrain::endBeforeKill(self::$gracefulStopTimeout);
+        } elseif (self::isFastStop($signal)) {
+            $signalledLate = $signal === \SIGINT && !self::$daemonize ? self::FOREGROUND_SIGINT_DELAY : 0;
+            WorkerDrain::endBeforeKill(self::$stopTimeout - $signalledLate);
+        }
     }
 
     private static function refusesReload(int $signal): bool
@@ -551,6 +625,8 @@ class MasterWorker extends Worker
 
     protected static function saveMasterPid(): void
     {
+        self::forgetStateOfTheOldServer();
+
         if (Handover::isSuccessor()) {
             self::announceAsSuccessor();
 
@@ -585,6 +661,14 @@ class MasterWorker extends Worker
         }
 
         self::handoverState()->writeTo($pidFile);
+    }
+
+    private static function forgetStateOfTheOldServer(): void
+    {
+        if (self::$pidFile !== '') {
+            RestartBackoff::reset(\dirname(self::$pidFile));
+            SchedulerWorker::forgetImmediateRuns(\dirname(self::$pidFile));
+        }
     }
 
     private static function announceAsSuccessor(): void

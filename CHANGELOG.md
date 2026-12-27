@@ -7,8 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deprecated
+
+- The `workerman.runtime_dir` option, which never had an effect, is deprecated. Use `WORKERMAN_RUNTIME_DIR`. See [UPGRADE.md](UPGRADE.md#runtime_dir-is-deprecated) (#1341)
+
+### Fixed
+
+- **Breaking**: a scheduler or a supervised process that cannot boot the application now waits longer before each new try, also with `restart.delay: 0`. With `restart.delay` above `0`, the delay applies to the scheduler too. See [UPGRADE.md](UPGRADE.md#a-scheduler-or-a-process-that-cannot-boot-waits-before-the-next-start) (#1354) (#1303)
+- A cron or date task no longer runs two times when its timer fires a little early (#1302)
+- A Messenger consumer that cannot save its restart state now waits 5 seconds after a failed run (#1354)
+- The error messages of Messenger consumers and scheduled tasks in the Workerman log hide passwords (#1354)
+- Static files, error responses, health checks and responses of a middleware now have a `Date` header (#1281)
+- `servers[].processes` and `servers[].body_size_cap` now accept an explicit `null`. It gives the default (#1269)
+- `StaticFilesMiddleware` now serves a pre-compressed file for `Accept-Encoding: *` (#1255)
+- `start` and `restart` now warn when a server ignores `local_cert`, `local_pk`, `socket_mode`, `socket_user` or `socket_group` because of its `listen` scheme (#1259)
+- **Breaking**: `workerman:build:phar --include-tests` now adds only `tests/`. It no longer packs `.env`, `var/`, `build/`, `docs/` or `.git/`. See [UPGRADE.md](UPGRADE.md#--include-tests-adds-only-the-tests-directory) (#1218)
+- **Breaking**: `start` and `restart` now refuse a `pid_file` that ends with `.status` or `.server-status`, because another server can use this path for its status file. See [UPGRADE.md](UPGRADE.md#a-pid_file-cannot-end-with-status-or-server-status) (#1338)
+- The server now starts when `APP_CACHE_DIR` is set and your kernel does not use it. `start` reads the config cache from the cache directory of the kernel (#1347)
+- The `ext-grpc` start warning now ignores a `GRPC_ENABLE_FORK_SUPPORT` from `.env`, sees `grpc.enable_fork_support` in `php.ini`, and has its own text for `0` (#1350)
+- **Breaking**: a plain `stop` or `reload` and a reload strategy no longer cut a running file download. The worker finishes it, for at most `stop_timeout`. A request that ends too late for `max_execution_time`, and pipelined input above `max_package_size`, no longer cut it either. See [UPGRADE.md](UPGRADE.md#a-plain-stop-or-reload-finishes-what-already-arrived) (#1345)
+- A plain `stop` or `reload` answers a request that already arrived but that the worker has not read, also without `reuse_port` (#1358)
+- **Breaking**: a response with `Connection: close` and a health check no longer reset the connection when input is unread. Over TLS the server sends `close_notify`. See [UPGRADE.md](UPGRADE.md#the-server-ends-its-side-first-before-it-closes-a-connection) (#1344)
+- **Breaking**: `WorkerStoppingEvent`, the kernel shutdown and the span flush now happen after the last request of a stop or reload, so no request boots the kernel again. See [UPGRADE.md](UPGRADE.md#workerstoppingevent-comes-after-the-last-request) (#1345)
+- A worker with the `select` event loop no longer misses a stop or reload signal until its next timer or network event. It wakes once a second (#1360)
+- A scheduled task runs again after a change of `user` when an old task file of the earlier user stays. The scheduler removes the file, or writes one line that names it (#1337)
+- **Breaking**: workers now write to `log_file` when `root` starts the server with a `user`. A log directory that the server creates belongs to that user. In other cases the group of that user can write a file of `root:root`, and `start` warns when the workers still cannot write. See [UPGRADE.md](UPGRADE.md#log-file-permissions-on-a-root-start) (#1261)
+- A stop no longer removes a Unix socket file that another server made, and a server waits up to 5 seconds for another server that starts at the same time on the same path (#1260)
+- **Breaking**: the `status` command now shows a line with `[busy]` for a process that does not answer, for example a process that blocks in its method. It waits for each process, at most `status_timeout`. See [UPGRADE.md](UPGRADE.md#status-waits-for-each-process) (#1296)
+- **Breaking**: `php public/index.php restart -d --zero-downtime` no longer does a normal restart. It refuses the option and names the console command. See [UPGRADE.md](UPGRADE.md#the-front-controller-refuses-restart--d---zero-downtime) (#1355)
+- **Breaking**: a server command of a user who cannot signal the master now says that the permission is missing, not that the server is not alive. See [UPGRADE.md](UPGRADE.md#a-command-of-another-user-says-that-the-permission-is-missing) (#1317)
+- **Breaking**: `restart` now checks the static files roots, the sockets and the server options before it stops the old server. A refused start through `public/index.php` now gives one line and exit code 1. `reload` warns about a missing static files root. See [UPGRADE.md](UPGRADE.md#a-refused-start-through-publicindexphp-gives-one-line-and-exit-code-1) (#1244)
+- A wrong value from `%env()%` no longer stops `stop`, `status`, `connections` and `reload` of a running server (#1286)
+- No `.fingerprint` file stays after a refused start, or after `stop` through `public/index.php` (#1283)
+- `file_monitor` now reloads the workers after a removed or moved file, and watches a `source_dir` directory that is created again (#1274)
+- **Breaking**: `start` and `restart` now stop when OpenSSL refuses the TLS certificate or key, for example a key that is too small. See [UPGRADE.md](UPGRADE.md#a-certificate-that-openssl-refuses-stops-the-start) (#1278)
+- **Breaking**: a `StreamedResponse` no longer sends output that the callback discards, and drops the unsent rest of the body when the callback throws. A cut is also reported when the callback then throws another error, and the logger no longer gets the exception object. See [UPGRADE.md](UPGRADE.md#a-streamedresponse-does-not-send-discarded-output) (#1246)
+- Buffered Sentry logs and metrics of a scheduled task, a supervised process and a Messenger consumer are no longer lost. The bundle now flushes Sentry, with a time limit of `stop_timeout`, before each process ends (#1309)
+
+### Security
+
+- **Breaking**: an empty static files root, or `/`, is now refused. An empty root served the files of the working directory. See [UPGRADE.md](UPGRADE.md#an-empty-static-files-root-or-is-refused) (#1242)
+
 ### Internal
 
+- `bin/check-upgrade-exceptions.php` no longer reads type names from the exception hierarchy tree (#1235)
+- A failed test of the runtime files no longer leaves a running server (#1339)
 - The timeout tests of `ServerWorkerTest` leave no open connection (#1239)
 
 ## [0.37.0] - 2026-12-27

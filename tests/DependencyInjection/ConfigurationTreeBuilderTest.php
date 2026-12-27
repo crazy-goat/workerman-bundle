@@ -510,6 +510,34 @@ final class ConfigurationTreeBuilderTest extends TestCase
         self::assertStringContainsString('Will be removed in 1.0', $deprecationMessage);
     }
 
+    public function testRuntimeDirIsDeprecatedOnlyWhenItIsSet(): void
+    {
+        $configurator = $this->createDefinitionConfigurator();
+        (new ConfigurationTreeBuilder())->configure($configurator);
+        $root = $configurator->rootNode();
+        $node = $root->getNode(true);
+        $messages = [];
+        set_error_handler(static function (int $level, string $message) use (&$messages): bool {
+            $messages[] = $message;
+
+            return true;
+        }, \E_USER_DEPRECATED);
+
+        try {
+            $processor = new Processor();
+            $processor->process($node, [[]]);
+            $withoutTheOption = \count($messages);
+
+            $processor->process($node, [['runtime_dir' => '/var/run/app']]);
+        } finally {
+            restore_error_handler();
+        }
+
+        self::assertSame(0, $withoutTheOption);
+        self::assertCount(1, $messages);
+        self::assertStringContainsString('WORKERMAN_RUNTIME_DIR', \implode('', $messages));
+    }
+
     public function testDeprecatedStaticFileNodeInfoTextsAreDistinct(): void
     {
         $infos = $this->legacyStaticFileNodeInfos();
@@ -753,6 +781,35 @@ final class ConfigurationTreeBuilderTest extends TestCase
         ]]);
 
         self::assertSame('/var/log/php://weird.log', $config['log_file']);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function nullableServerIntegers(): iterable
+    {
+        yield 'processes' => ['processes'];
+        yield 'body_size_cap' => ['body_size_cap'];
+        yield 'max_connections' => ['max_connections'];
+    }
+
+    #[DataProvider('nullableServerIntegers')]
+    public function testExplicitNullOfAServerIntegerIsTheSameAsAMissingKey(string $key): void
+    {
+        self::assertSame($this->processServer([]), $this->processServer([$key => null]));
+    }
+
+    #[DataProvider('nullableServerIntegers')]
+    public function testServerIntegerStillRejectsInvalidValues(string $key): void
+    {
+        foreach ([0, -1, '2'] as $value) {
+            try {
+                $this->processServer([$key => $value]);
+                self::fail(sprintf('%s accepted %s', $key, var_export($value, true)));
+            } catch (InvalidConfigurationException $e) {
+                self::assertStringContainsString($key, $e->getMessage());
+            }
+        }
     }
 
     /**

@@ -15,12 +15,13 @@ use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
+use CrazyGoat\WorkermanBundle\Util\GrpcForkSupport;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
-use CrazyGoat\WorkermanBundle\Util\LogFilePath;
+use CrazyGoat\WorkermanBundle\Util\PidFilePath;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\FileMonitorWorker;
-use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
+use CrazyGoat\WorkermanBundle\Worker\IgnoredServerOptions;
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use CrazyGoat\WorkermanBundle\Worker\MessengerWorker;
 use CrazyGoat\WorkermanBundle\Worker\MiddlewareCheck;
@@ -29,10 +30,10 @@ use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
 use CrazyGoat\WorkermanBundle\Worker\RootFile;
 use CrazyGoat\WorkermanBundle\Worker\SchedulerWorker;
 use CrazyGoat\WorkermanBundle\Worker\ServerWorker;
-use CrazyGoat\WorkermanBundle\Worker\SocketContext;
 use CrazyGoat\WorkermanBundle\Worker\StartReport;
 use CrazyGoat\WorkermanBundle\Worker\SupervisorWorker;
 use CrazyGoat\WorkermanBundle\Worker\WorkerAccount;
+use CrazyGoat\WorkermanBundle\Worker\WorkerLogFile;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Runtime\RunnerInterface;
 use Workerman\Connection\TcpConnection;
@@ -81,6 +82,17 @@ readonly class Runner implements RunnerInterface
         $schedulerConfig = $configLoader->getSchedulerConfig();
         $processConfig = $configLoader->getProcessConfig();
 
+        $refusal = StartCheck::refusal($config, $this->kernelFactory->getProjectDir());
+        if ($refusal !== null) {
+            \fwrite(\STDERR, $refusal . "\n");
+
+            return 1;
+        }
+
+        if (MasterWorker::controlsRunningServer()) {
+            return $this->runControlCommand($config);
+        }
+
         if ($this->isStartOrRestart()) {
             WorkerAccount::assertUsable($config['user'] ?? null, $config['group'] ?? null);
         }
@@ -90,6 +102,7 @@ readonly class Runner implements RunnerInterface
         $this->applyEventLoop($config);
         RootFile::configure($config['user'] ?? null, $config['group'] ?? null);
         $this->applyLogFileMaxSize($config['log_file_max_size'] ?? null);
+        $this->applyMaxSendBufferSize($config['max_send_buffer_size'] ?? null);
         $this->applyWorkermanConfig($config);
         if ($this->isStartOrRestart()) {
             RootFile::assertUsable(Worker::$pidFile, Worker::$logFile, Worker::$stdoutFile);
@@ -114,6 +127,32 @@ readonly class Runner implements RunnerInterface
     }
 
     /**
+     * @param mixed[] $config
+     */
+    private function runControlCommand(#[\SensitiveParameter] array $config): int
+    {
+        RootFile::configure($config['user'] ?? null, $config['group'] ?? null);
+        $this->applyLogFileMaxSize($config['log_file_max_size'] ?? null);
+        $this->applyWorkermanConfig($config);
+        $this->runWorkers();
+
+        return 0;
+    }
+
+    /**
+     * @internal
+     * @param mixed[] $config
+     * @throws InvalidStaticRootException
+     * @throws InvalidMessengerConfigException
+     */
+    public function assertStartable(#[\SensitiveParameter] array $config): void
+    {
+        $this->messengerConsumers($config);
+        $this->checkStaticRoots($config);
+        $this->checkXSendfileRoots($config);
+    }
+
+    /**
      * @internal
      * @throws CacheWarmupException
      */
@@ -121,11 +160,15 @@ readonly class Runner implements RunnerInterface
     {
         $configLoader = $this->createConfigLoader();
 
-        $this->warmUpCache($configLoader, $this->kernelFactory->isDebug() && $this->isStartOrRestart());
+        try {
+            $this->warmUpCache($configLoader, $this->kernelFactory->isDebug() && $this->isStartOrRestart());
 
-        if ($configLoader->hasTrackedEnvChanged()) {
-            $this->rewarmCacheAfterEnvDrift($configLoader);
-            $configLoader = $this->createConfigLoader();
+            if ($configLoader->hasTrackedEnvChanged()) {
+                $this->rewarmCacheAfterEnvDrift($configLoader);
+                $configLoader = $this->createConfigLoader();
+            }
+        } catch (CacheWarmupException $e) {
+            StartCheck::assertCachedConfigIsEnough($e, $configLoader);
         }
 
         return $configLoader;
@@ -162,14 +205,6 @@ readonly class Runner implements RunnerInterface
     }
 
     /**
-     * @param mixed[] $server
-     */
-    private function listenScheme(#[\SensitiveParameter] array $server): ListenScheme
-    {
-        return ListenScheme::fromListen(\is_string($server['listen'] ?? null) ? $server['listen'] : '');
-    }
-
-    /**
      * @param mixed[] $config
      */
     private function logIgnoredServerOptions(#[\SensitiveParameter] array $config): void
@@ -179,28 +214,11 @@ readonly class Runner implements RunnerInterface
         }
 
         foreach ($this->servers($config) as $server) {
-            if (($server['ssl_options'] ?? []) !== [] && !$this->listenScheme($server)->requiresSslContext()) {
-                $this->logStartupWarning(\sprintf('[WARN] The server "%s" ignores "ssl_options": it does not listen with https://, so it uses no TLS.', $server['name'] ?? ''));
-            }
-
-            if (isset($server['socket']['ipv6_v6only']) && $this->listensWithoutIpv6($server)) {
-                $this->logStartupWarning(\sprintf('[WARN] The server "%s" ignores "socket.ipv6_v6only": it does not listen on an IPv6 address.', $server['name'] ?? ''));
+            $warning = IgnoredServerOptions::warning($server);
+            if ($warning !== null) {
+                $this->logStartupWarning($warning);
             }
         }
-    }
-
-    /**
-     * @param mixed[] $server
-     */
-    private function listensWithoutIpv6(#[\SensitiveParameter] array $server): bool
-    {
-        if ($this->listenScheme($server) === ListenScheme::HttpUnix) {
-            return true;
-        }
-
-        $host = \parse_url(\is_string($server['listen'] ?? null) ? $server['listen'] : '', \PHP_URL_HOST);
-
-        return \filter_var($host, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4) !== false;
     }
 
     /**
@@ -236,7 +254,7 @@ readonly class Runner implements RunnerInterface
         assert(is_int($gracefulStopTimeout));
 
         MasterWorker::configureGracefulSigterm($gracefulSigterm, $gracefulStopTimeout);
-        MasterWorker::configureStaticRoots($this->staticRoots($config));
+        MasterWorker::configureStaticRoots(StaticRoots::fromConfig($config));
         MasterWorker::configureHandover($config);
     }
 
@@ -244,7 +262,7 @@ readonly class Runner implements RunnerInterface
     {
         return new ConfigLoader(
             projectDir: $this->kernelFactory->getProjectDir(),
-            cacheDir: $this->getCacheDir(),
+            cacheDir: $this->kernelFactory->getCacheDir(),
             isDebug: $this->kernelFactory->isDebug(),
             logger: $this->logger,
         );
@@ -374,7 +392,19 @@ readonly class Runner implements RunnerInterface
      */
     private function checkStaticRoots(#[\SensitiveParameter] array $config): void
     {
-        $missing = $this->isStartOrRestart() ? MasterWorker::firstMissingPath($this->staticRoots($config)) : null;
+        if (!$this->isStartOrRestart()) {
+            return;
+        }
+
+        $roots = StaticRoots::fromConfig($config);
+        if (StaticRoots::hasEmptyRoot($roots)) {
+            throw new InvalidStaticRootException(\sprintf(
+                'The root directory of the static files middleware must not be empty or "/". Check "root_dir" and "$rootDirectory".%s',
+                $this->kernelFactory->isDebug() ? '' : ' If you changed the path, run "cache:clear".',
+            ));
+        }
+
+        $missing = MasterWorker::firstMissingPath($roots);
         if ($missing !== null) {
             throw new InvalidStaticRootException(\sprintf(
                 'The root directory "%s" of the static files middleware does not exist.%s',
@@ -407,25 +437,6 @@ readonly class Runner implements RunnerInterface
                 ));
             }
         }
-    }
-
-    /**
-     * @param mixed[] $config
-     * @return list<string>
-     */
-    private function staticRoots(array $config): array
-    {
-        $roots = \is_array($config['static_roots'] ?? null) ? $config['static_roots'] : [];
-        foreach (\is_array($config['servers'] ?? null) ? $config['servers'] : [] as $server) {
-            if (\is_array($server) && ($server['serve_files'] ?? false) && \is_string($server['root_dir'] ?? null)) {
-                $roots[] = \rtrim($server['root_dir'], '/');
-            }
-        }
-
-        return \array_values(\array_filter(
-            $roots,
-            static fn(mixed $root): bool => \is_string($root) && $root !== '' && !\str_starts_with($root, 'phar://'),
-        ));
     }
 
     /**
@@ -501,11 +512,9 @@ readonly class Runner implements RunnerInterface
         $logFile = $config['log_file'];
         $stdoutFile = $config['stdout_file'];
         assert(is_string($pidFile) && is_string($logFile) && is_string($stdoutFile));
-        if (LogFilePath::isStreamPath($logFile)) {
-            throw new \RuntimeException(\sprintf(
-                'The "log_file" option cannot be a stream path "%s". Run the server in the foreground to send logs to stdout, or use a regular file.',
-                $logFile,
-            ));
+        StartCheck::assertLogFile($logFile);
+        if ($this->isStartOrRestart()) {
+            PidFilePath::assertUsable($pidFile);
         }
         $stopTimeout = $config['stop_timeout'];
         $maxPackageSize = $config['max_package_size'];
@@ -513,6 +522,7 @@ readonly class Runner implements RunnerInterface
         assert(is_int($maxPackageSize));
 
         $pidDir = dirname($pidFile);
+        $logWarning = $this->isStartOrRestart() ? WorkerLogFile::prepare($logFile, $pidDir) : null;
         if (!is_dir($pidDir) && !mkdir(directory: $pidDir, permissions: 0700, recursive: true) && !is_dir($pidDir)) {
             throw new InvalidCacheDirectoryException(\sprintf('Unable to create directory "%s".', $pidDir));
         }
@@ -527,7 +537,6 @@ readonly class Runner implements RunnerInterface
         }
 
         TcpConnection::$defaultMaxPackageSize = $maxPackageSize;
-        $this->applyMaxSendBufferSize($config['max_send_buffer_size'] ?? null);
         Worker::$pidFile = $pidFile;
         Worker::$logFile = $logFile;
         Worker::$stdoutFile = $stdoutFile;
@@ -538,23 +547,14 @@ readonly class Runner implements RunnerInterface
             RestartBackoff::reset($pidDir);
             $clearOpcache();
         };
+        if ($logWarning !== null) {
+            $this->logStartupWarning($logWarning);
+        }
     }
 
     private function applyMaxSendBufferSize(mixed $size): void
     {
-        if ($size === null) {
-            return;
-        }
-
-        if (!\is_int($size) || $size < SocketContext::MIN_SEND_BUFFER_SIZE) {
-            throw new \InvalidArgumentException(\sprintf(
-                'The "max_send_buffer_size" option must be an integer of at least %d bytes or null, got %s.',
-                SocketContext::MIN_SEND_BUFFER_SIZE,
-                \var_export($size, true),
-            ));
-        }
-
-        TcpConnection::$defaultMaxSendBufferSize = $size;
+        StartCheck::applyMaxSendBufferSize($size);
     }
 
     private function warnAboutGrpcExtension(): void
@@ -563,14 +563,11 @@ readonly class Runner implements RunnerInterface
             return;
         }
 
-        $forkSupport = $_ENV['GRPC_ENABLE_FORK_SUPPORT'] ?? \getenv('GRPC_ENABLE_FORK_SUPPORT');
-        if ($forkSupport !== '1' && $forkSupport !== 'true') {
-            $this->logStartupWarning('[WARN] grpc extension detected but GRPC_ENABLE_FORK_SUPPORT is not set: forked children (scheduler tasks, supervised processes) can deadlock. Set GRPC_ENABLE_FORK_SUPPORT=1 before starting the server — see docs/troubleshooting.md "gRPC Extension and Fork Safety".');
-
-            return;
-        }
-
-        $this->logStartupWarning('[WARN] grpc extension detected: workers and forked task children are terminated with SIGKILL on completion because grpc_shutdown() can hang in forked children — destructors are skipped for them. See docs/troubleshooting.md "gRPC Extension and Fork Safety".');
+        $this->logStartupWarning(GrpcForkSupport::startupWarning(
+            \getenv('GRPC_ENABLE_FORK_SUPPORT'),
+            (string) ($_SERVER['SYMFONY_DOTENV_VARS'] ?? ''),
+            \ini_get('grpc.enable_fork_support'),
+        ));
     }
 
     protected static function grpcLoaded(): bool
@@ -646,10 +643,6 @@ readonly class Runner implements RunnerInterface
         if (!$this->isSectionEnabled($config, 'processes', $processConfig !== [])) {
             $processConfig = [];
         }
-        if ($this->isStartOrRestart()) {
-            RestartBackoff::reset($runtimeDir);
-            SchedulerWorker::forgetImmediateRuns($runtimeDir);
-        }
         $this->prepareSchedulerDirectory($config, $schedulerConfig, $runtimeDir);
         $restartConfig = $config['restart'] ?? [];
         assert(is_array($restartConfig));
@@ -695,6 +688,8 @@ readonly class Runner implements RunnerInterface
                 user: $config['user'],
                 group: $config['group'],
                 schedulerConfig: $schedulerConfig,
+                restartConfig: $restartConfig,
+                restartStateDir: $runtimeDir,
             );
         }
 
@@ -789,16 +784,5 @@ readonly class Runner implements RunnerInterface
     private function getCacheWarmupTimeout(): int
     {
         return $this->cacheWarmupTimeout;
-    }
-
-    private function getCacheDir(): string
-    {
-        $environment = $this->kernelFactory->getEnvironment();
-
-        if (isset($_SERVER['APP_CACHE_DIR']) && $_SERVER['APP_CACHE_DIR'] !== '') {
-            return $_SERVER['APP_CACHE_DIR'] . '/' . $environment;
-        }
-
-        return $this->kernelFactory->getCacheDir();
     }
 }

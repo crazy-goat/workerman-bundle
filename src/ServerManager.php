@@ -11,10 +11,12 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
+use CrazyGoat\WorkermanBundle\Exception\ServerPermissionException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 use CrazyGoat\WorkermanBundle\Exception\UnusableRuntimePathException;
+use CrazyGoat\WorkermanBundle\Exception\WorkermanExceptionInterface;
 use CrazyGoat\WorkermanBundle\Exception\ZeroDowntimeRestartException;
 use CrazyGoat\WorkermanBundle\Handover\HandoverState;
 use CrazyGoat\WorkermanBundle\Handover\Predecessor;
@@ -22,13 +24,17 @@ use CrazyGoat\WorkermanBundle\Handover\ZeroDowntimeRestart;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Status\StatusCollector;
 use CrazyGoat\WorkermanBundle\Status\StatusReport;
+use CrazyGoat\WorkermanBundle\Status\StatusText;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
+use CrazyGoat\WorkermanBundle\Util\PidFilePath;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
+use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use CrazyGoat\WorkermanBundle\Worker\RootFile;
 use CrazyGoat\WorkermanBundle\Worker\SslContext;
 use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
 use CrazyGoat\WorkermanBundle\Worker\WorkerAccount;
+use CrazyGoat\WorkermanBundle\Worker\WorkerLogFile;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
@@ -54,6 +60,7 @@ final readonly class ServerManager
     public function start(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null, ?Application $console = null): int
     {
         $this->assertNoSwitchRuns();
+        $this->configLoader->assertLoaded();
         if ($this->isRunning()) {
             throw new ServerAlreadyRunningException();
         }
@@ -61,8 +68,6 @@ final readonly class ServerManager
         if ($overrides instanceof RunOverrides) {
             $this->assertValidOverrides($overrides);
         }
-
-        $this->writeMasterFingerprint($daemon);
 
         return $this->runServer(ServerAction::START, $daemon, $graceful, $overrides, true, $console);
     }
@@ -100,10 +105,13 @@ final readonly class ServerManager
      * @throws InvalidRunOverrideException
      * @throws InvalidEventLoopException
      * @throws InvalidMiddlewareException
+     * @throws \InvalidArgumentException
+     * @throws Exception\WorkermanException
      */
     public function restart(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null, ?Application $console = null): int
     {
         $this->assertNoSwitchRuns();
+        $this->configLoader->assertLoaded();
         if ($overrides instanceof RunOverrides) {
             $this->assertValidOverrides($overrides);
         }
@@ -112,7 +120,9 @@ final readonly class ServerManager
         if ($this->isRunning()) {
             try {
                 $checker = $this->createRunner($overrides, true);
-                $checker->assertMiddlewares($this->assertCanStart($overrides, $checker));
+                $config = $this->assertCanStart($overrides, $checker);
+                $checker->assertStartable($config);
+                $checker->assertMiddlewares($config);
                 $middlewaresChecked = true;
             } catch (InvalidEventLoopException $e) {
                 throw new InvalidEventLoopException($e->getMessage() . ' The running server was not stopped.', 0, $e);
@@ -120,6 +130,10 @@ final readonly class ServerManager
                 throw new InvalidMiddlewareException($e->getMessage() . ' The running server was not stopped.', 0, $e);
             } catch (\InvalidArgumentException $e) {
                 throw new \InvalidArgumentException($e->getMessage() . ' The running server was not stopped.', 0, $e);
+            } catch (WorkermanExceptionInterface $e) {
+                $type = $e::class;
+
+                throw new $type($e->getMessage() . ' The running server was not stopped.', 0, $e);
             }
 
             try {
@@ -130,8 +144,6 @@ final readonly class ServerManager
             }
         }
 
-        $this->writeMasterFingerprint($daemon);
-
         return $this->runServer(ServerAction::RESTART, $daemon, $graceful, $overrides, !$middlewaresChecked, $console);
     }
 
@@ -141,6 +153,7 @@ final readonly class ServerManager
      */
     public function restartWithoutDowntime(bool $daemon, ?RunOverrides $overrides, int $readyTimeout, \Closure $warn): void
     {
+        $this->configLoader->assertLoaded();
         $restart = $this->prepareZeroDowntimeRestart($daemon, $overrides, $readyTimeout);
 
         if (trim((string) @file_get_contents('/proc/sys/net/ipv4/tcp_migrate_req')) !== '1') {
@@ -229,8 +242,9 @@ final readonly class ServerManager
      */
     private function assertCanStart(?RunOverrides $overrides, ?Runner $checker = null): array
     {
-        $configLoader = $this->configLoader->hasTrackedEnvChanged() || ($checker instanceof Runner && $this->kernel->isDebug())
-            ? ($checker ?? $this->createRunner(null, false))->loadConfig()
+        $loaded = $checker?->loadConfig();
+        $configLoader = $this->configLoader->hasTrackedEnvChanged() || ($loaded instanceof ConfigLoader && $this->kernel->isDebug())
+            ? $loaded ?? $this->createRunner(null, false)->loadConfig()
             : $this->configLoader;
         $config = $configLoader->getWorkermanConfig();
         if ($overrides instanceof RunOverrides) {
@@ -240,6 +254,7 @@ final readonly class ServerManager
         EventLoop::fromConfig($config['event_loop'] ?? null)->workermanClass();
         LogFileMaxSize::fromConfig($config['log_file_max_size'] ?? null);
         WorkerAccount::assertUsable($config['user'] ?? null, $config['group'] ?? null);
+        PidFilePath::assertUsable(\is_string($config['pid_file'] ?? null) ? $config['pid_file'] : '');
         $this->assertRuntimeFilesUsable($config);
 
         foreach (\is_array($config['servers'] ?? null) ? $config['servers'] : [] as $server) {
@@ -248,6 +263,7 @@ final readonly class ServerManager
                 SslContext::fromServerConfig($server, $config['user'] ?? null, $config['group'] ?? null);
             }
         }
+        StartCheck::assertServers($config, $this->kernel->getProjectDir());
 
         return $config;
     }
@@ -265,6 +281,11 @@ final readonly class ServerManager
                 RootFile::assertUsable($path);
             }
         }
+    }
+
+    public function missingStaticRoot(): ?string
+    {
+        return MasterWorker::firstMissingPath(StaticRoots::fromConfig($this->configLoader->getWorkermanConfig()));
     }
 
     /**
@@ -306,14 +327,13 @@ final readonly class ServerManager
             return null;
         }
 
+        StatusText::awaitAnswers($statusFile, $masterPid, $this->statusFileReader->getStatusTimeout());
         $content = RootFile::access($statusFile, $this->consumeFile(...));
         if (!\is_string($content) || $content === '') {
             return null;
         }
 
-        $lines = \explode("\n", $content);
-        unset($lines[0]);
-        $output = \implode("\n", $lines);
+        $output = StatusText::format($content, $masterPid);
 
         return $output !== '' ? $output : null;
     }
@@ -383,7 +403,7 @@ final readonly class ServerManager
 
     public function isRunning(): bool
     {
-        $masterPid = $this->getMasterPid();
+        $masterPid = $this->getMasterPid(true);
         $fingerprint = $this->loadMasterFingerprint();
 
         return $this->processInspector->isMasterRunning($masterPid, $fingerprint);
@@ -445,6 +465,7 @@ final readonly class ServerManager
 
         $line = \sprintf("[%s] [WARN] The master keeps the code of the console command, so a reload can keep old code, configuration and env values: %s. Restart the server after a change.\n", \date('Y-m-d H:i:s'), $reason);
         $this->configureRootFiles();
+        WorkerLogFile::prepare($logFile, \dirname($this->getConfiguredPidFile()));
         if (!is_dir(\dirname($logFile))) {
             @mkdir(\dirname($logFile), 0700, true);
         }
@@ -479,9 +500,13 @@ final readonly class ServerManager
         return ServerNotRunningException::unverifiable($masterPid, $fingerprint instanceof MasterFingerprint);
     }
 
-    private function getMasterPid(): int
+    private function getMasterPid(bool $starts = false): int
     {
         $pidFile = $this->getConfiguredPidFile();
+        $denial = MasterAccess::denial($pidFile, $starts);
+        if ($denial !== null) {
+            throw new ServerPermissionException($denial);
+        }
 
         if ($pidFile === '' || !is_file($pidFile)) {
             return 0;
@@ -560,33 +585,6 @@ final readonly class ServerManager
                 'path' => $originalPath,
                 'temp_path' => $tempPath,
                 'error' => error_get_last()['message'] ?? 'Unknown error',
-            ]);
-        }
-    }
-
-    private function writeMasterFingerprint(bool $daemon): void
-    {
-        $pidFile = $this->getConfiguredPidFile();
-        if ($pidFile === '') {
-            $this->logger->info('No pid_file configured; skipping master fingerprint');
-
-            return;
-        }
-
-        if ($daemon) {
-            $this->logger->info('Daemon mode: skipping launcher fingerprint (master fingerprint is written by the master process itself)');
-
-            return;
-        }
-
-        try {
-            $fingerprint = MasterFingerprint::capture();
-            $this->configureRootFiles();
-            RootFile::access($pidFile . '.fingerprint', $fingerprint->writeTo(...));
-        } catch (\Throwable $e) {
-            $this->logger->warning('Failed to write master fingerprint; falling back to cmdline check', [
-                'pid_file' => $pidFile,
-                'error' => $e->getMessage(),
             ]);
         }
     }

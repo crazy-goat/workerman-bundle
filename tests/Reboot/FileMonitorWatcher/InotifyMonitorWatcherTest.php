@@ -154,7 +154,7 @@ final class InotifyMonitorWatcherTest extends TestCase
 
         $pathByWd = $this->getPrivateProperty($watcher, 'pathByWd');
 
-        $this->assertCount(1, $pathByWd, 'pathByWd should contain only the root directory after start()');
+        $this->assertCount(2, $pathByWd, 'start() should watch the root directory and, for its name, the parent');
         $this->assertContains($tmpDir, $pathByWd, 'pathByWd should contain the root source directory');
     }
 
@@ -176,7 +176,7 @@ final class InotifyMonitorWatcherTest extends TestCase
 
         $pathByWd = $this->getPrivateProperty($watcher, 'pathByWd');
 
-        $this->assertCount(4, $pathByWd, 'pathByWd should contain entries for tmpDir, sub1, sub2, and other');
+        $this->assertCount(5, $pathByWd, 'pathByWd should contain tmpDir, its parent, sub1, sub2, and other');
         $this->assertContains($tmpDir, $pathByWd, 'pathByWd should contain the root source directory');
         $this->assertContains($tmpDir . '/sub1', $pathByWd, 'pathByWd should contain sub1 directory');
         $this->assertContains($tmpDir . '/sub1/sub2', $pathByWd, 'pathByWd should contain sub1/sub2 directory');
@@ -744,7 +744,7 @@ PHP;
 
             $pathByWd = $this->getPrivateProperty($watcher, 'pathByWd');
             $this->assertSame(
-                [$tmpDir],
+                [$tmpDir, \dirname($tmpDir)],
                 array_values($pathByWd),
                 'a failed add_watch must not pollute pathByWd',
             );

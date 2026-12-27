@@ -26,10 +26,14 @@ final class StreamedResponseAbortTest extends TestCase
 
     private int $level = 0;
 
+    /** @var list<array<mixed>> */
+    private array $contexts = [];
+
     protected function setUp(): void
     {
         $this->produced = 0;
         $this->logs = [];
+        $this->contexts = [];
         $this->level = ob_get_level();
     }
 
@@ -384,6 +388,134 @@ final class StreamedResponseAbortTest extends TestCase
         $this->assertSame($this->level, ob_get_level());
     }
 
+    /**
+     * @return iterable<string, array{\Closure(): void, string}>
+     */
+    public static function bufferedCallbacks(): iterable
+    {
+        yield 'ob_clean()' => [static function (): void {
+            echo 'SECRET';
+            ob_clean();
+            echo 'ok';
+        }, 'ok'];
+        yield 'ob_get_clean() of an own buffer' => [static function (): void {
+            ob_start();
+            echo 'ko';
+            echo strrev((string) ob_get_clean());
+        }, 'ok'];
+        yield 'ob_get_clean() of the buffer of the bundle' => [static function (): void {
+            echo 'SECRET';
+            ob_get_clean();
+        }, ''];
+        yield 'nested buffers, the inner one is discarded' => [static function (): void {
+            ob_start();
+            echo 'o';
+            ob_start();
+            echo 'SECRET';
+            ob_end_clean();
+            echo 'k';
+            ob_end_flush();
+        }, 'ok'];
+        yield 'nested buffer that stays open and is cleaned' => [static function (): void {
+            ob_start();
+            echo 'SECRET';
+            ob_clean();
+            echo 'ok';
+        }, 'ok'];
+    }
+
+    /**
+     * @param \Closure(): void $callback
+     */
+    #[DataProvider('bufferedCallbacks')]
+    public function testOnlyTheOutputThatTheCallbackKeepsIsSent(\Closure $callback, string $body): void
+    {
+        foreach (['1.0', '1.1'] as $version) {
+            $sent = '';
+            $this->sendTo(new StreamedResponse($callback), $sent, $version);
+
+            $frames = $body === '' ? '' : dechex(strlen($body)) . "\r\n{$body}\r\n";
+            $this->assertSame($version === '1.0' ? $body : $frames . "0\r\n\r\n", substr($sent, (int) strpos($sent, "\r\n\r\n") + 4));
+            $this->assertSame($this->level, ob_get_level());
+        }
+    }
+
+    public function testAHeadRequestDoesNotRunTheCallback(): void
+    {
+        $sent = '';
+        $connection = $this->createMock(TcpConnection::class);
+        $connection->method('send')->willReturnCallback(static function (string $data) use (&$sent): bool {
+            $sent .= $data;
+
+            return true;
+        });
+
+        (new StreamedResponseStrategy())->convert(new StreamedResponse(function (): never {
+            $this->fail('The callback must not run');
+        }), [], $connection, '1.1', 'HEAD');
+
+        $this->assertStringEndsWith("\r\n\r\n", $sent);
+        $this->assertSame($this->level, ob_get_level());
+    }
+
+    public function testBufferedOutputIsNotSentWhenTheCallbackThrows(): void
+    {
+        $sent = '';
+
+        try {
+            $this->sendTo(new StreamedResponse(static function (): never {
+                echo 'SECRET';
+
+                throw new \RuntimeException('application bug');
+            }), $sent);
+            $this->fail('The exception must reach the caller');
+        } catch (\RuntimeException) {
+        }
+
+        $this->assertStringNotContainsString('SECRET', $sent);
+    }
+
+    public function testACutIsReportedWhenTheCallbackThenThrowsAnUnrelatedError(): void
+    {
+        try {
+            $this->convert(new StreamedResponse(function (): void {
+                try {
+                    foreach ($this->items() as $item) {
+                        echo $item;
+                    }
+                } catch (\Throwable) {
+                }
+
+                throw new \RuntimeException('application bug');
+            }));
+            $this->fail('The exception must reach the caller');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('application bug', $e->getMessage());
+        }
+
+        $this->assertSame(['warning', 'destroy'], array_column($this->logs, 0));
+        $this->assertStringContainsString('Streamed response was cut', $this->logs[0][1]);
+        $this->assertSame($this->level, ob_get_level());
+    }
+
+    public function testTheLoggerDoesNotGetTheWrappedExceptionObject(): void
+    {
+        $this->convert(new StreamedResponse(function (): void {
+            try {
+                foreach ($this->items() as $item) {
+                    echo $item;
+                }
+            } catch (\Throwable $e) {
+                throw new \RuntimeException('wrapped', 0, $e);
+            }
+        }));
+
+        $context = $this->contexts[0];
+        $this->assertSame(\RuntimeException::class, $context['exception_class']);
+        $this->assertSame('wrapped', $context['exception_message']);
+        $this->assertSame([], array_filter($context, is_object(...)));
+    }
+
     public function testNextResponseIsSentAfterAnAbort(): void
     {
         $this->convert(new StreamedResponse(function (): void {
@@ -443,6 +575,18 @@ final class StreamedResponseAbortTest extends TestCase
         }
     }
 
+    private function sendTo(StreamedResponse $response, string &$sent, string $protocolVersion = '1.1'): void
+    {
+        $connection = $this->createMock(TcpConnection::class);
+        $connection->method('send')->willReturnCallback(static function (string $data) use (&$sent): bool {
+            $sent .= $data;
+
+            return true;
+        });
+
+        (new StreamedResponseStrategy())->convert($response, [], $connection, $protocolVersion);
+    }
+
     private function convert(StreamedResponse $response, string $protocolVersion = '1.1'): string
     {
         $sends = 0;
@@ -454,8 +598,9 @@ final class StreamedResponseAbortTest extends TestCase
             $this->logs[] = ['destroy', ''];
         });
 
-        $logger = new class (function (string $level, string $message): void {
+        $logger = new class (function (string $level, string $message, array $context): void {
             $this->logs[] = [$level, $message];
+            $this->contexts[] = $context;
         }) extends AbstractLogger {
             public function __construct(private readonly \Closure $record)
             {
@@ -463,7 +608,7 @@ final class StreamedResponseAbortTest extends TestCase
 
             public function log(mixed $level, string|\Stringable $message, array $context = []): void
             {
-                ($this->record)((string) $level, (string) $message);
+                ($this->record)((string) $level, (string) $message, $context);
             }
         };
 

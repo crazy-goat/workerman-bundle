@@ -305,6 +305,18 @@ final class RunnerTest extends TestCase
         );
     }
 
+    public function testGrpcWarningIgnoresAValueThatOnlySymfonyKnows(): void
+    {
+        $logFile = $this->tempLogPath();
+        $this->setGrpcForkSupport(null);
+        $_ENV['GRPC_ENABLE_FORK_SUPPORT'] = '1';
+        Worker::$logFile = $logFile;
+
+        $this->invokeRunnerMethod($this->createRunnerWithGrpc(true), 'warnAboutGrpcExtension');
+
+        $this->assertStringContainsString('GRPC_ENABLE_FORK_SUPPORT is not set', (string) file_get_contents($logFile));
+    }
+
     public function testNoGrpcWarningWhenExtensionIsNotLoaded(): void
     {
         $logFile = $this->tempLogPath();
@@ -700,6 +712,47 @@ final class RunnerTest extends TestCase
         }
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function statusFileNames(): iterable
+    {
+        yield 'status file of a .pid server' => ['y.status'];
+        yield 'status file of a server without .pid' => ['y.server-status'];
+    }
+
+    #[DataProvider('statusFileNames')]
+    public function testStartRefusesAPidFileWithTheSuffixOfAStatusFile(string $name): void
+    {
+        $saved = $this->saveWorkerState();
+        $command = Worker::$command;
+        $tmpDir = sys_get_temp_dir() . '/workerman_runner_test_' . uniqid();
+        $config = [
+            'pid_file' => $tmpDir . '/' . $name,
+            'log_file' => $tmpDir . '/workerman.log',
+            'stdout_file' => $tmpDir . '/stdout.log',
+            'stop_timeout' => 2,
+            'max_package_size' => 1024,
+        ];
+        $kernel = $this->createMock(KernelInterface::class);
+        $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
+
+        try {
+            Worker::$command = 'stop';
+            $this->invokeRunnerMethod($runner, 'applyWorkermanConfig', $config);
+            self::assertSame($config['pid_file'], Worker::$pidFile);
+
+            Worker::$command = 'start';
+            $this->expectException(\InvalidArgumentException::class);
+            $this->expectExceptionMessage('The "pid_file" option cannot end with');
+            $this->invokeRunnerMethod($runner, 'applyWorkermanConfig', $config);
+        } finally {
+            Worker::$command = $command;
+            $this->restoreWorkerState($saved);
+            $this->removeDir($tmpDir);
+        }
+    }
+
     public function testApplyWorkermanConfigSetsStatusFileFromPidFile(): void
     {
         $saved = $this->saveWorkerState();
@@ -870,11 +923,34 @@ final class RunnerTest extends TestCase
             ['serve_files' => false, 'root_dir' => '/does/not/exist/public'],
             ['serve_files' => true, 'root_dir' => 'phar:///does/not/exist.phar/public'],
             ['serve_files' => true, 'root_dir' => null],
-            ['serve_files' => true, 'root_dir' => '/'],
+            ['serve_files' => false, 'root_dir' => '/'],
             ['serve_files' => true, 'root_dir' => __DIR__ . '/'],
         ]]);
 
         $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function emptyStaticRootProvider(): iterable
+    {
+        yield 'empty root_dir' => [['servers' => [['serve_files' => true, 'root_dir' => '']]]];
+        yield 'slash root_dir' => [['servers' => [['serve_files' => true, 'root_dir' => '/']]]];
+        yield 'empty service root' => [['static_roots' => ['']]];
+        yield 'slash service root' => [['static_roots' => ['/']]];
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    #[DataProvider('emptyStaticRootProvider')]
+    public function testEmptyStaticRootStopsTheStart(array $config): void
+    {
+        $this->expectException(InvalidStaticRootException::class);
+        $this->expectExceptionMessage('must not be empty or "/"');
+
+        $this->checkStaticRootsOnStart($config);
     }
 
     public function testPharModeChecksARootOutsideOfTheArchive(): void
@@ -1007,7 +1083,7 @@ final class RunnerTest extends TestCase
         }
     }
 
-    public function testCreateWorkersResetsRestartStateOnStart(): void
+    public function testANewMasterResetsTheRestartStateAndCreateWorkersDoesNot(): void
     {
         $saved = $this->saveWorkerState();
         $command = Worker::$command;
@@ -1047,6 +1123,9 @@ final class RunnerTest extends TestCase
 
             $this->invokeRunnerMethod($runner, 'applyWorkermanConfig', $config);
             $this->invokeRunnerMethod($runner, 'createWorkers', $config, [], []);
+
+            $this->assertFileExists($stateFile);
+            (new \ReflectionMethod(MasterWorker::class, 'forgetStateOfTheOldServer'))->invoke(null);
 
             $this->assertFileDoesNotExist($stateFile);
             $this->assertFileDoesNotExist($temporaryFile);
@@ -1343,12 +1422,52 @@ final class RunnerTest extends TestCase
         }
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([0, 0o750])]
+    #[\PHPUnit\Framework\Attributes\TestWith([1, 0o751])]
+    public function testOnlyARestartDelayOpensTheRuntimeDirectoryForTheSchedulerAndProcesses(int $delay, int $mode): void
+    {
+        if (\posix_geteuid() === 0) {
+            self::markTestSkipped('root prepares the directory in another way.');
+        }
+
+        $saved = $this->saveWorkerState();
+        $dir = \sys_get_temp_dir() . '/workerman_runner_mode_' . \bin2hex(\random_bytes(6));
+        \mkdir($dir, 0700);
+        \chmod($dir, 0o750);
+        $account = \posix_getpwuid(\posix_geteuid());
+        self::assertIsArray($account);
+
+        try {
+            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $this->createMock(KernelInterface::class), []));
+            $config = [
+                'servers' => [],
+                'pid_file' => $dir . '/workerman.pid',
+                'user' => $account['name'],
+                'group' => null,
+                'restart' => ['delay' => $delay],
+                'reload_strategy' => [
+                    'file_monitor' => ['active' => false, 'source_dir' => [], 'file_pattern' => []],
+                ],
+            ];
+
+            $this->invokeRunnerMethod($runner, 'createWorkers', $config, ['task' => ['schedule' => '1 second']], ['process' => ['processes' => 1]]);
+
+            \clearstatcache();
+            self::assertSame($mode, \fileperms($dir) & 0o777);
+        } finally {
+            $this->restoreWorkerState($saved);
+            @\rmdir($dir . '/restart');
+            \rmdir($dir);
+        }
+    }
+
     #[\PHPUnit\Framework\Attributes\TestWith(['start'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['restart'])]
-    public function testStartAndRestartForgetTheImmediateRuns(string $command): void
+    public function testANewMasterForgetsTheImmediateRuns(string $command): void
     {
         $saved = $this->saveWorkerState();
         $argv = $GLOBALS['argv'];
+        $pidFile = Worker::$pidFile;
         $dir = \sys_get_temp_dir() . '/workerman_runner_immediate_' . \bin2hex(\random_bytes(6));
         \mkdir($dir, 0700);
         $marker = $dir . '/workerman.task.0123.immediate';
@@ -1371,9 +1490,14 @@ final class RunnerTest extends TestCase
 
             $this->invokeRunnerMethod($runner, 'createWorkers', $config, [], []);
 
+            $this->assertFileExists($marker);
+            Worker::$pidFile = $config['pid_file'];
+            (new \ReflectionMethod(MasterWorker::class, 'forgetStateOfTheOldServer'))->invoke(null);
+
             $this->assertFileDoesNotExist($marker);
         } finally {
             $GLOBALS['argv'] = $argv;
+            Worker::$pidFile = $pidFile;
             @\unlink($marker);
             @\rmdir($dir);
             $this->restoreWorkerState($saved);
@@ -1725,121 +1849,6 @@ final class RunnerTest extends TestCase
         $this->assertCount(1, $logger->records, 'injected logger must receive the fail-open warning');
         $this->assertSame('warning', $logger->records[0]['level']);
         $this->assertStringContainsString($missingPath, $logger->records[0]['message']);
-    }
-
-    public function testGetCacheDirUsesDefaultFromKernel(): void
-    {
-        $savedEnv = $_SERVER['APP_CACHE_DIR'] ?? null;
-        $_SERVER['APP_CACHE_DIR'] = null;
-
-        try {
-            $kernel = $this->createMock(KernelInterface::class);
-            $kernel->method('getProjectDir')->willReturn('/tmp/project');
-            $kernel->method('getCacheDir')->willReturn('/tmp/project/var/custom_cache/test');
-            $kernel->method('getEnvironment')->willReturn('test');
-            $kernel->method('isDebug')->willReturn(false);
-
-            $kernelFactory = new KernelFactory(fn(): KernelInterface => $kernel, []);
-            $runner = new Runner($kernelFactory);
-
-            $cacheDir = $this->invokeRunnerMethod($runner, 'getCacheDir');
-
-            $this->assertSame('/tmp/project/var/custom_cache/test', $cacheDir);
-        } finally {
-            $_SERVER['APP_CACHE_DIR'] = $savedEnv;
-        }
-    }
-
-    public function testGetCacheDirUsesEnvOverride(): void
-    {
-        $savedEnv = $_SERVER['APP_CACHE_DIR'] ?? null;
-        $_SERVER['APP_CACHE_DIR'] = '/custom/cache';
-
-        try {
-            $kernel = $this->createMock(KernelInterface::class);
-            $kernel->method('getProjectDir')->willReturn('/tmp/project');
-            $kernel->method('getCacheDir')->willReturn('/tmp/project/var/cache');
-            $kernel->method('getEnvironment')->willReturn('prod');
-
-            $kernelFactory = new KernelFactory(fn(): KernelInterface => $kernel, []);
-            $runner = new Runner($kernelFactory);
-
-            $cacheDir = $this->invokeRunnerMethod($runner, 'getCacheDir');
-
-            $this->assertSame('/custom/cache/prod', $cacheDir);
-        } finally {
-            $_SERVER['APP_CACHE_DIR'] = $savedEnv;
-        }
-    }
-
-    public function testCreateConfigLoaderSeesAppCacheDirSetByTheLazyKernelFactory(): void
-    {
-        $hadAppCacheDir = \array_key_exists('APP_CACHE_DIR', $_SERVER);
-        $savedAppCacheDir = $_SERVER['APP_CACHE_DIR'] ?? null;
-        unset($_SERVER['APP_CACHE_DIR']);
-
-        try {
-            $kernel = $this->createMock(KernelInterface::class);
-            $kernel->method('getProjectDir')->willReturn('/tmp/project');
-            $kernel->method('getEnvironment')->willReturn('test');
-            $kernel->method('isDebug')->willReturn(false);
-
-            $kernelFactory = new KernelFactory(static function () use ($kernel): KernelInterface {
-                $_SERVER['APP_CACHE_DIR'] = '/tmp/project/var/cache/ports-18888-19999-19991-abc';
-
-                return $kernel;
-            }, []);
-
-            $loader = $this->invokeRunnerMethod(new Runner($kernelFactory), 'createConfigLoader');
-            $cache = (new \ReflectionProperty(ConfigLoader::class, 'cache'))->getValue($loader);
-            if (!$cache instanceof \Symfony\Component\Config\ConfigCache) {
-                self::fail('ConfigLoader must hold a ConfigCache');
-            }
-
-            self::assertSame(
-                '/tmp/project/var/cache/ports-18888-19999-19991-abc/test/workerman/config.cache.php',
-                $cache->getPath(),
-            );
-        } finally {
-            if ($hadAppCacheDir && \is_string($savedAppCacheDir)) {
-                $_SERVER['APP_CACHE_DIR'] = $savedAppCacheDir;
-            } else {
-                unset($_SERVER['APP_CACHE_DIR']);
-            }
-        }
-    }
-
-    public function testGetCacheDirSeesAppCacheDirSetByTheLazyKernelFactory(): void
-    {
-        $hadAppCacheDir = \array_key_exists('APP_CACHE_DIR', $_SERVER);
-        $savedAppCacheDir = $_SERVER['APP_CACHE_DIR'] ?? null;
-        unset($_SERVER['APP_CACHE_DIR']);
-
-        try {
-            $kernel = $this->createMock(KernelInterface::class);
-            $kernel->method('getProjectDir')->willReturn('/tmp/project');
-            $kernel->method('getEnvironment')->willReturn('test');
-            $kernel->method('isDebug')->willReturn(false);
-
-            $kernelFactory = new KernelFactory(static function () use ($kernel): KernelInterface {
-                $_SERVER['APP_CACHE_DIR'] = '/tmp/project/var/cache/ports-18888-19999-19991-abc';
-
-                return $kernel;
-            }, []);
-
-            $cacheDir = $this->invokeRunnerMethod(new Runner($kernelFactory), 'getCacheDir');
-
-            self::assertSame(
-                '/tmp/project/var/cache/ports-18888-19999-19991-abc/test',
-                $cacheDir,
-            );
-        } finally {
-            if ($hadAppCacheDir && \is_string($savedAppCacheDir)) {
-                $_SERVER['APP_CACHE_DIR'] = $savedAppCacheDir;
-            } else {
-                unset($_SERVER['APP_CACHE_DIR']);
-            }
-        }
     }
 
     public function testApplyWorkermanConfigCreatesDirectoriesWithMode0700(): void

@@ -6,10 +6,17 @@ namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Util\DirectoryTrust;
+use CrazyGoat\WorkermanBundle\Util\Wait;
 
 final class UnixSocketWorker extends MasterWorker
 {
     private const DEFAULT_MODE = '0660';
+
+    private const LOCK_SECONDS = 5;
+
+    private ?string $boundFile = null;
+
+    private int $lockSeconds = self::LOCK_SECONDS;
 
     private readonly int $mode;
 
@@ -85,18 +92,57 @@ final class UnixSocketWorker extends MasterWorker
     {
         if ($this->getMainSocket() !== null) {
             parent::listen($autoAccept);
+            $this->boundFile ??= $this->identify($this->path);
 
             return;
         }
 
-        $this->assertSocketAvailable();
-        $this->warnAboutChangeableDirectory();
-        if (file_exists($this->path) && !unlink($this->path)) {
-            throw new UnixSocketException(sprintf('Cannot remove the old Unix socket "%s".', $this->path));
+        $this->whileDirectoryIsLocked(function () use ($autoAccept): void {
+            $this->assertSocketAvailable();
+            $this->warnAboutChangeableDirectory();
+            if (file_exists($this->path) && !unlink($this->path)) {
+                throw new UnixSocketException(sprintf('Cannot remove the old Unix socket "%s".', $this->path));
+            }
+
+            $this->bind($autoAccept);
+            $this->applyPermissions();
+            $this->boundFile = $this->identify($this->path);
+        });
+    }
+
+    public function keepSocketOfAnotherServer(): void
+    {
+        if ($this->identify($this->path) !== $this->boundFile) {
+            $this->transport = 'tcp';
+        }
+    }
+
+    private function identify(string $path): ?string
+    {
+        clearstatcache(true, $path);
+        $stat = @lstat($path);
+
+        return $stat === false ? null : $stat['dev'] . ':' . $stat['ino'];
+    }
+
+    /**
+     * @param \Closure(): void $action
+     */
+    private function whileDirectoryIsLocked(\Closure $action): void
+    {
+        $directory = @fopen(\dirname($this->path), 'r');
+        if ($directory !== false && !Wait::until(static fn(): bool => flock($directory, LOCK_EX | LOCK_NB), $this->lockSeconds)) {
+            self::log(sprintf('[WARN] Another process holds a lock on the directory of the Unix socket "%s". The server starts without the lock.', $this->path));
         }
 
-        $this->bind($autoAccept);
-        $this->applyPermissions();
+        try {
+            $action();
+        } finally {
+            if ($directory !== false) {
+                flock($directory, LOCK_UN);
+                fclose($directory);
+            }
+        }
     }
 
     private function bind(bool $autoAccept): void
