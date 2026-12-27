@@ -63,6 +63,7 @@ final class StartFailureKernel extends Kernel
             $options += ['serve_files' => true, 'root_dir' => getenv('WMB_START_ROOT')];
         }
         $container->extension('workerman', [
+            'user' => getenv('WMB_START_USER') ?: null,
             'pid_file' => $this->runtimeDir . '/workerman.pid',
             'log_file' => getenv('WMB_START_LOG') ?: $this->runtimeDir . '/workerman.log',
             'stdout_file' => $this->runtimeDir . '/stdout.log',
@@ -72,7 +73,7 @@ final class StartFailureKernel extends Kernel
                     'name' => 'main',
                     'listen' => $this->listen,
                     'processes' => 1,
-                    'middlewares' => [StartFailureMiddleware::class],
+                    'middlewares' => getenv('WMB_START_NO_MIDDLEWARE') ? [] : [StartFailureMiddleware::class],
                     'local_cert' => getenv('WMB_START_CERT') ?: null,
                     'local_pk' => getenv('WMB_START_KEY') ?: null,
                 ] + $options,
