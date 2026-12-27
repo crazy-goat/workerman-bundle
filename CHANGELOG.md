@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The error messages of Messenger consumers and scheduled tasks in the Workerman log hide passwords (#1354)
 - Static files, error responses, health checks and responses of a middleware now have a `Date` header (#1281)
 - `file_monitor` now reloads the workers after a removed or moved file, and watches a `source_dir` directory that is created again (#1274)
+- **Breaking**: `start` and `restart` now stop when OpenSSL refuses the TLS certificate or key, for example a key that is too small. See [UPGRADE.md](UPGRADE.md#a-certificate-that-openssl-refuses-stops-the-start) (#1278)
 
 ### Security
 

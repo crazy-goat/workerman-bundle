@@ -61,6 +61,19 @@ If you do not serve files, remove the middleware or `serve_files`.
 If the root comes from an `%env()%` value, make sure that the variable is not empty.
 The check before the start does not read such a value, so the new workers cannot start.
 
+### A certificate that OpenSSL refuses stops the start
+
+`start` and `restart` now give `local_cert`, `local_pk`, the passphrase and `ciphers` to OpenSSL before the server starts.
+When OpenSSL refuses them, the command stops with a non-zero exit code.
+`restart` then keeps the old server.
+
+Before, the server started, but each TLS handshake failed.
+An example is an RSA key with 1024 bits at security level 2.
+
+**Migration:** use a certificate that your OpenSSL accepts.
+To keep the old certificate, lower the security level, for example `ciphers: 'DEFAULT@SECLEVEL=0'`.
+This makes TLS weaker.
+
 ---
 
 ## Upgrading to 0.37
