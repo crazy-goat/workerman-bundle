@@ -68,6 +68,18 @@ See [A dependency that starts later](docs/deployment.md#a-dependency-that-starts
 A worker that cannot boot now throws `WorkerStartException`. Its message hides passwords.
 `restart --zero-downtime` through `public/index.php` now needs `-d` and a running server.
 
+### In debug mode, `start` and `restart` replace the console process
+
+Before, the console process became the main process, and a reload could keep old code.
+Now `bin/console workerman:server start` and `restart` replace it with a new PHP process when debug is on.
+The process ID does not change. There is no change with debug off.
+
+- Your console script runs two times. Check code that must run only one time.
+- The server releases the `flock()` locks of the first run. They stay free until the script takes them again. Do not take another kind of lock in the script.
+- The first process does not run its shutdown functions or its destructors.
+
+See [The server process after a start with `bin/console`](docs/development.md#the-server-process-after-a-start-with-binconsole).
+
 ### `.env` files next to a PHAR or BIN file are read
 
 Before, the file ignored a `.env` file in its runtime directory.

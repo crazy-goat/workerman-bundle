@@ -33,24 +33,59 @@ when@dev:
 Start the server:
 
 ```bash
-bin/console cache:clear
 bin/console workerman:server start
 ```
 
-The next section explains `cache:clear`.
+### The server process after a start with `bin/console`
 
-### Changes that a reload does not load
+In debug mode, `start` and `restart` do their checks in the console process.
+Then the server replaces this process with a new PHP process, which has the same process ID.
+The new process does not boot your kernel. Only the workers boot it.
+So a reload loads new code, new configuration and new env values.
 
-`bin/console` can load your classes in the main process of the server.
-The workers are copies of the main process.
-A reload makes new copies, so a class that the main process has loaded does not change.
+The new process keeps these items:
 
-This occurs when you change a file and then start the server.
-`bin/console cache:clear` before the start prevents it.
-The same applies to an env value that the main process already used.
-The HTTP workers build a new service container, so this does not apply to the env values in that container.
-Your `Kernel` class and your bundle classes are always in the main process.
+- the arguments of the command and the PHP options of the command line (`-d`, `-c` and `-n`),
+- the environment and the working directory of the command,
+- the standard input, output and error streams.
+
+A value from a `.env` file does not become a real environment variable.
+The new process reads the `.env` files again.
+The server removes the names in `SYMFONY_DOTENV_VARS` from the environment of the new process.
+If a parent process gives you this variable, a name in it must also be in your `.env` files. Otherwise the value is lost.
+
+The new process runs your console script again to create the kernel, but it does not run a console command.
+So the code of the script runs two times.
+The first process does not run its shutdown functions or its destructors.
+
+The server releases the `flock()` locks of the first process before it replaces it.
+These locks stay free. The server does not take them again.
+The second run of the script takes a lock only when the code of the script does this.
+Another process can take a lock in the time between the two runs.
+The server does not release other locks, such as a semaphore or a database lock.
+Do not take such a lock in the console script, because the second run can then wait for it without an end.
+
+The open files and connections of the first process stay open in the main process, as before.
+
+If the second run fails, the command writes the reason to STDERR and exits with a code other than 0.
+With `restart`, the old server is then already stopped.
+
+The `Kernel` class and the classes that the console script loads are in the main process.
 After you change one of them, stop the server and start it again.
+
+#### When the server cannot replace the process
+
+The server then runs in the console process, and it writes a `[WARN]` line to `log_file`.
+A reload can then keep old code, configuration and env values, so restart the server after a change.
+These are the causes:
+
+- The console script does not use `vendor/autoload_runtime.php` of `symfony/runtime`.
+- `workerman:server` is not the command of the process. Examples are another command that calls it, and a test with `CommandTester`.
+- The `pcntl_exec()` function is disabled.
+- The server cannot read the PHP options. On macOS, this occurs when the value of a `-d` option has a space.
+- You use `restart --zero-downtime`.
+
+With debug off, and in a PHAR or BIN file, the server does not replace the process.
 
 ## Symfony profiler and debug toolbar
 
