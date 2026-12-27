@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `servers[].processes` and `servers[].body_size_cap` now accept an explicit `null`. It gives the default (#1269)
 - `StaticFilesMiddleware` now serves a pre-compressed file for `Accept-Encoding: *` (#1255)
 
+### Internal
+
+- `bin/check-upgrade-exceptions.php` no longer reads type names from the exception hierarchy tree (#1235)
+
 ## [0.37.0] - 2026-12-27
 
 ### Changed
