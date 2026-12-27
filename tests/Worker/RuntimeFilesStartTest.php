@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\Worker;
 
 use CrazyGoat\WorkermanBundle\Test\CleansUpOnSignal;
+use CrazyGoat\WorkermanBundle\Test\Fixtures\RuntimeFilesTask;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -30,6 +31,8 @@ final class RuntimeFilesStartTest extends TestCase
     private int $umask = 0;
 
     private string $pidFile = 'workerman.pid';
+
+    private string $extra = '';
 
     public static function tearDownAfterClass(): void
     {
@@ -206,6 +209,29 @@ final class RuntimeFilesStartTest extends TestCase
         self::assertFalse(@stream_socket_client('tcp://127.0.0.1:' . $this->port, $errno, $error, 0.5));
     }
 
+    #[TestWith([0755, 'runs'])]
+    #[TestWith([01777, 'named'])]
+    public function testATaskFileOfAnEarlierUserDoesNotStopATaskSilently(int $mode, string $outcome): void
+    {
+        $this->needRoot();
+        mkdir($this->run, 0700);
+        $this->own($this->run, $mode === 0755 ? 'nobody' : 'root');
+        chmod($this->run, $mode);
+        $this->user = 'nobody';
+        $this->extra = 'task';
+        $stale = $this->run . '/workerman.task.' . hash('xxh64', RuntimeFilesTask::class . '::__invoke') . '.pid';
+        file_put_contents($stale, '999999');
+        $this->own($stale, 'daemon');
+
+        [$code, $output] = $this->console(['start', '-d']);
+        self::assertSame(0, $code, $output);
+
+        $expected = $outcome === 'runs'
+            ? fn(): bool => is_file($this->run . '/task.ran')
+            : fn(): bool => str_contains($this->log(), 'Remove it: ' . $stale);
+        self::assertTrue(Wait::until($expected, 30), $this->log());
+    }
+
     private function assertServerRuns(): void
     {
         [$code, $output] = $this->console(['start', '-d']);
@@ -275,7 +301,7 @@ final class RuntimeFilesStartTest extends TestCase
             [1 => ['file', $output, 'a'], 2 => ['file', $output, 'a']],
             $pipes,
             null,
-            [...getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_FILES_DIR' => $this->run, 'WMB_FILES_USER' => $this->user, 'WMB_FILES_PORT' => (string) $this->port, 'WMB_FILES_PID' => $this->pidFile],
+            [...getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_FILES_DIR' => $this->run, 'WMB_FILES_USER' => $this->user, 'WMB_FILES_PORT' => (string) $this->port, 'WMB_FILES_PID' => $this->pidFile, 'WMB_FILES_EXTRA' => $this->extra],
         );
         self::assertIsResource($process);
         $code = -1;

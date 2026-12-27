@@ -58,6 +58,10 @@ final class RuntimeFilesKernel extends Kernel
             'servers' => [['name' => 'files', 'listen' => 'http://127.0.0.1:' . getenv('WMB_FILES_PORT'), 'processes' => 1]],
         ]);
         $container->services()->set('logger', NullLogger::class);
+        if (getenv('WMB_FILES_EXTRA') === 'task') {
+            $container->services()->set(RuntimeFilesTask::class)->args([$this->filesDir])
+                ->tag('workerman.task', ['schedule' => '1 second']);
+        }
     }
 
     private function configureRoutes(RoutingConfigurator $routes): void
