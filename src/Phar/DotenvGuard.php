@@ -112,17 +112,22 @@ final readonly class DotenvGuard
             }
 
             if ($this->euid === 0 ? !$this->onlyRootCanChange($file) : !$this->trustedByUser($file)) {
-                if ($this->onlyStickyDirectoryIsOpen($file)) {
-                    return sprintf('Refused to read "%s": other users can create files in its directory, for example a missing ".env.local". The sticky bit does not stop this. Remove the write permission of the group and of other users from the directory, or remove the file.', $file);
-                }
-
-                return $this->euid === 0
-                    ? sprintf('Refused to read "%s": root runs the command, and another user can change this file or a directory above it. Make root the owner of the file and of each directory above it, and remove the write permission of the group and of other users. Or remove the file.', $file)
-                    : sprintf('Refused to read "%s": it belongs to another user, or other users can change it or its directory. Make the user that runs the command (or root) the owner of the file, and remove the write permission of other users on the file and the directory. Or remove the file.', $file);
+                return $this->untrustedFileRefusal($file);
             }
         }
 
         return null;
+    }
+
+    private function untrustedFileRefusal(string $file): string
+    {
+        if ($this->onlyStickyDirectoryIsOpen($file)) {
+            return sprintf('Refused to read "%s": other users can create files in its directory, for example a missing ".env.local". The sticky bit does not stop this. Remove the write permission of the group and of other users from the directory, or remove the file.', $file);
+        }
+
+        return $this->euid === 0
+            ? sprintf('Refused to read "%s": root runs the command, and another user can change this file or a directory above it. Make root the owner of the file and of each directory above it, and remove the write permission of the group and of other users. Or remove the file.', $file)
+            : sprintf('Refused to read "%s": it belongs to another user, or other users can change it or its directory. Make the user that runs the command (or root) the owner of the file, and remove the write permission of other users on the file and the directory. Or remove the file.', $file);
     }
 
     private function onlyStickyDirectoryIsOpen(string $file): bool

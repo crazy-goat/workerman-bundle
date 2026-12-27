@@ -49,38 +49,12 @@ final readonly class SfxDownloader
         }
 
         if (is_string($expectedSha256) && $expectedSha256 !== '') {
-            try {
-                self::verifyChecksum($destination, $expectedSha256);
-            } catch (\RuntimeException $e) {
-                $removed = false;
-                if (is_file($destination)) {
-                    $removed = @unlink($destination);
-                }
-                $message = $e->getMessage();
-                if ($removed) {
-                    $message .= ' The failed artifact was removed, so the next fetch() will re-download it.';
-                }
-                throw new \RuntimeException($message, $e->getCode(), $e);
-            }
+            $this->verifyDownload($destination, $expectedSha256);
         }
 
         if (str_ends_with($destination, '.zip')) {
             $this->assertExtractDestinationWritable($destination, $destinationDir);
-
-            try {
-                $destination = $this->extractZip($destination, $destinationDir);
-            } catch (\Throwable $e) {
-                if (is_file($destination)) {
-                    $removed = @unlink($destination);
-                    if (!$removed) {
-                        error_log(sprintf(
-                            'Unable to remove failed SFX archive "%s"; the bad artifact stays on disk and every subsequent fetch() will fail on it. Remove it manually.',
-                            $destination,
-                        ));
-                    }
-                }
-                throw $e;
-            }
+            $destination = $this->extractDownloaded($destination, $destinationDir);
         }
 
         if (!is_file($destination)) {
@@ -88,6 +62,46 @@ final readonly class SfxDownloader
         }
 
         return $destination;
+    }
+
+    /**
+     * @throws \RuntimeException
+     */
+    private function verifyDownload(string $destination, string $expectedSha256): void
+    {
+        try {
+            self::verifyChecksum($destination, $expectedSha256);
+        } catch (\RuntimeException $e) {
+            $removed = false;
+            if (is_file($destination)) {
+                $removed = @unlink($destination);
+            }
+            $message = $e->getMessage();
+            if ($removed) {
+                $message .= ' The failed artifact was removed, so the next fetch() will re-download it.';
+            }
+            throw new \RuntimeException($message, $e->getCode(), $e);
+        }
+    }
+
+    /**
+     * @throws SfxExtractionException
+     * @throws \RuntimeException
+     * @throws \Throwable
+     */
+    private function extractDownloaded(string $zipPath, string $destinationDir): string
+    {
+        try {
+            return $this->extractZip($zipPath, $destinationDir);
+        } catch (\Throwable $e) {
+            if (is_file($zipPath) && !@unlink($zipPath)) {
+                error_log(sprintf(
+                    'Unable to remove failed SFX archive "%s"; the bad artifact stays on disk and every subsequent fetch() will fail on it. Remove it manually.',
+                    $zipPath,
+                ));
+            }
+            throw $e;
+        }
     }
 
     public static function filenameFromUrl(string $url): string
@@ -549,33 +563,34 @@ final readonly class SfxDownloader
         );
 
         foreach ($allPaths as $name) {
-            $path = $base . DIRECTORY_SEPARATOR . rtrim($name, '/');
+            $this->removeExtractedPath($base . DIRECTORY_SEPARATOR . rtrim($name, '/'));
+        }
+    }
 
-            if (is_link($path)) {
-                if (!@unlink($path)) {
+    private function removeExtractedPath(string $path): void
+    {
+        if (is_link($path)) {
+            if (!@unlink($path)) {
+                error_log(sprintf(
+                    'Unable to remove extracted symlink "%s" during cleanup; the entry stays on disk. Remove it manually.',
+                    $path,
+                ));
+            }
+        } elseif (is_dir($path)) {
+            if (!@rmdir($path)) {
+                $items = @scandir($path);
+                if ($items !== false && count($items) <= 2) {
                     error_log(sprintf(
-                        'Unable to remove extracted symlink "%s" during cleanup; the entry stays on disk. Remove it manually.',
-                        $path,
-                    ));
-                }
-            } elseif (is_dir($path)) {
-                if (!@rmdir($path)) {
-                    $items = @scandir($path);
-                    if ($items !== false && count($items) <= 2) {
-                        error_log(sprintf(
-                            'Unable to remove extracted directory "%s" during cleanup; the directory stays on disk. Remove it manually.',
-                            $path,
-                        ));
-                    }
-                }
-            } elseif (is_file($path)) {
-                if (!@unlink($path)) {
-                    error_log(sprintf(
-                        'Unable to remove extracted file "%s" during cleanup; the entry stays on disk and may be trusted by a later fetch(). Remove it manually.',
+                        'Unable to remove extracted directory "%s" during cleanup; the directory stays on disk. Remove it manually.',
                         $path,
                     ));
                 }
             }
+        } elseif (is_file($path) && !@unlink($path)) {
+            error_log(sprintf(
+                'Unable to remove extracted file "%s" during cleanup; the entry stays on disk and may be trusted by a later fetch(). Remove it manually.',
+                $path,
+            ));
         }
     }
 
