@@ -23,6 +23,7 @@ use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Status\StatusCollector;
 use CrazyGoat\WorkermanBundle\Status\StatusReport;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
+use CrazyGoat\WorkermanBundle\Util\PidFilePath;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use CrazyGoat\WorkermanBundle\Worker\RootFile;
@@ -240,6 +241,7 @@ final readonly class ServerManager
         EventLoop::fromConfig($config['event_loop'] ?? null)->workermanClass();
         LogFileMaxSize::fromConfig($config['log_file_max_size'] ?? null);
         WorkerAccount::assertUsable($config['user'] ?? null, $config['group'] ?? null);
+        PidFilePath::assertUsable(\is_string($config['pid_file'] ?? null) ? $config['pid_file'] : '');
         $this->assertRuntimeFilesUsable($config);
 
         foreach (\is_array($config['servers'] ?? null) ? $config['servers'] : [] as $server) {

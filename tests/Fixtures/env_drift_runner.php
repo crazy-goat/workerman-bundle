@@ -42,6 +42,9 @@ final readonly class EnvDriftRunner extends Runner
 $projectDir = $argv[1];
 unset($_SERVER['APP_CACHE_DIR'], $_SERVER['WORKERMAN_RUNTIME_DIR']);
 Worker::$command = 'start';
+if (($argv[2] ?? null) === 'foreign-app-cache-dir') {
+    $_SERVER['APP_CACHE_DIR'] = $projectDir . '/var/other-cache';
+}
 $kernelFactory = new KernelFactory(static fn(): EnvDriftKernel => new EnvDriftKernel('test', false, $projectDir), []);
 $runner = new EnvDriftRunner($kernelFactory);
 

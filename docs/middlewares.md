@@ -188,7 +188,8 @@ If the directory is missing, its new worker cannot start. Create the directory a
 
 Build tools (Vite, Webpack) can write `app.js.br` and `app.js.gz` next to `app.js`.
 With `$precompressed`, the middleware sends the compressed file instead of the plain file.
-It does this when the client accepts the encoding:
+It does this when the client accepts the encoding.
+`Accept-Encoding: *` accepts each encoding that the header does not name:
 
 ```yaml
 # config/services.yaml
