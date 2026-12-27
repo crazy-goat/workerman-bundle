@@ -357,6 +357,7 @@ class MasterWorker extends Worker
                     if (!$keepState) {
                         @\unlink(HandoverState::path($path));
                     }
+                    @\unlink($path . '.fingerprint');
                     @\unlink($path);
                 }
             });

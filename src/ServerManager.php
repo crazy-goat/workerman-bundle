@@ -62,8 +62,6 @@ final readonly class ServerManager
             $this->assertValidOverrides($overrides);
         }
 
-        $this->writeMasterFingerprint($daemon);
-
         return $this->runServer(ServerAction::START, $daemon, $graceful, $overrides, true, $console);
     }
 
@@ -129,8 +127,6 @@ final readonly class ServerManager
             } catch (ServerNotRunningException) {
             }
         }
-
-        $this->writeMasterFingerprint($daemon);
 
         return $this->runServer(ServerAction::RESTART, $daemon, $graceful, $overrides, !$middlewaresChecked, $console);
     }
@@ -560,33 +556,6 @@ final readonly class ServerManager
                 'path' => $originalPath,
                 'temp_path' => $tempPath,
                 'error' => error_get_last()['message'] ?? 'Unknown error',
-            ]);
-        }
-    }
-
-    private function writeMasterFingerprint(bool $daemon): void
-    {
-        $pidFile = $this->getConfiguredPidFile();
-        if ($pidFile === '') {
-            $this->logger->info('No pid_file configured; skipping master fingerprint');
-
-            return;
-        }
-
-        if ($daemon) {
-            $this->logger->info('Daemon mode: skipping launcher fingerprint (master fingerprint is written by the master process itself)');
-
-            return;
-        }
-
-        try {
-            $fingerprint = MasterFingerprint::capture();
-            $this->configureRootFiles();
-            RootFile::access($pidFile . '.fingerprint', $fingerprint->writeTo(...));
-        } catch (\Throwable $e) {
-            $this->logger->warning('Failed to write master fingerprint; falling back to cmdline check', [
-                'pid_file' => $pidFile,
-                'error' => $e->getMessage(),
             ]);
         }
     }
