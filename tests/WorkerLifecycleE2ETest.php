@@ -31,13 +31,13 @@ final class WorkerLifecycleE2ETest extends TestCase
 
     protected function tearDown(): void
     {
-        if (\is_file($this->dir . '/workerman.pid')) {
-            $this->command(['stop']);
+        if ($this->pending !== null) {
+            $this->close($this->pending, 10);
+            $this->pending = null;
         }
 
-        if ($this->pending !== null) {
-            \proc_close($this->pending);
-            $this->pending = null;
+        if (\is_file($this->dir . '/workerman.pid')) {
+            $this->command(['stop']);
         }
 
         \exec('rm -rf ' . \escapeshellarg($this->dir));
@@ -225,13 +225,25 @@ final class WorkerLifecycleE2ETest extends TestCase
     }
 
     /**
+     * @param resource $process
+     */
+    private function close($process, int $seconds): bool
+    {
+        $ended = Wait::until(static fn(): bool => !\proc_get_status($process)['running'], $seconds);
+        if (!$ended) {
+            \proc_terminate($process, \SIGKILL);
+        }
+        \proc_close($process);
+
+        return $ended;
+    }
+
+    /**
      * @param list<string> $arguments
      */
     private function command(array $arguments): string
     {
-        $process = $this->open($arguments);
-        self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($process)['running'], 20), 'The command did not finish');
-        \proc_close($process);
+        self::assertTrue($this->close($this->open($arguments), 20), 'The command did not finish');
 
         return (string) \file_get_contents($this->dir . '/command.log');
     }

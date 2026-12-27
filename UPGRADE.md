@@ -152,6 +152,23 @@ The check for nested quantifiers now also refuses a pattern such as `(?<=x)(a+)+
 
 **Migration:** rewrite the pattern. See [build-packaging.md](docs/build-packaging.md#exclude_patterns-regex-defence-issue-334) ([#1110](https://github.com/crazy-goat/workerman-bundle/issues/1110)).
 
+### A graceful stop or reload closes idle connections
+
+Before, `stop -g`, `restart -g`, `reload -g` and a stop with `graceful_sigterm` waited for idle keep-alive connections.
+A connection stayed open until `keepalive_timeout`, or the master killed the worker.
+Now the server closes an idle keep-alive connection within 0.1 seconds.
+It closes a new connection that sends no data 1 second after the stop starts.
+A request that arrives after the close gets no answer, not a `503`.
+A TLS connection gets this second after its handshake ends.
+A response that the worker makes while it stops has `Connection: close`.
+A health check on an open connection can find it closed, and not get a `503`.
+See [connections at a graceful stop or reload](docs/deployment.md#connections-at-a-graceful-stop-or-reload).
+
+### A reload with `reuse_port` answers the queued connections
+
+On Linux, a worker with `reuse_port: true` now answers the connections in its queue before a reload ends it.
+At a plain reload, such a worker ends later than before. The master kills it after `stop_timeout`, as before.
+
 ### Status file of a `pid_file` without the `.pid` suffix
 
 Before, the status file of such a `pid_file` was the PID file itself, so `status` removed the PID file.
