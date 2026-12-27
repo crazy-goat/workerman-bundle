@@ -5,13 +5,14 @@ It also shows what to watch in production.
 
 ## Where the logs go
 
-There are four places:
+There are five places:
 
 | What | Where | You set it with |
 |------|-------|-----------------|
 | Lines of the Workerman server: start, reload, stop, a worker that ended with an error | The Workerman log file, and also the console when the server runs in the foreground | `log_file` |
 | Output of your code: `echo`, `var_dump`, PHP warnings | The console in the foreground. The stdout file in daemon mode | `stdout_file` |
 | Logs of your app and Symfony: `$logger->info()`, exceptions of the kernel | Where Monolog sends them | `config/packages/monolog.yaml` |
+| One line for each request, off by default | The [access log](access-log.md) | `access_log` of a server |
 | Errors of tasks and processes | The Monolog channels `task` and `process` | `config/packages/monolog.yaml` |
 
 The paths `log_file` and `stdout_file` are in the [configuration reference](configuration.md#top-level-keys).
@@ -37,6 +38,7 @@ Each line has the time, the process ID and the message (a warning at the start h
   We killed a worker with `kill -9` and got status 9.
   A [process](supervisor.md) whose method returned ended with status 256.
   A normal reload does not write this line.
+  With the `grpc` extension, each worker that ends writes it with status 9, also after a normal reload (see [Troubleshooting](troubleshooting.md#grpc-extension-and-fork-safety)).
 - The scheduler and the supervisor also write lines to this file (see [Scheduler](scheduler.md) and [Supervisor](supervisor.md)).
 
 In the foreground, the server writes the same lines to the console.
@@ -181,6 +183,8 @@ Put it in `/etc/logrotate.d/myapp`:
 - Workerman 5.2 or newer cuts `workerman.log` at 10 MB, so there you only need rotation to keep old lines.
 - For the Monolog files, you can also use the Monolog handler type `rotating_file`.
 
+- The [access log](access-log.md#rotation) does not need `copytruncate`. Put it into a different directory and give it its own block.
+
 We did not run `logrotate` itself.
 
 ## Monitoring
@@ -220,12 +224,15 @@ See [Commands](commands.md#connections).
 
 The bundle has no metrics endpoint.
 The `status` output is text for people.
-Do not parse it in a script that runs every second: each call sends a signal to the master.
+For a script or a monitoring tool, use [`status --format=json`](commands.md#status-as-json).
+Do not run it every second: each call sends a signal to the master.
 
 ### A health check
 
 A load balancer, Docker or Kubernetes needs a cheap check.
-Make a route in your app:
+The bundle has a built-in [health check](health-check.md): set `health_check` on a server.
+It does not run your app.
+When the check must run your code, make a route in your app:
 
 ```php
 #[Route('/health')]
@@ -235,7 +242,6 @@ public function health(): Response
 }
 ```
 
-The bundle has no health route.
 Do not call a database in this route if the check only tells that the process is alive.
 
 Call it from the same machine:

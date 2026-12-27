@@ -9,6 +9,8 @@ use Workerman\Worker;
 
 final readonly class RestartBackoff
 {
+    public const UNSAVED_WAIT = 5;
+
     private const SLEEP_SLICE_MICROSECONDS = 100_000;
 
     /** @var \Closure(int): void */
@@ -58,10 +60,10 @@ final readonly class RestartBackoff
     /**
      * @param \Closure(string): void $log
      */
-    public function beforeStart(string $key, string $kind, string $label, \Closure $log): void
+    public function beforeStart(string $key, string $kind, string $label, \Closure $log): bool
     {
         if ($this->delay <= 0) {
-            return;
+            return true;
         }
 
         $now = ($this->now)();
@@ -89,31 +91,42 @@ final readonly class RestartBackoff
             $unhealthyLogged = true;
         }
 
-        $this->write($key, [
+        return $this->write($key, [
             'failures' => $failures + 1,
             'startedAt' => ($this->now)(),
             'unhealthyLogged' => $unhealthyLogged,
         ]);
     }
 
-    public function forget(string $key): void
+    public function waitWithoutState(): void
     {
-        $path = $this->statePath($key, false);
-        if ($path === null) {
-            return;
-        }
-
-        @unlink($path);
-        foreach (glob($path . '.*.tmp') ?: [] as $temporary) {
-            @unlink($temporary);
-        }
+        ($this->sleep)(self::UNSAVED_WAIT);
     }
 
-    public static function prepare(string $runtimeDir, ?string $user, ?string $group): void
+    public function forget(string $key): void
     {
+        $name = $this->stateName($key);
+        $this->inStateDirectory(false, static function (string $prefix) use ($name): void {
+            @unlink($prefix . $name);
+            foreach (glob($prefix . $name . '.*.tmp') ?: [] as $temporary) {
+                @unlink($temporary);
+            }
+        });
+    }
+
+    public static function prepare(string $runtimeDir, ?string $user, ?string $group): ?string
+    {
+        if ($runtimeDir === '') {
+            return null;
+        }
+
+        if (posix_geteuid() === 0) {
+            return RootStateDirectory::prepare(rtrim($runtimeDir, '/'), $user, $group);
+        }
+
         $directory = self::stateDirectory($runtimeDir);
         if ($directory === null) {
-            return;
+            return sprintf('cannot create the directory "%s/restart"', rtrim($runtimeDir, '/'));
         }
 
         if ($user !== null && $user !== '') {
@@ -125,21 +138,39 @@ final readonly class RestartBackoff
         }
 
         if (($user !== null && $user !== '') || ($group !== null && $group !== '')) {
-            @chmod(dirname($directory), 0711);
+            RootStateDirectory::addSearchPermission(dirname($directory));
         }
+
+        clearstatcache(true);
+
+        return is_writable($directory) && is_executable($directory)
+            ? null
+            : sprintf('this user cannot write to "%s"', $directory);
     }
 
     public static function reset(string $runtimeDir): void
     {
-        $directory = self::stateDirectory($runtimeDir, false);
-        if ($directory === null) {
+        if ($runtimeDir === '') {
             return;
         }
 
-        foreach (glob($directory . '/*') ?: [] as $file) {
-            if (is_file($file)) {
-                @unlink($file);
+        $delete = static function (string $prefix): void {
+            foreach (glob($prefix . '*') ?: [] as $file) {
+                if (is_file($file)) {
+                    @unlink($file);
+                }
             }
+        };
+
+        if (posix_geteuid() === 0) {
+            RootStateDirectory::run(rtrim($runtimeDir, '/'), false, static fn() => $delete(''));
+
+            return;
+        }
+
+        $directory = self::stateDirectory($runtimeDir, false);
+        if ($directory !== null) {
+            $delete($directory . '/');
         }
     }
 
@@ -218,17 +249,9 @@ final readonly class RestartBackoff
      */
     private function read(string $key): array
     {
-        $path = $this->statePath($key);
-        if ($path === null) {
-            return ['failures' => 0, 'startedAt' => 0, 'unhealthyLogged' => false];
-        }
-
-        $contents = @file_get_contents($path);
-        if ($contents === false) {
-            return ['failures' => 0, 'startedAt' => 0, 'unhealthyLogged' => false];
-        }
-
-        $decoded = json_decode($contents, true);
+        $name = $this->stateName($key);
+        $contents = $this->inStateDirectory(true, static fn(string $prefix): string|false => @file_get_contents($prefix . $name));
+        $decoded = is_string($contents) ? json_decode($contents, true) : null;
         if (!is_array($decoded)) {
             return ['failures' => 0, 'startedAt' => 0, 'unhealthyLogged' => false];
         }
@@ -243,31 +266,44 @@ final readonly class RestartBackoff
     /**
      * @param array{failures: int, startedAt: int, unhealthyLogged: bool} $state
      */
-    private function write(string $key, array $state): void
+    private function write(string $key, array $state): bool
     {
-        $path = $this->statePath($key);
-        if ($path === null) {
-            return;
-        }
+        $name = $this->stateName($key);
 
-        $temporary = $path . '.' . (int) getmypid() . '.tmp';
-        if (@file_put_contents($temporary, json_encode($state, \JSON_THROW_ON_ERROR), \LOCK_EX) === false) {
-            return;
-        }
+        return $this->inStateDirectory(true, static function (string $prefix) use ($name, $state): bool {
+            $path = $prefix . $name;
+            $temporary = $path . '.' . (int) getmypid() . '.tmp';
+            if (@file_put_contents($temporary, json_encode($state, \JSON_THROW_ON_ERROR), \LOCK_EX) === false) {
+                return false;
+            }
 
-        if (!@rename($temporary, $path)) {
-            @unlink($temporary);
-        }
+            if (!@rename($temporary, $path)) {
+                @unlink($temporary);
+
+                return false;
+            }
+
+            return true;
+        }) === true;
     }
 
-    private function statePath(string $key, bool $create = true): ?string
+    private function stateName(string $key): string
     {
-        $directory = self::stateDirectory($this->runtimeDir, $create);
-        if ($directory === null) {
-            return null;
+        return hash('sha256', $key) . '.json';
+    }
+
+    /**
+     * @param \Closure(string): mixed $action
+     */
+    private function inStateDirectory(bool $create, \Closure $action): mixed
+    {
+        if ($this->runtimeDir !== '' && posix_geteuid() === 0) {
+            return RootStateDirectory::run(rtrim($this->runtimeDir, '/'), true, static fn() => $action(''));
         }
 
-        return $directory . '/' . hash('sha256', $key) . '.json';
+        $directory = self::stateDirectory($this->runtimeDir, $create);
+
+        return $directory === null ? null : $action($directory . '/');
     }
 
     private static function stateDirectory(string $runtimeDir, bool $create = true): ?string

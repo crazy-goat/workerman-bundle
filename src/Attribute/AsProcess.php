@@ -16,6 +16,7 @@ final class AsProcess
         public ?string $method = null,
         public ?int $restartDelay = null,
         public ?int $maxRestartDelay = null,
+        public bool $async = false,
     ) {
     }
 }

@@ -23,13 +23,14 @@ final readonly class FileMonitorWorker
         int $pollingInterval = FileMonitorWatcher::DEFAULT_POLLING_INTERVAL,
         int $maxFilesPerTick = FileMonitorWatcher::DEFAULT_MAX_FILES_PER_TICK,
     ) {
-        $worker = new Worker();
+        $worker = new MasterWorker();
         $worker->name = self::PROCESS_TITLE;
         $worker->user = $user ?? '';
         $worker->group = $group ?? '';
         $worker->count = 1;
         $worker->reloadable = false;
         $worker->onWorkerStart = function (Worker $worker) use ($sourceDir, $filePattern, $pollingInterval, $maxFilesPerTick): void {
+            WorkerAccount::assertApplied($worker);
             $worker->log($worker->name . ' started');
             $fileMonitor = FileMonitorWatcher::create($worker, $sourceDir, $filePattern, $pollingInterval, $maxFilesPerTick);
             $fileMonitor->start();

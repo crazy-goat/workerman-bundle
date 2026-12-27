@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Http\ConnectionIntent;
 use CrazyGoat\WorkermanBundle\Http\EarlyHints;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\ResponseConverter;
+use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
 use Symfony\Component\HttpFoundation\Request as SymfonyRequest;
@@ -41,6 +42,7 @@ final class SymfonyController
         private readonly ResponseConverter $responseConverter,
         private readonly ?LoggerInterface $logger = null,
         private readonly array $trustedHosts = [],
+        private readonly ?XSendfile $xSendfile = null,
     ) {
     }
 
@@ -75,12 +77,14 @@ final class SymfonyController
 
         try {
             $this->kernel->boot();
+            $this->xSendfile?->removeClientHeaders($this->symfonyRequest);
             $this->symfonyResponse = $this->handleWithEarlyHints($request, $connection, $this->symfonyRequest);
-            $this->symfonyResponse->prepare($this->symfonyRequest);
+            $response = $this->xSendfile?->apply($this->symfonyResponse, $this->symfonyRequest) ?? $this->symfonyResponse;
+            $response->prepare($this->symfonyRequest);
 
             $shouldClose = ConnectionIntent::shouldClose($request);
 
-            return $this->responseConverter->convert($this->symfonyResponse, $connection, $request->protocolVersion(), $this->symfonyRequest->getMethod(), $shouldClose);
+            return $this->responseConverter->convert($response, $connection, $request->protocolVersion(), $this->symfonyRequest->getMethod(), $shouldClose);
         } catch (\Throwable $e) {
             $this->resetServices();
             $this->symfonyRequest = null;

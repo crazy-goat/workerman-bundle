@@ -24,7 +24,22 @@ final class ProcessTerminatorTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
-    private function runIsolatedTest(string $mode, int $code): void
+    public function testTerminationAfterShutdownKillsOnlyWhenTheShutdownFunctionsAreDone(): void
+    {
+        $this->assertStringContainsString('buffered,', $this->runIsolatedTest('shutdown-hard', 7));
+    }
+
+    public function testTerminationAfterShutdownDoesNothingWithoutHardExit(): void
+    {
+        $this->assertStringContainsString('buffered,', $this->runIsolatedTest('shutdown-soft', 7));
+    }
+
+    public function testAWorkerEndsWithSigkillAfterItsShutdownFunctions(): void
+    {
+        $this->assertStringContainsString('buffered,', $this->runIsolatedTest('worker-hard', 7));
+    }
+
+    private function runIsolatedTest(string $mode, int $code): string
     {
         $this->assertFileExists(self::TERMINATOR_SCRIPT, 'Test runner script must exist');
 
@@ -70,5 +85,7 @@ final class ProcessTerminatorTest extends TestCase
         );
 
         $this->assertStringContainsString('PASS', $stdout);
+
+        return (string) $stdout;
     }
 }

@@ -187,6 +187,11 @@ final class GithubWorkflowsTest extends TestCase
             'The root-only permission tests must execute through sudo',
         );
         $this->assertStringContainsString(
+            "--filter='testRoot' tests/Worker/SslContextTest.php",
+            $content,
+            'The root-only job must run the TLS file permission tests',
+        );
+        $this->assertStringContainsString(
             'Skipped: [1-9]',
             $content,
             'The root-only job must fail when its tests skip instead of passing silently',

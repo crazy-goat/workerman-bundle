@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Middleware;
 
 use CrazyGoat\WorkermanBundle\Exception\StaticFileMiddlewareException;
+use CrazyGoat\WorkermanBundle\Http\AcceptEncoding;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
+use CrazyGoat\WorkermanBundle\Http\Response\Strategy\NotModifiedResponse;
+use CrazyGoat\WorkermanBundle\Util\PathHash;
 use Workerman\Protocols\Http\Response;
 
 final readonly class StaticFilesMiddleware implements MiddlewareInterface
@@ -55,6 +58,8 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         'gzip' => '.gz',
     ];
 
+    private const HTTP_DATE_FORMATS = ['D, d M Y H:i:s \G\M\T', 'l, d-M-y H:i:s \G\M\T', 'D M j H:i:s Y'];
+
     private const CACHE_MAX_SIZE = 1024;
     private const CACHE_TTL = 60;
     private const CACHE_NEGATIVE_TTL = 5;
@@ -101,6 +106,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         }
 
         $path = rawurldecode($request->path());
+        clearstatcache();
 
         if ($this->isAllowlistExtensionMismatch($path)) {
             $filePath = $this->getPublicPathFile($path);
@@ -133,15 +139,15 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         $etag = $this->generateEtag($servePath, $serveMtime, $contentEncoding);
         $vary = $this->precompressed === [] ? [] : ['Vary' => 'Accept-Encoding'];
 
-        if ($this->isNotModified($request, $etag, $serveMtime)) {
-            return new Response(304, $vary);
-        }
-
         $headers = [
             'Last-Modified' => $this->formatHttpDate($serveMtime),
             'ETag' => $etag,
             'Cache-Control' => 'public, max-age=3600, must-revalidate',
         ] + $vary;
+
+        if ($this->isNotModified($request, $etag, $serveMtime)) {
+            return new NotModifiedResponse($headers);
+        }
 
         if ($contentEncoding !== null) {
             $headers['Content-Encoding'] = $contentEncoding;
@@ -185,56 +191,61 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             return null;
         }
 
-        $offered = [];
-        foreach (explode(',', $acceptEncoding) as $part) {
-            $segments = explode(';', $part);
-            $token = strtolower(trim($segments[0]));
-            if ($token === '') {
-                continue;
-            }
-            $quality = 1.0;
-            foreach (array_slice($segments, 1) as $parameter) {
-                $parameter = trim($parameter);
-                if (str_starts_with($parameter, 'q=')) {
-                    $quality = (float) substr($parameter, 2);
-                }
-            }
-            if ($quality > 0.0) {
-                $offered[$token] = true;
-            }
-        }
+        $qualities = AcceptEncoding::qualities($acceptEncoding);
 
         foreach ($this->precompressed as $encoding) {
-            if (!isset($offered[$encoding])) {
+            if (($qualities[$encoding] ?? 0.0) <= 0.0) {
                 continue;
             }
             $variantPath = $filePath . self::PRECOMPRESSED_SUFFIXES[$encoding];
-            if (!is_file($variantPath) || !$this->isVariantInsideRoot($variantPath)) {
+            if (!is_file($variantPath) || $this->isFilePathBlocked($variantPath, false)) {
                 continue;
             }
-            if ($this->isFilePathBlocked($variantPath)) {
+            $servedPath = $this->resolveVariantTarget($variantPath, self::PRECOMPRESSED_SUFFIXES[$encoding]);
+            if ($servedPath === false) {
                 continue;
             }
 
-            return ['path' => $variantPath, 'encoding' => $encoding];
+            return ['path' => $servedPath, 'encoding' => $encoding];
         }
 
         return null;
     }
 
-    private function isVariantInsideRoot(string $variantPath): bool
+    private function resolveVariantTarget(string $variantPath, string $suffix): string|false
     {
         if ($this->isPharPath($this->rootRealPath)) {
-            return true;
+            return $variantPath;
         }
 
         if (!$this->followSymlinks && is_link($variantPath)) {
             return false;
         }
 
-        $resolved = realpath($variantPath);
+        $resolved = $this->resolveLinkFree($variantPath);
 
-        return $resolved !== false && str_starts_with($resolved, $this->rootRealPath . DIRECTORY_SEPARATOR);
+        if ($resolved === false || !str_starts_with($resolved, $this->rootRealPath . DIRECTORY_SEPARATOR)) {
+            return false;
+        }
+
+        if ($resolved === $variantPath) {
+            return $resolved;
+        }
+
+        return $this->isLinkTargetBlocked($resolved, $suffix) ? false : $resolved;
+    }
+
+    private function isLinkTargetBlocked(string $target, string $suffix): bool
+    {
+        if ($this->isFilePathBlocked($target, false)) {
+            return true;
+        }
+
+        if (!$this->isFilePathBlocked($target)) {
+            return false;
+        }
+
+        return !str_ends_with($target, $suffix) || $this->isFilePathBlocked(substr($target, 0, -strlen($suffix)));
     }
 
     /**
@@ -261,39 +272,48 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
     private function isNotModified(Request $request, string $etag, int $fileMtime): bool
     {
         $ifNoneMatch = $request->header('if-none-match');
-        if (is_string($ifNoneMatch) && $ifNoneMatch !== '') {
-            $trimmed = trim($ifNoneMatch);
-            if ($trimmed === '*') {
+        if (is_string($ifNoneMatch)) {
+            if (trim($ifNoneMatch) === '*') {
                 return true;
             }
 
-            $stripped = trim($etag, '"');
-            $matchValues = explode(',', $trimmed);
-            foreach ($matchValues as $value) {
-                if (trim($value, '" ') === $stripped) {
-                    return true;
-                }
-            }
+            preg_match_all('/"[^"]*"/', $ifNoneMatch, $matches);
+
+            return in_array($etag, $matches[0], true);
         }
 
         $ifModifiedSince = $request->header('if-modified-since');
-        if (is_string($ifModifiedSince) && $ifModifiedSince !== '') {
-            $ifModifiedSinceTime = strtotime($ifModifiedSince);
-            if ($ifModifiedSinceTime !== false && $ifModifiedSinceTime >= $fileMtime) {
-                return true;
+        if (!is_string($ifModifiedSince)) {
+            return false;
+        }
+
+        $since = $this->parseHttpDate($ifModifiedSince);
+
+        return $since !== null && $since >= $fileMtime;
+    }
+
+    private function parseHttpDate(string $value): ?int
+    {
+        if (str_contains($value, "\0")) {
+            return null;
+        }
+
+        $value = str_replace('  ', ' ', $value);
+        foreach (self::HTTP_DATE_FORMATS as $format) {
+            $date = \DateTimeImmutable::createFromFormat('!' . $format, $value, new \DateTimeZone('UTC'));
+            if ($date !== false && $date->format($format) === $value) {
+                return $date->getTimestamp();
             }
         }
 
-        return false;
+        return null;
     }
 
     private function generateEtag(string $filePath, int $fileMtime, ?string $contentEncoding = null): string
     {
-        if ($contentEncoding !== null) {
-            return sprintf('"%x-%x-%s"', $fileMtime, crc32($filePath), $contentEncoding);
-        }
+        $validator = sprintf('%x-%x-%s', $fileMtime, (int) filesize($filePath), PathHash::of($filePath));
 
-        return sprintf('"%x-%x"', $fileMtime, crc32($filePath));
+        return $contentEncoding === null ? "\"{$validator}\"" : "\"{$validator}-{$contentEncoding}\"";
     }
 
     private function formatHttpDate(int $timestamp): string
@@ -301,7 +321,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         return gmdate('D, d M Y H:i:s', $timestamp) . ' GMT';
     }
 
-    private function isFilePathBlocked(string $filePath): bool
+    private function isFilePathBlocked(string $filePath, bool $applyAllowlist = true): bool
     {
         $relativePath = substr($filePath, strlen($this->rootRealPath));
         $relativePath = str_replace('\\', '/', $relativePath);
@@ -312,7 +332,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             if ($component === '') {
                 continue;
             }
-            if ($this->isComponentBlocked($component, $index === $lastIndex)) {
+            if ($this->isComponentBlocked($component, $index === $lastIndex, $applyAllowlist)) {
                 return true;
             }
         }
@@ -320,7 +340,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         return false;
     }
 
-    private function isComponentBlocked(string $name, bool $isFile = false): bool
+    private function isComponentBlocked(string $name, bool $isFile = false, bool $applyAllowlist = true): bool
     {
         if (str_starts_with($name, '.')) {
             return true;
@@ -350,7 +370,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             return true;
         }
 
-        return $isFile && $this->allowedExtensions !== [] && !in_array($ext, $this->allowedExtensions, true);
+        return $isFile && $applyAllowlist && $this->allowedExtensions !== [] && !in_array($ext, $this->allowedExtensions, true);
     }
 
     private function getPublicPathFile(string $path): string|false
@@ -408,7 +428,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         if (isset($cache[$cacheIndex])) {
             $cached = $cache[$cacheIndex];
             $ttl = $cached['path'] === false ? self::CACHE_NEGATIVE_TTL : self::CACHE_TTL;
-            if ($now - $cached['time'] < $ttl) {
+            if ($now - $cached['time'] < $ttl && !$this->isReplacedByLink($cached['path'])) {
                 return $this->cacheStore($cache, $cacheIndex, $cached['path'], $cached['time']);
             }
             unset($cache[$cacheIndex]);
@@ -425,20 +445,53 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             return file_exists($path) ? $path : false;
         }
 
-        if (!$this->followSymlinks) {
-            $checkPath = $this->rootRealPath;
-            foreach (explode('/', ltrim($cacheKey, '/')) as $component) {
-                if ($component === '' || $component === '.') {
-                    continue;
-                }
-                $checkPath .= DIRECTORY_SEPARATOR . $component;
-                if (is_link($checkPath)) {
-                    return false;
-                }
+        if (!$this->followSymlinks && $this->containsLink($cacheKey)) {
+            return false;
+        }
+
+        return $this->resolveLinkFree($path);
+    }
+
+    private function resolveLinkFree(string $path): string|false
+    {
+        $resolved = realpath($path);
+        if (!$this->isReplacedByLink($resolved)) {
+            return $resolved;
+        }
+
+        clearstatcache(true);
+        $resolved = realpath($path);
+
+        return $this->isReplacedByLink($resolved) ? false : $resolved;
+    }
+
+    private function isReplacedByLink(string|false $cachedPath): bool
+    {
+        if ($cachedPath === false || $this->isPharPath($this->rootRealPath)
+            || !str_starts_with($cachedPath, $this->rootRealPath . DIRECTORY_SEPARATOR)
+        ) {
+            return false;
+        }
+
+        $relativePath = substr($cachedPath, strlen($this->rootRealPath));
+
+        return $this->containsLink(str_replace(DIRECTORY_SEPARATOR, '/', $relativePath));
+    }
+
+    private function containsLink(string $relativePath): bool
+    {
+        $checkPath = $this->rootRealPath;
+        foreach (explode('/', ltrim($relativePath, '/')) as $component) {
+            if ($component === '' || $component === '.') {
+                continue;
+            }
+            $checkPath .= DIRECTORY_SEPARATOR . $component;
+            if (is_link($checkPath)) {
+                return true;
             }
         }
 
-        return realpath($path);
+        return false;
     }
 
     /**

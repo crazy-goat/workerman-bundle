@@ -98,4 +98,21 @@ final class PharHelperTest extends TestCase
             PharHelper::resolveRuntimePath('/app', '/app'),
         );
     }
+
+    public function testResolveRuntimePathKeepsPathThatIsAlreadyInRuntimeDirInsideProjectDir(): void
+    {
+        $_SERVER['WORKERMAN_RUNTIME_DIR'] = '/app/run';
+
+        $once = PharHelper::resolveRuntimePath('/app/var/run/workerman.pid', '/app');
+
+        self::assertSame('/app/run/var/run/workerman.pid', $once);
+        self::assertSame($once, PharHelper::resolveRuntimePath($once, '/app'));
+    }
+
+    public function testResolveRuntimePathMovesProjectPathWhenRuntimeDirIsAboveProjectDir(): void
+    {
+        $_SERVER['WORKERMAN_RUNTIME_DIR'] = '/srv';
+
+        self::assertSame('/srv/var/run/workerman.pid', PharHelper::resolveRuntimePath('/srv/app/var/run/workerman.pid', '/srv/app'));
+    }
 }
