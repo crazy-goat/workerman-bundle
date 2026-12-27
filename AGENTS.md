@@ -43,7 +43,8 @@ composer bench           # PHPBench
 would block every push; CI always audits), PHP-CS-Fixer (dry run),
 PHPStan (**level 8**, plus the cognitive-complexity limits in `phpstan.neon.dist`, which only go
 down), Rector (dry run), `bin/kb-lint.php`, `bin/check-changelog.php`,
-`bin/check-exception-usage.php`, `bin/check-test-annotations.php`, `shellcheck` on every shell script (including extensionless
+`bin/check-exception-usage.php`, `bin/check-test-annotations.php`, `bin/check-sentence-length.php`
+(a warning only), `shellcheck` on every shell script (including extensionless
 ones such as `bin/docker-test`) and `hadolint` on the Dockerfile. It runs every step and fails
 if any step failed. `shellcheck` and `hadolint` must be installed; a missing tool is a failure.
 `bin/pick-issue.sh`, `bin/worktree.sh` and `bin/worktree-done.sh` are byte-identical copies of
@@ -113,8 +114,8 @@ described in `docs/workflow.md`. Both files are gitignored.
 
 `.github/workflows/tests.yaml` runs `changes` and `docs` always. `lint` and the test jobs run
 for code changes: `tests` (PHP 8.2 to 8.5 against Symfony 6.4 to 8.1; the PHP 8.2 / Symfony 6.4
-leg enforces the coverage floor), `tests-root-permissions` (root-only `ConfigLoader` tests under
-`sudo`; it fails if they skip) and an advisory `benchmark`. `ci-ok` aggregates them and is the
+leg enforces the coverage floor), `tests-root-permissions` (root-only `ConfigLoader` and
+`SslContext` tests under `sudo`; it fails if they skip) and an advisory `benchmark`. `ci-ok` aggregates them and is the
 only required check. The `lint` job only runs `bin/lint.sh`. A weekly scheduled run executes
 the full workflow and opens an issue when it fails.
 
@@ -132,6 +133,7 @@ See [docs/release-workflow.md](docs/release-workflow.md). Specifics of this repo
 - `bin/check-changelog.php` (part of `bin/lint.sh`) validates the CHANGELOG structure: one
   `[Unreleased]` section first, `## [x.y.z] - YYYY-MM-DD` headings in descending order, each
   Keep a Changelog subheading once per version, and an issue reference on every entry.
+  It also accepts `### Internal` (changes that users do not notice) as the last subheading of a version.
 - `release.yaml` creates the GitHub Release from the CHANGELOG section of the tag.
 
 ## Notes

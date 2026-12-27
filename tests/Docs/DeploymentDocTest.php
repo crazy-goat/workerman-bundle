@@ -87,9 +87,13 @@ final class DeploymentDocTest extends TestCase
 
     public function testYamlExamplesParseAndGracePeriodsAreLongerThanStopTimeout(): void
     {
-        self::assertSame(3, preg_match_all('/```yaml\n(.*?)```/s', DocsHelper::read(self::PAGE), $blocks));
+        self::assertSame(4, preg_match_all('/```yaml\n(.*?)```/s', DocsHelper::read(self::PAGE), $blocks));
 
-        $config = Yaml::parse($blocks[1][0]);
+        $zeroDowntime = Yaml::parse($blocks[1][0]);
+        self::assertIsArray($zeroDowntime);
+        self::assertTrue($zeroDowntime['workerman']['servers'][0]['reuse_port']);
+
+        $config = Yaml::parse($blocks[1][1]);
         self::assertIsArray($config);
         self::assertArrayHasKey('stop_timeout', $config['workerman']);
         self::assertArrayHasKey('processes', $config['workerman']['servers'][0]);
@@ -97,12 +101,12 @@ final class DeploymentDocTest extends TestCase
         $stopTimeout = $config['workerman']['stop_timeout'];
         self::assertGreaterThan(DocsHelper::configLeaves()['stop_timeout']->getDefaultValue(), $stopTimeout);
 
-        $compose = Yaml::parse($blocks[1][1]);
+        $compose = Yaml::parse($blocks[1][2]);
         self::assertIsArray($compose);
         self::assertSame('35s', $compose['services']['app']['stop_grace_period']);
         self::assertGreaterThanOrEqual($stopTimeout + 3, (int) $compose['services']['app']['stop_grace_period']);
 
-        $deployment = Yaml::parse($blocks[1][2]);
+        $deployment = Yaml::parse($blocks[1][3]);
         self::assertIsArray($deployment);
         self::assertSame('Deployment', $deployment['kind']);
         $grace = $deployment['spec']['template']['spec']['terminationGracePeriodSeconds'];
