@@ -305,6 +305,18 @@ final class RunnerTest extends TestCase
         );
     }
 
+    public function testGrpcWarningIgnoresAValueThatOnlySymfonyKnows(): void
+    {
+        $logFile = $this->tempLogPath();
+        $this->setGrpcForkSupport(null);
+        $_ENV['GRPC_ENABLE_FORK_SUPPORT'] = '1';
+        Worker::$logFile = $logFile;
+
+        $this->invokeRunnerMethod($this->createRunnerWithGrpc(true), 'warnAboutGrpcExtension');
+
+        $this->assertStringContainsString('GRPC_ENABLE_FORK_SUPPORT is not set', (string) file_get_contents($logFile));
+    }
+
     public function testNoGrpcWarningWhenExtensionIsNotLoaded(): void
     {
         $logFile = $this->tempLogPath();

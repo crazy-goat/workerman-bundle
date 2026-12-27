@@ -15,6 +15,7 @@ use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
+use CrazyGoat\WorkermanBundle\Util\GrpcForkSupport;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Util\PidFilePath;
@@ -542,14 +543,11 @@ readonly class Runner implements RunnerInterface
             return;
         }
 
-        $forkSupport = $_ENV['GRPC_ENABLE_FORK_SUPPORT'] ?? \getenv('GRPC_ENABLE_FORK_SUPPORT');
-        if ($forkSupport !== '1' && $forkSupport !== 'true') {
-            $this->logStartupWarning('[WARN] grpc extension detected but GRPC_ENABLE_FORK_SUPPORT is not set: forked children (scheduler tasks, supervised processes) can deadlock. Set GRPC_ENABLE_FORK_SUPPORT=1 before starting the server — see docs/troubleshooting.md "gRPC Extension and Fork Safety".');
-
-            return;
-        }
-
-        $this->logStartupWarning('[WARN] grpc extension detected: workers and forked task children are terminated with SIGKILL on completion because grpc_shutdown() can hang in forked children — destructors are skipped for them. See docs/troubleshooting.md "gRPC Extension and Fork Safety".');
+        $this->logStartupWarning(GrpcForkSupport::startupWarning(
+            \getenv('GRPC_ENABLE_FORK_SUPPORT'),
+            (string) ($_SERVER['SYMFONY_DOTENV_VARS'] ?? ''),
+            \ini_get('grpc.enable_fork_support'),
+        ));
     }
 
     protected static function grpcLoaded(): bool
