@@ -166,9 +166,9 @@ final class WorkerDrainE2ETest extends TestCase
     public function testGracefulStopDoesNotAnswerAPipelinedRequestAfterTheClose(): void
     {
         $this->start();
-        $witness = $this->keptAlive();
         $client = $this->connect();
         \fwrite($client, "GET /pid HTTP/1.1\r\n");
+        $witness = $this->keptAlive();
 
         $start = \microtime(true);
         $this->command('stop -g');
