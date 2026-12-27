@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `servers[].processes` and `servers[].body_size_cap` now accept an explicit `null`. It gives the default (#1269)
 - `StaticFilesMiddleware` now serves a pre-compressed file for `Accept-Encoding: *` (#1255)
 - `start` and `restart` now warn when a server ignores `local_cert`, `local_pk`, `socket_mode`, `socket_user` or `socket_group` because of its `listen` scheme (#1259)
+- **Breaking**: `workerman:build:phar --include-tests` now adds only `tests/`. It no longer packs `.env`, `var/`, `build/`, `docs/` or `.git/`. See [UPGRADE.md](UPGRADE.md#--include-tests-adds-only-the-tests-directory) (#1218)
 
 ### Internal
 

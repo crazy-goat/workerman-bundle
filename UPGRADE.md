@@ -47,6 +47,17 @@ A supervised process that cannot boot now throws `WorkerStartException`, not the
 Its message names the class of that exception and hides passwords.
 See [Restart delay](docs/supervisor.md#restart-delay).
 
+### `--include-tests` adds only the `tests/` directory
+
+Before, `workerman:build:phar --include-tests` also packed `.env*`, `var/`, `build/`, `docs/`, `.git/`,
+`.github/`, the configuration files of PHPUnit, PHP-CS-Fixer, PHPStan and Rector, and `*.phar` and `*.bin`
+files of the project root.
+Now these paths stay out, as without the option.
+
+If your archive needs a file from one of these paths, move the file.
+Put a `.env` file [into the runtime directory](docs/build-packaging.md#runtime-environment).
+An archive that you built with this option can hold secrets. Build it again and delete the old file.
+
 ---
 
 ## Upgrading to 0.37
