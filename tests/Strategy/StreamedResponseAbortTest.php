@@ -388,16 +388,74 @@ final class StreamedResponseAbortTest extends TestCase
         $this->assertSame($this->level, ob_get_level());
     }
 
-    public function testOutputThatTheCallbackDiscardsIsNotSent(): void
+    /**
+     * @return iterable<string, array{\Closure(): void, string}>
+     */
+    public static function bufferedCallbacks(): iterable
     {
-        $sent = '';
-        $this->sendTo(new StreamedResponse(static function (): void {
+        yield 'ob_clean()' => [static function (): void {
             echo 'SECRET';
             ob_clean();
             echo 'ok';
-        }), $sent);
+        }, 'ok'];
+        yield 'ob_get_clean() of an own buffer' => [static function (): void {
+            ob_start();
+            echo 'ko';
+            echo strrev((string) ob_get_clean());
+        }, 'ok'];
+        yield 'ob_get_clean() of the buffer of the bundle' => [static function (): void {
+            echo 'SECRET';
+            ob_get_clean();
+        }, ''];
+        yield 'nested buffers, the inner one is discarded' => [static function (): void {
+            ob_start();
+            echo 'o';
+            ob_start();
+            echo 'SECRET';
+            ob_end_clean();
+            echo 'k';
+            ob_end_flush();
+        }, 'ok'];
+        yield 'nested buffer that stays open and is cleaned' => [static function (): void {
+            ob_start();
+            echo 'SECRET';
+            ob_clean();
+            echo 'ok';
+        }, 'ok'];
+    }
 
-        $this->assertStringEndsWith("\r\n\r\n2\r\nok\r\n0\r\n\r\n", $sent);
+    /**
+     * @param \Closure(): void $callback
+     */
+    #[DataProvider('bufferedCallbacks')]
+    public function testOnlyTheOutputThatTheCallbackKeepsIsSent(\Closure $callback, string $body): void
+    {
+        foreach (['1.0', '1.1'] as $version) {
+            $sent = '';
+            $this->sendTo(new StreamedResponse($callback), $sent, $version);
+
+            $frames = $body === '' ? '' : dechex(strlen($body)) . "\r\n{$body}\r\n";
+            $this->assertSame($version === '1.0' ? $body : $frames . "0\r\n\r\n", substr($sent, (int) strpos($sent, "\r\n\r\n") + 4));
+            $this->assertSame($this->level, ob_get_level());
+        }
+    }
+
+    public function testAHeadRequestDoesNotRunTheCallback(): void
+    {
+        $sent = '';
+        $connection = $this->createMock(TcpConnection::class);
+        $connection->method('send')->willReturnCallback(static function (string $data) use (&$sent): bool {
+            $sent .= $data;
+
+            return true;
+        });
+
+        (new StreamedResponseStrategy())->convert(new StreamedResponse(function (): never {
+            $this->fail('The callback must not run');
+        }), [], $connection, '1.1', 'HEAD');
+
+        $this->assertStringEndsWith("\r\n\r\n", $sent);
+        $this->assertSame($this->level, ob_get_level());
     }
 
     public function testBufferedOutputIsNotSentWhenTheCallbackThrows(): void
@@ -517,7 +575,7 @@ final class StreamedResponseAbortTest extends TestCase
         }
     }
 
-    private function sendTo(StreamedResponse $response, string &$sent): void
+    private function sendTo(StreamedResponse $response, string &$sent, string $protocolVersion = '1.1'): void
     {
         $connection = $this->createMock(TcpConnection::class);
         $connection->method('send')->willReturnCallback(static function (string $data) use (&$sent): bool {
@@ -526,7 +584,7 @@ final class StreamedResponseAbortTest extends TestCase
             return true;
         });
 
-        (new StreamedResponseStrategy())->convert($response, [], $connection, '1.1');
+        (new StreamedResponseStrategy())->convert($response, [], $connection, $protocolVersion);
     }
 
     private function convert(StreamedResponse $response, string $protocolVersion = '1.1'): string

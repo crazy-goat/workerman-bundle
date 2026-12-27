@@ -74,6 +74,19 @@ An example is an RSA key with 1024 bits at security level 2.
 To keep the old certificate, lower the security level, for example `ciphers: 'DEFAULT@SECLEVEL=0'`.
 This makes TLS weaker.
 
+### A `StreamedResponse` does not send discarded output
+
+Before, the client also got output that your callback discarded with `ob_clean()`, `ob_end_clean()` or `ob_get_clean()`.
+Now it gets only the output that you keep.
+
+When the callback throws, the client no longer gets the part of the body that was still in the buffer.
+The body is broken in both cases.
+
+The warning `The stream callback threw after the response was cut.` no longer has the exception object in `context.exception`.
+It has `exception_class`, `exception_message`, `file` and `line`.
+
+**Migration:** to send output, do not discard it. Use `ob_flush()` before you clean a buffer.
+
 ---
 
 ## Upgrading to 0.37
