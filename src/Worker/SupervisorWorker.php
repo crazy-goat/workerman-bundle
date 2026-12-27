@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
-use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
+use CrazyGoat\WorkermanBundle\Integration\TelemetryFlusher;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Supervisor\EventLoopProcess;
 use CrazyGoat\WorkermanBundle\Supervisor\ProcessHandler;
@@ -67,21 +67,25 @@ final readonly class SupervisorWorker
             };
             $worker->onWorkerStart = function (Worker $worker) use ($kernelFactory, $serviceId, $taskName, $method, $stateKey, $backoff, $async): void {
                 WorkerAccount::assertApplied($worker);
-                $backoff->beforeStart(
+                [$handler, $telemetry] = $backoff->guardStart(
+                    $worker,
                     sprintf('%s:%d', $stateKey, $worker->id),
                     'Process',
                     $taskName,
-                    static fn(string $message) => $worker->log($message),
+                    static function () use ($worker, $kernelFactory, $taskName): array {
+                        $worker->log(sprintf('%s "%s" started', $worker->name, $taskName));
+                        $kernel = $kernelFactory->bootKernel();
+                        $telemetry = TelemetryFlusher::fromContainer($kernel->getContainer());
+                        $handler = $kernel->getContainer()->get('workerman.process_handler');
+                        assert($handler instanceof ProcessHandler);
+
+                        return [$handler, $telemetry];
+                    },
                 );
-                $worker->log(sprintf('%s "%s" started', $worker->name, $taskName));
-                $kernel = $kernelFactory->bootKernel();
-                $spans = OpenTelemetryFlusher::fromContainer($kernel->getContainer());
-                /** @var ProcessHandler $handler */
-                $handler = $kernel->getContainer()->get('workerman.process_handler');
                 $serviceMethod = new ServiceMethod($serviceId, $method);
                 $returned = $handler($serviceMethod, $taskName, $async ? $worker : null);
                 if ($async && $returned) {
-                    $spans?->sendOnStop($worker);
+                    $telemetry?->sendOnStop($worker);
                     EventLoopProcess::attach(
                         $worker,
                         static fn(\Throwable $error) => $handler->reportError($serviceMethod, $taskName, $error),
@@ -89,7 +93,7 @@ final readonly class SupervisorWorker
 
                     return;
                 }
-                $spans?->shutdown();
+                $telemetry?->shutdown();
                 $worker->log("Process \"$taskName\" (service: $serviceId::$method) finished unexpectedly");
                 ProcessTerminator::terminate(1);
             };

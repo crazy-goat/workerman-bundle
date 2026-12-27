@@ -82,20 +82,26 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
         }, $sendChunkSize);
 
         try {
-            $response->sendContent();
-
-            while (ob_get_level() > $initialLevel) {
-                ob_end_flush();
-            }
-        } catch (\Throwable $e) {
             try {
-                $this->rethrowUnlessAbort($e);
-                unset($e);
-            } finally {
+                $response->sendContent();
+
                 while (ob_get_level() > $initialLevel) {
-                    ob_end_clean();
+                    ob_end_flush();
+                }
+            } catch (\Throwable $e) {
+                try {
+                    $this->rethrowUnlessAbort($e);
+                    unset($e);
+                } finally {
+                    while (ob_get_level() > $initialLevel) {
+                        ob_end_clean();
+                    }
                 }
             }
+        } catch (\Throwable $error) {
+            $this->failDroppedConnection($dropped, $connection);
+
+            throw $error;
         }
 
         if (!$isHttp10) {
@@ -119,8 +125,12 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
         $guardSize = max(self::ABORT_GUARD_SIZE, 2 * $sendChunkSize);
 
         $handler = static function (string $chunk, int $phase) use ($sendChunk, $guardSize): string {
+            if (($phase & PHP_OUTPUT_HANDLER_CLEAN) !== 0) {
+                return '';
+            }
+
             $isCut = $sendChunk($chunk);
-            $isLastCall = ($phase & (PHP_OUTPUT_HANDLER_CLEAN | PHP_OUTPUT_HANDLER_FINAL)) !== 0;
+            $isLastCall = ($phase & PHP_OUTPUT_HANDLER_FINAL) !== 0;
 
             if ($isCut && !$isLastCall && strlen($chunk) < $guardSize && self::canThrowFromHandler()) {
                 throw new StreamAbortedException();
@@ -149,7 +159,12 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
         for ($cause = $e; $cause instanceof \Throwable; $cause = $cause->getPrevious()) {
             if ($cause instanceof StreamAbortedException) {
                 if ($cause !== $e) {
-                    $this->logger->warning('The stream callback threw after the response was cut.', ['exception' => $e]);
+                    $this->logger->warning('The stream callback threw after the response was cut.', [
+                        'exception_class' => $e::class,
+                        'exception_message' => $e->getMessage(),
+                        'file' => $e->getFile(),
+                        'line' => $e->getLine(),
+                    ]);
                 }
 
                 return;

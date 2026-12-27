@@ -32,6 +32,7 @@ use CrazyGoat\WorkermanBundle\Scheduler\TaskErrorListener;
 use CrazyGoat\WorkermanBundle\ServerManager;
 use CrazyGoat\WorkermanBundle\StatusFileReader;
 use CrazyGoat\WorkermanBundle\Supervisor\ProcessErrorListener;
+use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
 use Symfony\Component\DependencyInjection\ChildDefinition;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Reference;
@@ -212,8 +213,20 @@ final readonly class ServicesConfigurator
     private function configureCoreServices(ContainerBuilder $container): void
     {
         $container
+            ->register('workerman.server_config_loader', ConfigLoader::class)
+            ->setFactory([ConfigLoader::class, 'forServerCommands'])
+            ->setArguments([
+                new ServiceClosureArgument(new Reference('workerman.config_loader')),
+                $container->getParameter('kernel.project_dir'),
+                '%kernel.cache_dir%',
+                $container->getParameter('kernel.debug'),
+            ])
+        ;
+
+        $container
             ->register(ServerManager::class)
             ->setAutowired(true)
+            ->setArgument('$configLoader', new Reference('workerman.server_config_loader'))
         ;
 
         $container
@@ -224,6 +237,7 @@ final readonly class ServicesConfigurator
         $container
             ->register(StatusFileReader::class)
             ->setAutowired(true)
+            ->setArgument('$configLoader', new Reference('workerman.server_config_loader'))
         ;
 
         $container

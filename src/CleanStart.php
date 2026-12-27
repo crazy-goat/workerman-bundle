@@ -106,7 +106,7 @@ final class CleanStart
         try {
             return self::startServer($application, $state);
         } catch (\Throwable $e) {
-            self::render($application, $e, $state['overrides'] !== null);
+            self::render($application, $e);
 
             return 1;
         }
@@ -131,12 +131,14 @@ final class CleanStart
         ))->run();
     }
 
-    private static function render(Application $application, \Throwable $e, bool $hasOverrides): void
+    private static function render(Application $application, \Throwable $e): void
     {
         $output = new ConsoleOutput();
         $expected = $e instanceof InvalidEventLoopException
             || $e instanceof InvalidMiddlewareException
-            || ($hasOverrides && ($e instanceof InvalidConfigurationException || $e instanceof WorkermanExceptionInterface || $e instanceof \InvalidArgumentException));
+            || $e instanceof InvalidConfigurationException
+            || $e instanceof WorkermanExceptionInterface
+            || $e instanceof \InvalidArgumentException;
 
         if ($expected) {
             (new SymfonyStyle(new ArgvInput(), $output))->getErrorStyle()->error($e->getMessage());

@@ -18,7 +18,7 @@ bin/console config:dump-reference workerman
 
 | Key | Type | Default | What it does |
 |-----|------|---------|--------------|
-| `runtime_dir` | string | `%kernel.project_dir%` | A writable directory for cache, logs and PID files. In PHAR or BIN mode, the default is the directory of the PHAR or BIN file. The bundle creates sub-directories with mode 0700. The `WORKERMAN_RUNTIME_DIR` variable overrides it. See [build-packaging.md](build-packaging.md#writable-paths). |
+| `runtime_dir` | string | `%kernel.project_dir%` | Deprecated. It has no effect and will be removed in 1.0. Use the `WORKERMAN_RUNTIME_DIR` variable to move the runtime files. See [build-packaging.md](build-packaging.md#writable-paths). |
 | `user` | string or null | `null` | The Unix user name of the processes. `null` means the current user. When root starts the server, an unknown name stops the start. |
 | `group` | string or null | `null` | The Unix group name of the processes. `null` means the group of `user`. When root starts the server, an unknown name stops the start. |
 | `stop_timeout` | int, seconds | `2` | The time a worker gets to end after a stop or reload. Then the master kills it (not with a graceful stop, `-g`). |
@@ -27,7 +27,7 @@ bin/console config:dump-reference workerman
 | `cache_warmup_timeout` | int, seconds, minimum 1 | `30` | The maximum time to wait for the cache warmup in the forked process. The `WORKERMAN_CACHE_WARMUP_TIMEOUT` variable overrides it. |
 | `status_timeout` | int, seconds | `5` | The maximum time to wait for the status file after the `status` command sends a signal. |
 | `event_loop` | `auto`, `select` or `event` | `auto` | The event loop of all processes of the server. See [Event loop](#event-loop). |
-| `pid_file` | string, not empty | `%kernel.project_dir%/var/run/workerman.pid` | The file that holds the PID of the master process. |
+| `pid_file` | string, not empty | `%kernel.project_dir%/var/run/workerman.pid` | The file that holds the PID of the master process. It must not end with `.status` or `.server-status`, the suffixes of the status file: `start` and `restart` then stop with an error. |
 | `log_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.log` | The Workerman log file. It must be a file path that Workerman can append to and stat: `/dev/stdout`, `/dev/stderr`, `/dev/fd/1`, `/dev/fd/2`, `/dev/tty`, `/proc/self/fd/N` and `php://...` are rejected. Run the server in the foreground to send logs to stdout. Workerman cuts the file when it is bigger than `log_file_max_size`. |
 | `log_file_max_size` | int or null, bytes, minimum 0 | `null` | The size limit of `log_file`. `null` leaves the value of Workerman (`10485760`, 10 MB) or of your application. `0` never cuts the file. See [Log file size](#log-file-size). |
 | `stdout_file` | string, not empty | `%kernel.project_dir%/var/log/workerman.stdout.log` | The file that gets all output (`echo`, `var_dump`) when the server runs as a daemon. |
@@ -125,7 +125,7 @@ workerman:
 |-----|------|---------|--------------|
 | `servers[].name` | string | required | The name of the server process. It must not be empty. |
 | `servers[].listen` | string or null | `null` | The listen address, for example `http://0.0.0.0:80`. It is required. Without it, the server does not start. The value starts with a scheme. Use `http://`, `https://` or `http+unix://` (HTTP on a [Unix socket](reverse-proxy.md#unix-socket), for example `http+unix:///run/app/app.sock`). The path of a Unix socket must be absolute. For `http://` and `https://`, the host must not be empty or `*`, an IPv6 address needs brackets (for example `http://[::1]:9000`), and the port must be a number from 0 to 65535; port `0` binds a free port. A wrong host or port stops the start with an error that names the server. |
-| `servers[].socket_mode` | string | `0660` | Only for `http+unix://`. The file mode of the socket, as a string with an octal number. A client needs write permission to connect. |
+| `servers[].socket_mode` | string or null | `null` | Only for `http+unix://`. `null` means `0660`. The file mode of the socket, as a string with an octal number. A client needs write permission to connect. |
 | `servers[].socket_user` | string, int or null | `null` | Only for `http+unix://`. The owner of the socket file. `null` means the `user` option when root starts the server, or else the user that starts the server. A different user needs root. |
 | `servers[].socket_group` | string, int or null | `null` | Only for `http+unix://`. The group of the socket file. `null` means the `group` option when root starts the server, or else the group that the system gives. Without root, use a group of the current user. |
 | `servers[].local_cert` | string or null | `null` | The path to the certificate file (PEM). `https://` needs it. The bundle rejects symbolic links. See [security.md](security.md#ssl-certificate-and-key-validation). |
@@ -151,6 +151,11 @@ workerman:
 | `servers[].max_execution_time` | int, seconds, minimum 0 | `0` | The longest time for one request. `0` means no limit. See [Max execution time](#max-execution-time). |
 | `servers[].middlewares` | list of service IDs | `[]` | The middlewares of this server. The first one is the outermost. See [middlewares.md](middlewares.md). |
 
+`local_cert`, `local_pk` and `ssl_options` work only with `https://`.
+`socket_mode`, `socket_user` and `socket_group` work only with `http+unix://`.
+A server with another scheme ignores them.
+`start` and `restart` then write one warning for the server to the log file.
+
 ## Max execution time
 
 `servers[].max_execution_time` stops a request that takes too long, so that it does not block its worker forever.
@@ -171,12 +176,14 @@ When the time is over, the worker does these steps:
 1. It writes one `[ERROR]` line to the Workerman log file. The line has the server name, the method, the path without the query string and a short stack trace.
 2. It answers `503 Service Unavailable` with `Connection: close`. If a part of the response was sent (also a `103 Early Hints`), it only closes the connection.
 3. It tries for up to one second to write the responses that wait in a send buffer.
+   In this time it also waits for the client of the `503` to close its side, so that unread input does not reset the connection.
 4. It exits, and the master starts a new worker.
 
 The log line contains the path. Do not put secrets, such as reset or invite tokens, in a path.
 
 The limit throws no exception, so `catch (\Throwable $e)` cannot stop it. `finally` blocks do not run.
 `WorkerStoppingEvent` is not sent and the kernel is not shut down. Shutdown functions and destructors run.
+A worker that already stops and waits to finish requests is an exception: it sends the event and shuts the kernel down.
 If they take more than 5 seconds, the system kills the worker.
 Workerman also writes a `process terminated` line.
 
@@ -191,7 +198,8 @@ With `restart.delay: 0`, the new worker starts at once. Then a server where each
 
 One worker handles one request at a time, so the other requests of this worker wait behind the slow one. When the worker exits:
 
-- Its other connections are closed. A client that sent a request there gets no answer, not a `503`.
+- Its other connections are closed, and a response that is not fully sent after 1 second is cut.
+  A client that sent a request there gets no answer, not a `503`.
   We tested 10 clients, one worker and a limit of 1 second.
   60 requests gave 12 expiries (`503`) and 12 more requests without any answer.
 - Requests after the slow one on the same connection (pipelining) get no answer.
@@ -308,13 +316,20 @@ So the user, the tags and the breadcrumbs of a controller do not reach the next 
 The bundle adds what is outside that window:
 
 - It pushes a new scope before the request and pops it after the last step of the request. This covers data that a Workerman middleware or a late `kernel.terminate` listener sets. `sentry-symfony` 5 needs this: with `sentry: false`, such data can reach the next request. Version 6 separates the requests without it.
-- When an HTTP worker stops or reloads, it flushes the Sentry client.
+- It flushes the Sentry client before a process ends. So the buffered logs and metrics are not lost.
+  This happens when an HTTP worker stops or reloads, when a scheduler task ends and when the scheduler stops.
+  It also happens when a supervised process or a Messenger consumer ends.
+  The time limit is `stop_timeout` seconds (at least 1). Then the process is killed with `SIGALRM`.
+
+A supervised process whose method does not return is killed at stop. It sends nothing then.
+A task runs in a copy of the scheduler process.
+It drops the logs and metrics that the scheduler has not sent, so only the scheduler sends them.
 
 With `sentry/sentry` 5, the Sentry context of the controller starts empty.
 Data that a Workerman middleware sets on the scope is not in the events of the controller.
 Set data for all events on the global scope.
 
-For Messenger consumers, `sentry-symfony` has its own option `sentry.messenger`. For scheduler tasks and supervised processes, the bundle adds nothing.
+For Messenger consumers, `sentry-symfony` has its own option `sentry.messenger`. For the errors of scheduler tasks and supervised processes, the bundle adds nothing.
 
 ## messenger
 
@@ -336,9 +351,10 @@ It needs `symfony/messenger`.
 
 ## restart
 
-The restart backoff slows down a process or an HTTP worker that fails at once.
+The restart backoff slows down a process, the scheduler or an HTTP worker that fails at once.
 See [supervisor.md](supervisor.md#restart-delay) for how it works and for the per-process override.
-An HTTP worker that cannot boot the application or create a middleware waits also with `delay: 0`.
+A worker that cannot boot the application waits also with `delay: 0`.
+This also applies to an HTTP worker that cannot create a middleware.
 The first wait is then 1 second.
 
 | Key | Type | Default | What it does |
@@ -496,7 +512,7 @@ See [security.md](security.md#static-files-protection).
 | Key | Type | Default | What it does |
 |-----|------|---------|--------------|
 | `servers[].serve_files` | bool | `false` | Serves files from `root_dir`. |
-| `servers[].root_dir` | string or null | `null` | The directory that `serve_files` serves. It [must exist](middlewares.md#the-check-of-the-root-directory). |
+| `servers[].root_dir` | string or null | `null` | The directory that `serve_files` serves. It [must exist](middlewares.md#the-check-of-the-root-directory). With `serve_files`, it must not be empty or `/`. |
 | `servers[].static_files.allowed_extensions` | list of strings | `[]` | The allowed file extensions, without a dot. It works only with `serve_files` and `root_dir`. A `StaticFilesMiddleware` that you register as a service does not read it. It uses its constructor argument `$allowedExtensions`. |
 
 ## `%env()%` in `workerman.yaml`
@@ -541,14 +557,14 @@ Only `WORKERMAN_CACHE_WARMUP_TIMEOUT` and `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` 
 
 | Name | Default | What it does | Read from |
 |------|---------|--------------|-----------|
-| `WORKERMAN_RUNTIME_DIR` | not set | A writable directory for the runtime files, mainly in PHAR or BIN mode. It overrides `runtime_dir`. Use the same value for each command. | `$_SERVER` |
+| `WORKERMAN_RUNTIME_DIR` | not set | A writable directory for the runtime files, mainly in PHAR or BIN mode. Use the same value for each command. | `$_SERVER` |
 | `WORKERMAN_CACHE_WARMUP_TIMEOUT` | not set | Seconds to wait for the cache warmup. It must be a whole number of 1 or more. It overrides `cache_warmup_timeout`. | `$_SERVER`, `$_ENV`, `getenv()` |
 | `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE` | not set | `1`, `true`, `on` or `yes` turns the owner check of the config cache into a warning. This lowers security. Any other value keeps the strict check. See [security.md](security.md). | `$_SERVER`, `$_ENV`, `getenv()` |
-| `GRPC_ENABLE_FORK_SUPPORT` | not set | It must be `1` or `true` when `ext-grpc` is loaded. Otherwise the server logs a warning. See [troubleshooting.md](troubleshooting.md). | `$_ENV`, `getenv()` |
+| `GRPC_ENABLE_FORK_SUPPORT` | not set | Set it to `1` or `true` when `ext-grpc` is loaded, before PHP starts. A line in a `.env` file is not enough. `grpc.enable_fork_support=1` in `php.ini` does the same. Otherwise the server logs a warning. See [troubleshooting.md](troubleshooting.md). | `getenv()` |
 | `WORKERMAN_CLEAN_START` | not set | Internal. Do not set it. In debug mode, `bin/console workerman:server start` uses it to give the start data to [its new process](development.md#the-server-process-after-a-start-with-binconsole). The new process removes it at once. | `getenv()` |
 | `SYMFONY_DOTENV_VARS` | not set | Symfony sets it to the names of the variables that came from the `.env` files. In debug mode, a worker reads the files again only when it is set. See [reload strategies](reload-strategies.md#changes-in-env-files). | `$_SERVER`, `getenv()` |
 | `SYMFONY_DOTENV_PATH` | not set | Newer Symfony versions set it to the path of the main `.env` file. The workers use it after a start without the bundle runtime. | `$_SERVER` |
-| `APP_CACHE_DIR` | not set | The base cache directory. The bundle adds the environment name to it. The PHAR stub sets it to `<runtime dir>/var/cache/build-<id>` if you did not set it. | `$_SERVER` |
+| `APP_CACHE_DIR` | not set | The base cache directory. `MicroKernelTrait` reads it and adds the environment name. The bundle uses the cache directory of your kernel. The PHAR stub sets it to `<runtime dir>/var/cache/build-<id>` if you did not set it. | `$_SERVER` |
 | `APP_LOG_DIR` | not set | The log directory of Symfony. The PHAR stub sets it to `<runtime dir>/var/log` if you did not set it. | `$_SERVER` |
 | `APP_RUNTIME` | not set | Set it to `CrazyGoat\WorkermanBundle\Runtime` to start the server through `public/index.php`. The PHAR stub sets it for you. | Symfony Runtime |
 | `APP_RUNTIME_MODE` | `web=1&worker=1` in HTTP workers | The runtime mode of Symfony. The bundle sets this value only in an HTTP worker, and only if you did not set the variable. | `$_SERVER`, `$_ENV`, `getenv()` |

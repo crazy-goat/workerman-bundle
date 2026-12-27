@@ -24,7 +24,7 @@ class Runtime extends SymfonyRuntime
     public function getRunner(object|null $application): RunnerInterface
     {
         if ($application instanceof KernelFactory) {
-            return new Runner($application, CacheWarmupTimeoutConfig::resolve());
+            return new FrontControllerRunner($application, CacheWarmupTimeoutConfig::resolve());
         }
 
         return parent::getRunner($application);

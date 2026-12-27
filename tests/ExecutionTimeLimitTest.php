@@ -109,13 +109,17 @@ final class ExecutionTimeLimitTest extends TestCase
         $sent = null;
         $connection = $this->createMock(TcpConnection::class);
         $connection->bytesWritten = $written;
-        $connection->expects(self::once())->method('close')->willReturnCallback(function (mixed $data = null) use (&$sent): void {
+        $connection->expects(self::once())->method($expects503 ? 'end' : 'close');
+        $connection->expects($expects503 ? self::once() : self::never())->method('send')->willReturnCallback(function (mixed $data) use (&$sent): bool {
             $sent = $data;
+
+            return true;
         });
 
         (new \ReflectionMethod($limit, 'answer'))->invoke($limit, $connection, new Request("GET / HTTP/1.1\r\nHost: x\r\n\r\n"));
 
         self::assertSame($expects503, $sent instanceof Response);
+        self::assertSame($expects503, $sent instanceof Response && $sent->getHeader('Date') !== null);
     }
 
     private function call(\Closure $handler): void

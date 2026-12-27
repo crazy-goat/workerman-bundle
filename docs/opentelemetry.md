@@ -72,12 +72,13 @@ So the collector can get a span of the scheduler two or more times, with the sam
 ## Time limit
 
 A slow collector must not stop a worker.
+The [Sentry flush](configuration.md#sentry) runs at the same moments, with the same time limit.
 The time limit for each send of the bundle is [`stop_timeout`](configuration.md) seconds (default 2, at least 1).
 So a stop can take that much longer.
 When the limit ends, the process is killed with the signal `SIGALRM` (14).
 The spans that were not sent are lost.
 
-- For a task, the Workerman log shows `sending the OpenTelemetry spans took longer than stop_timeout`.
+- For a task, the Workerman log shows `sending the telemetry data took longer than stop_timeout`.
 - For a worker, the log shows `exit with status 14`.
 - An HTTP worker can have open connections at this moment, for example after `stop -g`. They are closed.
 
