@@ -57,6 +57,10 @@ final class PharBuilderTest extends TestCase
         file_put_contents($this->tempDir . '/var/cache/garbage', 'x');
         file_put_contents($this->tempDir . '/.env', 'SECRET=1');
         file_put_contents($this->tempDir . '/keep.txt', 'keep');
+        mkdir($this->tempDir . '/config', 0755, true);
+        mkdir($this->tempDir . '/vendor/acme/lib/.git', 0755, true);
+        file_put_contents($this->tempDir . '/config/.env', 'SECRET=2');
+        file_put_contents($this->tempDir . '/vendor/acme/lib/.git/config', '[core]');
 
         $pharPath = $this->tempDir . '/build/test.phar';
         (new PharBuilder($this->tempDir, 'test'))->build([
@@ -74,6 +78,8 @@ final class PharBuilderTest extends TestCase
         self::assertFalse(isset($phar['tests/Skipped.php']));
         self::assertFalse(isset($phar['var/cache/garbage']));
         self::assertFalse(isset($phar['.env']));
+        self::assertFalse(isset($phar['config/.env']));
+        self::assertFalse(isset($phar['vendor/acme/lib/.git/config']));
 
         unset($phar);
         \Phar::unlinkArchive($pharPath);

@@ -49,6 +49,12 @@ final class PharFileFilterTest extends TestCase
         yield 'git' => ['.git/config'];
         yield 'github' => ['.github/workflows/ci.yaml'];
         yield 'archive in the root' => ['app.phar'];
+        yield 'nested env file' => ['config/.env'];
+        yield 'nested local env file' => ['vendor/acme/lib/.env.local'];
+        yield 'file in a nested env directory' => ['config/.env.d/secret'];
+        yield 'nested git directory' => ['vendor/acme/lib/.git/config'];
+        yield 'nested git file of a submodule' => ['vendor/acme/lib/.git'];
+        yield 'git file of a linked worktree' => ['.git'];
         yield 'tool config' => ['rector.php'];
     }
 
@@ -56,6 +62,25 @@ final class PharFileFilterTest extends TestCase
     public function testIncludeTestsKeepsTheOtherExclusions(string $path): void
     {
         self::assertFalse($this->filter(includeTests: true)->shouldInclude($this->file($path)));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function similarNestedPaths(): iterable
+    {
+        yield 'docs of a package' => ['vendor/acme/lib/docs/index.php'];
+        yield 'var of a package' => ['vendor/acme/lib/var/data'];
+        yield 'github of a package' => ['vendor/acme/lib/.github/workflows/ci.yaml'];
+        yield 'envrc' => ['vendor/acme/lib/.envrc'];
+        yield 'env in a longer name' => ['config/app.env'];
+        yield 'gitignore' => ['vendor/acme/lib/.gitignore'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('similarNestedPaths')]
+    public function testKeepsNestedPathsThatOnlyLookLikeExcludedOnes(string $path): void
+    {
+        self::assertTrue($this->filter()->shouldInclude($this->file($path)));
     }
 
     public function testExcludesTestsWhenIncludeTestsIsFalse(): void

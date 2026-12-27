@@ -45,6 +45,22 @@ Without this option, a build that downloads the file **fails** if you set no `--
 php -d phar.readonly=0 bin/console workerman:build:bin --unsafe-no-checksum
 ```
 
+## What stays out of the archive
+
+The build always leaves out these files:
+
+| Name | Where |
+|---|---|
+| `.env` and each name that starts with `.env.` | At each depth, for example `config/.env` |
+| `.git` | At each depth, for example the repository of a package that Composer installed from source |
+| Each other name that starts with `.env` | Only at the project root |
+| `build/`, `.github/`, `docs/`, `var/` | Only at the project root. A package can need a directory with such a name. |
+| `tests/` | Only at the project root. `--include-tests` keeps it. |
+| `*.phar`, `*.bin` | Only at the project root |
+| `phpunit.xml`, `.php-cs-fixer`, `phpstan.neon`, `rector.php` | Only at the project root |
+
+To leave out more files, use [`exclude_patterns` and `exclude_files`](configuration.md#build).
+
 ## Security
 
 ### `exclude_patterns` regex defence (issue #334)
