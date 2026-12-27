@@ -92,19 +92,38 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         $this->startLoad('keepalive');
         \usleep(500_000);
 
-        foreach (['2', '3'] as $release) {
+        foreach ([1 => '2', 2 => '3'] as $switch => $release) {
             $previous = $this->masterPid();
+            foreach (['slow-running', 'slow-release', 'slow-master'] as $marker) {
+                @\unlink($this->dir . '/' . $marker);
+            }
             $running = \stream_socket_client('tcp://127.0.0.1:' . $this->port);
             self::assertIsResource($running);
             \fwrite($running, "GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n");
-            \usleep(100_000);
-            $output = $this->console($release, self::RESTART);
-            self::assertSame(0, $this->exitCode, $output);
+            self::assertTrue(Wait::until(function (): bool {
+                \clearstatcache();
+
+                return \is_file($this->dir . '/slow-running');
+            }, 20), 'The slow request must run before the restart');
+            $restart = $this->startRestart($release);
+            self::assertTrue(Wait::until(fn(): bool => \substr_count((string) \file_get_contents($this->dir . '/workerman.log'), 'hands over to the new master') === $switch, 20), 'The old master must start to drain');
+            \touch($this->dir . '/slow-release');
+            $answer = (string) \stream_get_contents($running);
+            $status = ['running' => true, 'exitcode' => -1];
+            self::assertTrue(Wait::until(static function () use ($restart, &$status): bool {
+                $status = \proc_get_status($restart);
+
+                return !$status['running'];
+            }, 30));
+            \array_pop($this->loads);
+            $output = (string) \file_get_contents($this->dir . '/restart.log');
+            self::assertSame(0, $status['exitcode'], $output);
             self::assertStringContainsString('Workerman restarted', $output);
+            self::assertStringEndsWith((string) ((int) $release - 1), $answer, 'A running request ends. ' . $output . \file_get_contents($this->dir . '/workerman.log'));
+            self::assertSame((string) $previous, \file_get_contents($this->dir . '/slow-master'), 'The old master must live when the answer is made');
             self::assertNotSame($previous, $this->masterPid());
             self::assertFalse($this->isAlive($previous), 'The old master must be gone');
             self::assertSame($release, $this->body());
-            self::assertStringEndsWith((string) ((int) $release - 1), (string) \stream_get_contents($running), 'A running request ends');
         }
 
         foreach ($this->stopLoads() as $result) {
