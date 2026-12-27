@@ -88,15 +88,31 @@ final class SchedulerWorkerSigchldTest extends TestCase
         fclose($pipes[1]);
         fclose($pipes[2]);
 
+        $status = proc_get_status($process);
+        while ($status['running']) {
+            usleep(10_000);
+            $status = proc_get_status($process);
+        }
+
         $exitCode = proc_close($process);
+
+        if ($status['signaled']) {
+            $this->fail(sprintf(
+                "Isolated test '%s' was killed by signal %d:\nstdout: %s\nstderr: %s",
+                $testName,
+                $status['termsig'],
+                $stdout,
+                $stderr,
+            ));
+        }
 
         $this->assertSame(
             0,
-            $exitCode,
+            $status['exitcode'] >= 0 ? $status['exitcode'] : $exitCode,
             sprintf(
                 "Isolated test '%s' failed (exit code %d):\nstdout: %s\nstderr: %s",
                 $testName,
-                $exitCode,
+                $status['exitcode'] >= 0 ? $status['exitcode'] : $exitCode,
                 $stdout,
                 $stderr,
             ),
