@@ -4,6 +4,7 @@
     "type": "project",
     "license": "MIT",
     "minimum-stability": "dev",
+    "prefer-stable": true,
     "require": {
         "php": "^8.2",
         "crazy-goat/workerman-bundle": "@dev",
@@ -19,7 +20,7 @@
     "repositories": [
         {
             "type": "path",
-            "url": "../..",
+            "url": "..",
             "options": { "symlink": false }
         }
     ],
