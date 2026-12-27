@@ -157,6 +157,7 @@ final class WorkerTimeKernel extends Kernel
                 'listen' => 'http+unix://' . $this->dir . '/app.sock',
                 'processes' => 1,
                 'max_execution_time' => $options['max_execution_time'] ?? 0,
+                'request_id' => $options['request_id'] ?? false,
             ]],
             'reload_strategy' => $options['reload_strategy'] ?? [],
         ]);
