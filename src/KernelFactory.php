@@ -10,7 +10,7 @@ use Symfony\Component\HttpKernel\KernelInterface;
 
 final class KernelFactory
 {
-    private ?KernelInterface $kernel = null;
+    private ?object $application = null;
 
     /**
      * @param mixed[] $args
@@ -21,15 +21,28 @@ final class KernelFactory
 
     public function createKernel(): KernelInterface
     {
-        if (!$this->kernel instanceof KernelInterface) {
-            $this->kernel = ($this->app)(...$this->args);
-        }
+        $application = $this->application();
 
-        if (!$this->kernel instanceof KernelInterface) {
+        if (!$application instanceof KernelInterface) {
             throw new KernelCreationException();
         }
 
-        return $this->kernel;
+        return $application;
+    }
+
+    /**
+     * @internal
+     */
+    public function otherApplication(): ?object
+    {
+        $application = $this->application();
+
+        return $application instanceof KernelInterface ? null : $application;
+    }
+
+    private function application(): ?object
+    {
+        return $this->application ??= ($this->app)(...$this->args);
     }
 
     public function bootKernel(?string $defaultRuntimeMode = null): KernelInterface
@@ -60,7 +73,7 @@ final class KernelFactory
             return $kernel;
         }
 
-        return $this->kernel = clone $kernel;
+        return $this->application = clone $kernel;
     }
 
     public function getEnvironment(): string
