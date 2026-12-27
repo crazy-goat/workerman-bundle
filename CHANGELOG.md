@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `start` and `restart` now warn when a server ignores `local_cert`, `local_pk`, `socket_mode`, `socket_user` or `socket_group` because of its `listen` scheme (#1259)
 - **Breaking**: `workerman:build:phar --include-tests` now adds only `tests/`. It no longer packs `.env`, `var/`, `build/`, `docs/` or `.git/`. See [UPGRADE.md](UPGRADE.md#--include-tests-adds-only-the-tests-directory) (#1218)
 - **Breaking**: `start` and `restart` now refuse a `pid_file` that ends with `.status` or `.server-status`, because another server can use this path for its status file. See [UPGRADE.md](UPGRADE.md#a-pid_file-cannot-end-with-status-or-server-status) (#1338)
+- The server now starts when `APP_CACHE_DIR` is set and your kernel does not use it. `start` reads the config cache from the cache directory of the kernel, also in a PHAR or BIN file (#1347)
 
 ### Internal
 

@@ -220,7 +220,7 @@ readonly class Runner implements RunnerInterface
     {
         return new ConfigLoader(
             projectDir: $this->kernelFactory->getProjectDir(),
-            cacheDir: $this->getCacheDir(),
+            cacheDir: $this->kernelFactory->getCacheDir(),
             isDebug: $this->kernelFactory->isDebug(),
             logger: $this->logger,
         );
@@ -770,16 +770,5 @@ readonly class Runner implements RunnerInterface
     private function getCacheWarmupTimeout(): int
     {
         return $this->cacheWarmupTimeout;
-    }
-
-    private function getCacheDir(): string
-    {
-        $environment = $this->kernelFactory->getEnvironment();
-
-        if (isset($_SERVER['APP_CACHE_DIR']) && $_SERVER['APP_CACHE_DIR'] !== '') {
-            return $_SERVER['APP_CACHE_DIR'] . '/' . $environment;
-        }
-
-        return $this->kernelFactory->getCacheDir();
     }
 }
