@@ -242,13 +242,21 @@ Such a child can **deadlock** on these threads, unless you turn fork support on.
   export GRPC_ENABLE_FORK_SUPPORT=1
   bin/console workerman:server start
   ```
-  Or add it to your `.env` file:
-  ```dotenv
-  GRPC_ENABLE_FORK_SUPPORT=1
-  ```
+  A line in the `.env` file is not enough.
+  `grpc` reads the variable when PHP starts, before Symfony reads `.env`.
+  Instead of the variable, you can set `grpc.enable_fork_support=1` in `php.ini`.
+- **Do not set the variable to `0`.** In our tests, the server then did not start.
+- **Do not create a `Grpc\Channel` before the workers start**, for example in your front controller.
+  With `GRPC_ENABLE_FORK_SUPPORT=1`, the server then did not start in our tests
+  (`Oops, failed to shutdown gRPC Core after fork()`).
 
 The server prints a warning at start-up when the `grpc` extension is loaded
 and `GRPC_ENABLE_FORK_SUPPORT` is unset.
+
+Without fork support, a gRPC **call** in a worker can also hang.
+In our tests, a call with a 200 ms deadline never returned in some workers.
+The bundle cannot end such a call. Set `GRPC_ENABLE_FORK_SUPPORT=1`.
+[`max_execution_time`](configuration.md) limits the time of an HTTP request, but not a call during the start of a worker.
 
 ### The other direction: shutdown hangs and SIGKILL termination
 
@@ -260,7 +268,17 @@ We saw this on macOS with Homebrew PHP. A child that hangs never ends, also when
 The supervisor cannot start such a supervised process again.
 Failed runs leave live processes behind.
 
-So when the `grpc` extension is loaded, the bundle ends worker children with **SIGKILL**, not with `exit()`.
+HTTP, scheduler, supervisor and Messenger workers can also hang when they end.
+We measured this on Linux with PHP 8.4 and `ext-grpc` 1.86.0.
+Without `GRPC_ENABLE_FORK_SUPPORT`, and with no gRPC channel, each worker hung in each of 20 runs:
+after an exception, `max_requests`, `reload`, `reload -g`, `stop` and `stop -g`.
+A worker that reloads itself then stays for ever, and no new worker starts.
+With a channel in a worker, the worker crashed instead (exit status 134 or 139).
+With `GRPC_ENABLE_FORK_SUPPORT=1`, no worker hung or crashed when it ended.
+
+So when the `grpc` extension is loaded, the bundle ends each worker with **SIGKILL**, not with `exit()`.
+The worker first does its usual work: `onWorkerStop` listeners, open responses, OpenTelemetry spans and shutdown functions.
+Only then does it end itself.
 See [`ProcessTerminator`](../src/Util/ProcessTerminator.php).
 The cache warmup child also ends with SIGKILL, through `posix_kill()`.
 SIGKILL skips the shutdown of all PHP modules.
@@ -268,8 +286,11 @@ A scheduler task child, on every host, replaces itself with a `php -n -r 'exit(<
 That process does not load `grpc`.
 The child uses SIGKILL only when `pcntl_exec` is missing or fails.
 
-- **Trade-off:** on grpc hosts, supervised processes do not run destructors or `register_shutdown_function()` callbacks.
-  No scheduler task child runs them, on any host.
+- **Trade-off:** on grpc hosts, no worker runs destructors.
+  Workers run their `register_shutdown_function()` callbacks first.
+  A process that ends through `ProcessTerminator` (for example a supervised process whose method returns) runs neither.
+  A scheduler task child runs neither, on any host.
+- **Log lines on grpc hosts:** the master writes `exit with status 9` for each worker that ends, also after a normal reload.
   A log line that you write just before the end still arrives.
 - **Stop and reload on grpc hosts:** prefer `stop` and `reload` without `-g` (SIGINT and SIGUSR1).
   A graceful stop is `SIGQUIT`, or `SIGTERM` with `graceful_sigterm`.
