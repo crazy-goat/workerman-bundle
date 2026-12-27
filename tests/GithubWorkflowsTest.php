@@ -173,7 +173,7 @@ final class GithubWorkflowsTest extends TestCase
 
         $ciOk = $this->jobContent('ci-ok');
         $this->assertStringContainsString('if: always()', $ciOk);
-        $this->assertStringContainsString('needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e]', $ciOk);
+        $this->assertStringContainsString('needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e, docker]', $ciOk);
         $this->assertStringContainsString('if [ "$CODE" = "true" ]', $ciOk);
     }
 
@@ -198,7 +198,7 @@ final class GithubWorkflowsTest extends TestCase
         );
 
         $this->assertStringContainsString(
-            'needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e]',
+            'needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e, docker]',
             $this->jobContent('ci-ok'),
             'The ci-ok aggregator must require the root-only permission job',
         );
@@ -211,10 +211,28 @@ final class GithubWorkflowsTest extends TestCase
         $this->assertStringContainsString('run: composer test:build:phar', $content);
         $this->assertStringContainsString('ini-values: phar.readonly=0', $content);
         $this->assertStringContainsString(
-            'needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e]',
+            'needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e, docker]',
             $this->jobContent('ci-ok'),
             'The ci-ok aggregator must require the PHAR E2E job',
         );
+    }
+
+    public function testDockerJobBuildsTheImageRunsALinkedWorktreeAndGatesCiOk(): void
+    {
+        $content = $this->jobContent('docker');
+
+        $this->assertStringContainsString('--build-arg APP_GID=20', $content);
+        $this->assertStringContainsString('git worktree add', $content);
+        $this->assertStringContainsString('bin/docker-test-worktree "$worktree"', $content);
+        $this->assertStringContainsString(', docker]', $this->jobContent('ci-ok'));
+    }
+
+    public function testOneTestLegInstallsTheLowestWorkerman(): void
+    {
+        $content = $this->jobContent('tests');
+
+        $this->assertStringContainsString('workerman: lowest', $content);
+        $this->assertStringContainsString('--prefer-lowest workerman/workerman', $content);
     }
 
     public function testScheduledRunFailureOpensAnIssue(): void

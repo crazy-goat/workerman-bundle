@@ -81,6 +81,11 @@ jobs:
           - php-version: '8.2'
             symfony-version: '6.4.*'
 
+          # The lowest Workerman version that composer.json allows.
+          - php-version: '8.2'
+            symfony-version: '6.4.*'
+            workerman: lowest
+
           - php-version: '8.3'
             symfony-version: '6.4.*'
           - php-version: '8.3'
@@ -127,6 +132,16 @@ jobs:
       - name: Update dependencies
         run: composer update --no-interaction --prefer-dist
 
+      - name: Install the lowest supported Workerman
+        if: matrix.workerman == 'lowest'
+        run: |
+          set -euo pipefail
+          composer update --no-interaction --prefer-dist --prefer-lowest workerman/workerman
+          constraint="$(jq -r '.require["workerman/workerman"]' composer.json)"
+          installed="$(composer show workerman/workerman --format=json | jq -r '.versions[0]')"
+          echo "composer.json: $constraint, installed: $installed"
+          [ "$installed" = "v${constraint#^}.0" ]
+
       - name: Run tests with coverage
         env:
           WORKERMAN_REQUIRE_LIVE_SERVER: '1'
@@ -136,7 +151,7 @@ jobs:
         # Gate on the lowest supported matrix leg only. The threshold is
         # defined once in composer.json (coverage:check) and per-leg coverage
         # is stable within ~0.1pp, so nine identical gates are wasted signal.
-        if: matrix.php-version == '8.2' && matrix.symfony-version == '6.4.*'
+        if: matrix.php-version == '8.2' && matrix.symfony-version == '6.4.*' && !matrix.workerman
         run: composer coverage:check
 
       - name: Sanitize artifact name
@@ -144,6 +159,7 @@ jobs:
         id: artifact
         run: |
           name="coverage-${{ matrix.php-version }}-${{ matrix.symfony-version }}"
+          name+="${{ matrix.workerman && '-lowest-workerman' || '' }}"
           name="${name//\*/x}"
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
@@ -180,6 +196,37 @@ jobs:
 
       - name: Build and boot the PHAR
         run: composer test:build:phar
+
+  docker:
+    name: Docker test image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [changes, lint]
+    if: needs.changes.outputs.code == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # GID 20 is the group of macOS users; the Debian base image already has a group with it.
+      - name: Build the image with an existing GID
+        run: |
+          set -euo pipefail
+          docker build -t workerman-bundle-test --build-arg APP_UID=1000 --build-arg APP_GID=20 .
+          docker run --rm --entrypoint sh workerman-bundle-test -c \
+            'set -eu; getent group 20; test "$(id -u app)" = 1000; test "$(id -g app)" = 20'
+
+      # The helper builds the image again, with the UID and GID of the runner. The test
+      # script of the linked worktree is narrowed: git in the container, and a test
+      # that restarts a daemon and so needs the init process.
+      - name: Run a linked worktree in the container
+        run: |
+          set -euo pipefail
+          docker image rm workerman-bundle-test
+          worktree="$RUNNER_TEMP/linked-worktree"
+          git worktree add --detach "$worktree"
+          jq '.scripts.test = "php -d phar.readonly=0 vendor/bin/phpunit --no-coverage tests/LintScopeTest.php tests/UnixSocketE2ETest.php"' \
+            composer.json > "$worktree/composer.json"
+          bin/docker-test-worktree "$worktree"
 
   tests-root-permissions:
     name: Tests (root-only cache permissions)
@@ -272,7 +319,7 @@ jobs:
   # not part of `needs`.
   ci-ok:
     name: ci-ok
-    needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e]
+    needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e, docker]
     if: always()
     runs-on: ubuntu-latest
     permissions:
