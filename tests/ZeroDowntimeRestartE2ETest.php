@@ -200,6 +200,25 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         self::assertSame('2', $this->body());
     }
 
+    public function testTheNewServerTakesOverTheMetricsEndpoint(): void
+    {
+        $this->requireLinux();
+        $socket = \stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($socket);
+        $name = (string) \stream_socket_get_name($socket, false);
+        \fclose($socket);
+        $port = \substr($name, (int) \strrpos($name, ':') + 1);
+        $metrics = ['WMB_ZDT_METRICS' => $port];
+        $this->startServer($metrics);
+
+        $output = $this->console('2', self::RESTART, $metrics);
+
+        self::assertSame(0, $this->exitCode, $output);
+        self::assertSame('2', $this->body());
+        $context = \stream_context_create(['http' => ['timeout' => 5]]);
+        self::assertStringContainsString('workerman_requests_total{server="main",worker="0"}', (string) \file_get_contents("http://127.0.0.1:{$port}/metrics", false, $context));
+    }
+
     public function testAStraySignalDoesNothing(): void
     {
         $this->requireLinux();

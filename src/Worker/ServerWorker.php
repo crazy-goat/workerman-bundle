@@ -18,6 +18,8 @@ use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\RequestId;
 use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
 use CrazyGoat\WorkermanBundle\KernelFactory;
+use CrazyGoat\WorkermanBundle\Metrics\MetricsEndpoint;
+use CrazyGoat\WorkermanBundle\Metrics\WorkerMetrics;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\PharHelper;
 use CrazyGoat\WorkermanBundle\Reboot\ReloadTurn;
@@ -87,6 +89,7 @@ final readonly class ServerWorker
         array         $restartConfig = [],
         string        $runtimeDir = '',
         private ?array $maxRequestsOverride = null,
+        ?MetricsEndpoint $metrics = null,
     ) {
         $this->restartBackoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig);
 
@@ -107,6 +110,8 @@ final readonly class ServerWorker
         $worker->transport = $scheme->transport();
         $worker->hardTimeLimit = $serverConfig['hard_execution_time'] ?? 0;
         $worker->reusePort = (bool) ($serverConfig['reuse_port'] ?? false);
+
+        $worker->metricsRecords = $metrics?->recordsFor($serverConfig['name'], $worker->count) ?? [];
 
         $limit = ConnectionLimit::fromConfig($worker, $serverConfig['max_connections'] ?? null, $serverConfig['name']);
 
@@ -205,6 +210,7 @@ final readonly class ServerWorker
     private function workerReloadHandler(array $serverConfig): \Closure
     {
         return function (Worker $worker) use ($serverConfig): void {
+            WorkerMetrics::stopping('reload');
             $this->restartBackoff->forget($this->restartBackoffKey($serverConfig, $worker));
             WorkerDrain::acceptQueuedBeforeReload($worker);
         };
@@ -272,6 +278,10 @@ final readonly class ServerWorker
         OutputCapture::debug($kernel->isDebug());
         WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
         WorkerDrain::attach($worker);
+        $record = $worker instanceof MasterWorker ? $worker->metricsRecords[$worker->id] ?? null : null;
+        if ($record !== null) {
+            WorkerMetrics::attach($record, $worker);
+        }
         OutputCapture::ready();
     }
 
@@ -296,6 +306,7 @@ final readonly class ServerWorker
                 $handler($connection, $request);
             } finally {
                 if (OutputCapture::end() && !Handover::isDraining()) {
+                    WorkerMetrics::stopping('output');
                     Utils::reload();
                 }
                 $request->resetHeaders();

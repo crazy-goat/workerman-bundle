@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Http\FileStream;
 use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\RequestId;
+use CrazyGoat\WorkermanBundle\Metrics\WorkerMetrics;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
 use Workerman\Connection\TcpConnection;
 use Workerman\Protocols\Http\Response;
@@ -151,6 +152,7 @@ final class ExecutionTimeLimit
         pcntl_alarm(self::SHUTDOWN_GRACE_SECONDS);
 
         try {
+            WorkerMetrics::stopping('max_execution_time');
             $this->log($request, $worker, $this->trace(\array_slice(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, self::TRACE_DEPTH + 2), 1)));
             $this->answer($connection, $request);
             $this->flush($worker, $connection);
@@ -162,6 +164,7 @@ final class ExecutionTimeLimit
 
     private function stopAfterOverrun(TcpConnection $connection, Request $request, Worker $worker): void
     {
+        WorkerMetrics::stopping('max_execution_time');
         $this->log($request, $worker, 'none, the request has ended');
         FileStream::closeAfter($connection);
         Worker::stopAll();

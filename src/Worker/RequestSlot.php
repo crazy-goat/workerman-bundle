@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Http\Request;
+use CrazyGoat\WorkermanBundle\Util\SharedRecord;
 use Workerman\Connection\TcpConnection;
 
 /**
@@ -13,7 +14,7 @@ use Workerman\Connection\TcpConnection;
  */
 final class RequestSlot
 {
-    private const IDLE = "00000000000000000000\n";
+    private const IDLE = '00000000000000000000';
 
     private const LABEL_BYTES = 200;
 
@@ -23,42 +24,25 @@ final class RequestSlot
 
     private int $owner = 0;
 
-    /**
-     * @param resource $writer
-     * @param resource $reader
-     */
-    private function __construct(private $writer, private $reader)
+    private function __construct(private readonly SharedRecord $record)
     {
     }
 
     public static function create(string $directory): ?self
     {
-        $path = $directory . '/workerman.request-' . bin2hex(random_bytes(8));
-        $writer = @fopen($path, 'x+');
-        if ($writer === false) {
-            return null;
-        }
+        $record = SharedRecord::create($directory);
 
-        $reader = @fopen($path, 'rn');
-        @unlink($path);
-        if ($reader === false || self::fileOf($reader) !== self::fileOf($writer)) {
-            return null;
-        }
-
-        stream_set_write_buffer($writer, 0);
-        stream_set_read_buffer($reader, 0);
-
-        return new self($writer, $reader);
+        return $record instanceof SharedRecord ? new self($record) : null;
     }
 
     public function closeWriter(): void
     {
-        fclose($this->writer);
+        $this->record->closeWriter();
     }
 
     public function closeReader(): void
     {
-        fclose($this->reader);
+        $this->record->closeReader();
     }
 
     /**
@@ -70,7 +54,7 @@ final class RequestSlot
 
         return function (TcpConnection $connection, Request $request) use ($handler): void {
             $label = substr($request->method() . ' ' . $request->path(), 0, self::LABEL_BYTES);
-            $this->write(sprintf("%020d %s\n", ++$this->sequence, $label));
+            $this->write(sprintf('%020d %s', ++$this->sequence, str_replace("\n", ' ', $label)));
             try {
                 $handler($connection, $request);
             } finally {
@@ -84,8 +68,7 @@ final class RequestSlot
      */
     public function read(): array
     {
-        fseek($this->reader, 0);
-        $line = explode("\n", (string) fread($this->reader, self::RECORD_BYTES), 2)[0];
+        $line = $this->record->read(self::RECORD_BYTES);
         $label = (string) preg_replace('/[^\x20-\x7E]/', '?', substr($line, 21, self::LABEL_BYTES));
 
         return [(int) substr($line, 0, 20), $label];
@@ -94,19 +77,7 @@ final class RequestSlot
     private function write(string $record): void
     {
         if (getmypid() === $this->owner) {
-            fseek($this->writer, 0);
-            fwrite($this->writer, $record);
+            $this->record->write($record);
         }
-    }
-
-    /**
-     * @param resource $handle
-     * @return array{int, int}
-     */
-    private static function fileOf($handle): array
-    {
-        $stat = fstat($handle);
-
-        return $stat === false ? [0, 0] : [$stat['dev'], $stat['ino']];
     }
 }

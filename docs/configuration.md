@@ -424,6 +424,15 @@ These keys help when the application runs on more than one host.
 | `scheduler.lock_factory` | string or null | `null` | The service ID of a `LockFactory` for tasks with `lock: 'shared'`. See [scheduler.md](scheduler.md#shared-lock). |
 | `processes.enabled` | bool | `true` | `false` starts no supervised process. See [supervisor.md](supervisor.md#turn-the-processes-off-on-a-replica). |
 
+## metrics
+
+A Prometheus endpoint in a process of its own. See [Metrics](metrics.md), also for how to protect it.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `metrics.enabled` | bool | `false` | Serve `/metrics`. |
+| `metrics.listen` | string | `127.0.0.1:9100` | `host:port` of the endpoint. |
+
 ## x_sendfile
 
 The server can send a file for a response with an `X-Sendfile` or `X-Accel-Redirect` header.

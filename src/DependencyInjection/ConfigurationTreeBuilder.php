@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
+use CrazyGoat\WorkermanBundle\Metrics\MetricsEndpoint;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
@@ -27,6 +28,7 @@ final readonly class ConfigurationTreeBuilder
         $this->configureWarmNode($children);
         $this->configureIntegrationsNode($children);
         $this->configureRestartNode($children);
+        $this->configureMetricsNode($children);
         $this->configureSchedulerNode($children);
         $this->configureProcessesNode($children);
         $this->configureServersNode($children);
@@ -246,6 +248,25 @@ final readonly class ConfigurationTreeBuilder
                     ->ifTrue(static fn(array $options): bool => $options['enabled'] === true && $options['roots'] === [])
                     ->thenInvalid('The "x_sendfile.roots" option must not be empty when "x_sendfile.enabled" is true.')
                 ->end()
+            ->end();
+    }
+
+    private function configureMetricsNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('metrics')
+                ->info('A Prometheus endpoint "/metrics" in a process of its own. It has no access control, so keep it on a local address. See docs/metrics.md.')
+                ->canBeEnabled()
+                ->children()
+                    ->scalarNode('listen')
+                        ->info('"host:port" of the endpoint.')
+                        ->defaultValue('127.0.0.1:9100')
+                        ->validate()
+                            ->ifTrue(static fn(mixed $value): bool => $value !== '' && (!\is_string($value) || !MetricsEndpoint::isAddress($value)))
+                            ->thenInvalid('Invalid "metrics.listen" %s. Use "host:port", for example "127.0.0.1:9100".')
+                            ->end()
+                        ->end()
+                    ->end()
             ->end();
     }
 

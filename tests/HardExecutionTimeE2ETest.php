@@ -30,7 +30,7 @@ final class HardExecutionTimeE2ETest extends WorkerTimeTestCase
         self::assertStringNotContainsString("\r\n\r\n$first", $this->exchange('/pid'));
         self::assertSame('', $this->exchange('/stuck'), 'The new worker is watched too');
         $this->waitForWorkers(3);
-        self::assertSame([], glob($this->dir . '/workerman.request-*'));
+        self::assertSame([], glob($this->dir . '/workerman.shared-*'));
     }
 
     public function testManyShortRequestsAndAnIdleWorkerKeepTheWorker(): void

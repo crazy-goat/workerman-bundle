@@ -10,6 +10,7 @@ use CrazyGoat\WorkermanBundle\Handover\HandoverWorker;
 use CrazyGoat\WorkermanBundle\Handover\Predecessor;
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
+use CrazyGoat\WorkermanBundle\Util\SharedRecord;
 use Workerman\Events\EventInterface;
 use Workerman\Events\Select;
 use Workerman\Timer;
@@ -29,6 +30,12 @@ class MasterWorker extends Worker
 
     /** @internal */
     public ?RequestSlot $requestSlot = null;
+
+    /**
+     * @internal
+     * @var array<int, SharedRecord>
+     */
+    public array $metricsRecords = [];
 
     private static bool $gracefulSigterm = false;
 

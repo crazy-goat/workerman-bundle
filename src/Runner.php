@@ -14,6 +14,7 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
 use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
+use CrazyGoat\WorkermanBundle\Metrics\MetricsEndpoint;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\GrpcForkSupport;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
@@ -697,6 +698,7 @@ readonly class Runner implements RunnerInterface
         assert(is_array($restartConfig));
         $this->prepareRestartBackoff($config, $processConfig, $consumers, $restartConfig, $runtimeDir);
         $maxRequestsOverride = $this->overrides?->maxRequests !== null ? $config['reload_strategy']['max_requests'] : null;
+        $metrics = MetricsEndpoint::fromConfig($config, $runtimeDir);
         foreach ($config['servers'] as $serverConfig) {
             new ServerWorker(
                 kernelFactory: $this->kernelFactory,
@@ -708,6 +710,7 @@ readonly class Runner implements RunnerInterface
                 restartConfig: $restartConfig,
                 runtimeDir: $runtimeDir,
                 maxRequestsOverride: $maxRequestsOverride,
+                metrics: $metrics,
             );
         }
 

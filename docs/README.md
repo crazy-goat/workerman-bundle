@@ -18,6 +18,7 @@ This directory contains documentation for the WorkermanBundle.
 - [scheduler.md](scheduler.md) — `#[AsTask]`, the `workerman.task` tag, schedule formats, fixed-rate runs, jitter, locks and errors
 - [messenger.md](messenger.md) — Symfony Messenger consumers and Symfony Scheduler from config
 - [request-id.md](request-id.md) — `request_id`, the `X-Request-Id` header and the logs
+- [metrics.md](metrics.md) — the Prometheus endpoint and how to protect it
 - [supervisor.md](supervisor.md) — `#[AsProcess]`, the `workerman.process` tag, restarts and errors
 - [events.md](events.md) — HTTP worker, task and process events, built-in listeners, an error listener example
 - [opentelemetry.md](opentelemetry.md) — Send the last OpenTelemetry spans before a process ends

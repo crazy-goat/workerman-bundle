@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Reboot;
 
+use CrazyGoat\WorkermanBundle\Metrics\WorkerMetrics;
 use CrazyGoat\WorkermanBundle\Utils;
 use Psr\Container\ContainerInterface;
 use Workerman\Connection\TcpConnection;
@@ -124,6 +125,7 @@ final class TimedReload
         }
 
         Worker::log(sprintf('%s: worker %d reloads, %s is over', $worker->name, $worker->id, $reason));
+        WorkerMetrics::stopping('ttl');
         $this->reloading = ($this->reload)();
         $this->retryAt = $this->reloading ? 0.0 : $now + self::RETRY_SECONDS;
     }

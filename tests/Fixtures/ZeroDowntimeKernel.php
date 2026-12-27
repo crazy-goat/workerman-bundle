@@ -92,6 +92,7 @@ final class ZeroDowntimeKernel extends Kernel
 
         $container->extension('framework', ['test' => true]);
         $container->extension('workerman', [
+            ...(\getenv('WMB_ZDT_METRICS') === false ? [] : ['metrics' => ['enabled' => true, 'listen' => '127.0.0.1:' . \getenv('WMB_ZDT_METRICS')]]),
             'pid_file' => (\getenv('WMB_ZDT_RUN_DIR') ?: $this->dir) . '/workerman.pid',
             ...($user === '' ? [] : ['user' => $user]),
             'log_file' => $this->dir . '/workerman.log',

@@ -156,6 +156,7 @@ final class WorkerTimeKernel extends Kernel
 
         $container->extension('framework', ['test' => true]);
         $container->extension('workerman', [
+            ...(isset($options['metrics']) ? ['metrics' => $options['metrics']] : []),
             ...(isset($options['user']) ? ['user' => $options['user']] : []),
             'pid_file' => $this->dir . '/workerman.pid',
             'log_file' => $this->dir . '/workerman.log',

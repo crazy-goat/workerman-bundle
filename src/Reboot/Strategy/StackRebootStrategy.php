@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Reboot\Strategy;
 
+use CrazyGoat\WorkermanBundle\Metrics\WorkerMetrics;
+
 final readonly class StackRebootStrategy implements RebootStrategyInterface
 {
     /**
@@ -25,6 +27,8 @@ final readonly class StackRebootStrategy implements RebootStrategyInterface
     {
         foreach ($this->strategies as $strategy) {
             if ($strategy->shouldReboot()) {
+                WorkerMetrics::stoppingFor($strategy);
+
                 return true;
             }
         }
