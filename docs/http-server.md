@@ -112,6 +112,9 @@ If the server can send no bytes for the timeout, it closes the connection.
 A closed connection first sends the rest of its data.
 If the server can send no bytes for one more timeout window, it destroys the connection.
 This frees the socket, the data and the open file.
+If `connection_timeout` and `keepalive_timeout` are both `0`, this never happens.
+A client that stops reading can then hold the socket, the data and the open file until the worker stops.
+Do not set both timeouts to `0` on a public server.
 
 The server can send more bytes only when the operating system has free space in the socket buffer.
 A very slow client can thus lose the end of a large response.
@@ -163,6 +166,8 @@ A full worker does not change that choice.
 A client that Linux gave to a full worker waits for that worker, also when other workers are free.
 Do not use `max_connections` together with `reuse_port: true`, unless such a wait is acceptable.
 
+With `max_requests`, `ttl` and `idle_ttl`, the workers of a server [take turns](reload-strategies.md#one-worker-at-a-time-with-reuse_port) to reload.
+
 Each socket has its own queue of new connections.
 On Linux, a worker answers the connections in its queue before a `reload` or a reload strategy ends it.
 These responses have `Connection: close`.
@@ -173,7 +178,7 @@ Some connections can still be reset:
 - A request that does not end within `stop_timeout` at a plain `reload`, or at a reload by a strategy.
 
 `net.ipv4.tcp_migrate_req=1` (Linux 5.14 or newer) lets Linux move such a connection to another worker.
-We did not measure this for a reload.
+See the [measured result](reload-strategies.md#one-worker-at-a-time-with-reuse_port) for `max_requests`.
 
 ### Keep-alive and timeouts
 
@@ -502,6 +507,8 @@ The server sends a Symfony response in the way that fits its type.
   This happens with a `1xx`, `204` or `304` status.
   It also happens with the `X-Sendfile` or `X-Accel-Redirect` hand-off, where the server in front sends the file.
   The hand-off reply keeps the `Content-Length` of the file that `prepare()` set.
+  The server does not delete the file of a hand-off, also with `deleteFileAfterSend()`, because the server in front reads the file later.
+  Delete such files yourself, for example with a scheduled task.
 - A `204` or `304` response has no `Content-Length` and no default `Content-Type`.
   A `304` response keeps a `Content-Length` that the application sets after `prepare()`.
 - Each response has a `Date` header. The server adds it when the response has none.
@@ -548,7 +555,7 @@ The server removes `X-Sendfile` and `X-Accel-Redirect` from every response.
 Only the header that you set in `header` selects a file.
 
 A `BinaryFileResponse` always sends its own file. The server only removes the two headers from it.
-`deleteFileAfterSend()` works as usual.
+With the option on, `deleteFileAfterSend()` works as usual.
 
 Each worker resolves the `roots` when it starts.
 If a root is a symlink (for example `current` in a deployment), move the symlink and then run `reload`.

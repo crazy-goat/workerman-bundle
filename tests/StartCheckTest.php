@@ -24,6 +24,8 @@ final class StartCheckTest extends TestCase
         yield 'send buffer' => [['max_send_buffer_size' => 1], 'max_send_buffer_size'];
         yield 'log stream' => [['log_file' => 'php://stdout'], 'log_file'];
         yield 'scheme' => [['servers' => [['listen' => 'ftp://127.0.0.1:21'] + $server]], 'ftp'];
+        yield 'text port' => [['servers' => [['listen' => 'http://127.0.0.1:abc'] + $server]], 'Invalid listen address "http://127.0.0.1:abc"'];
+        yield 'port over the limit with reuse_port' => [['servers' => [['listen' => 'http://127.0.0.1:70000', 'reuse_port' => true] + $server]], 'Invalid listen address "http://127.0.0.1:70000"'];
         yield 'backlog' => [['servers' => [$server + ['socket' => ['backlog' => 0]]]], 'backlog'];
         yield 'connections' => [['servers' => [$server + ['max_connections' => 0]]], 'max_connections'];
         yield 'execution time' => [['servers' => [$server + ['max_execution_time' => -1]]], 'max_execution_time'];

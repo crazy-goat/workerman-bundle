@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Fixtures;
 
+use CrazyGoat\WorkermanBundle\Util\Wait;
 use CrazyGoat\WorkermanBundle\WorkermanBundle;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
@@ -49,7 +50,13 @@ final class ZeroDowntimeKernel extends Kernel
 
     public function slow(): Response
     {
-        \sleep(2);
+        \touch($this->dir . '/slow-running');
+        Wait::until(function (): bool {
+            \clearstatcache();
+
+            return \is_file($this->dir . '/slow-release');
+        }, 10);
+        \file_put_contents($this->dir . '/slow-master', (string) \posix_getppid());
 
         return new Response($this->release);
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle;
 
+use CrazyGoat\WorkermanBundle\Exception\InvalidListenAddressException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
@@ -77,12 +78,15 @@ final readonly class RunOverrides
 
     private function assertListenAddress(string $listen): void
     {
-        if (ListenScheme::fromListen($listen) === ListenScheme::HttpUnix) {
-            return;
-        }
-
-        $pattern = '#^https?://(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+):([0-9]{1,5})$#D';
-        if (preg_match($pattern, $listen, $matches) !== 1 || (int) $matches[1] < 1 || (int) $matches[1] > 65535) {
+        try {
+            ListenScheme::fromListen($listen)->assertValidAddress(
+                $listen,
+                $this->server ?? '',
+                allowZeroPort: false,
+                allowTrailingSlash: false,
+                allowIpv6Zone: false,
+            );
+        } catch (InvalidListenAddressException) {
             throw new InvalidRunOverrideException(sprintf('Invalid listen address "%s". Use a host and a port from 1 to 65535, for example http://127.0.0.1:8000. Write an IPv6 address in brackets, for example http://[::1]:9000.', $listen));
         }
     }

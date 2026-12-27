@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Exception\InvalidListenAddressException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 use CrazyGoat\WorkermanBundle\Exception\WorkerStartException;
@@ -571,6 +572,35 @@ final class ServerWorkerTest extends TestCase
     {
         yield 'ws' => ['ws://0.0.0.0:8080'];
         yield 'wss' => ['wss://0.0.0.0:8443'];
+    }
+
+    #[DataProvider('provideInvalidListenAddresses')]
+    public function testInvalidListenAddressIsRejected(string $listen): void
+    {
+        $this->expectException(InvalidListenAddressException::class);
+        $this->expectExceptionMessage(sprintf('Invalid listen address "%s" for server "web"', $listen));
+
+        new ServerWorker(
+            $this->createKernelFactory(),
+            null,
+            null,
+            [
+                'name' => 'web',
+                'listen' => $listen,
+            ],
+        );
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function provideInvalidListenAddresses(): iterable
+    {
+        yield 'text port' => ['http://127.0.0.1:abc'];
+        yield 'port over the maximum' => ['http://127.0.0.1:70000'];
+        yield 'no port' => ['http://127.0.0.1'];
+        yield 'empty port' => ['http://127.0.0.1:'];
+        yield 'empty host' => ['http://:8080'];
+        yield 'wildcard host' => ['http://*:8080'];
+        yield 'ipv6 without brackets' => ['http://::1:9000'];
     }
 
     public function testRestartBackoffRunsBeforeKernelBoot(): void
@@ -1353,6 +1383,8 @@ final class ServerWorkerTest extends TestCase
             $this->assertSame($baseline, $eventLoop->getTimerCount(), 'closing after a request must not remove the shared sweeper');
             $this->assertNull($keepaliveConnection->context, 'worker-level onClose should clear connection context after keepalive close');
         } finally {
+            $idleConnection->destroy();
+            $keepaliveConnection->destroy();
             Timer::delAll();
             @fclose($idlePeer);
             @fclose($keepalivePeer);
@@ -1407,6 +1439,7 @@ final class ServerWorkerTest extends TestCase
             $this->assertNull($connection->context);
             $this->assertSame(0, $eventLoop->getTimerCount(), 'stopping the test event loop clears its timers');
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
@@ -1438,6 +1471,8 @@ final class ServerWorkerTest extends TestCase
             $this->assertSame(TcpConnection::STATUS_ESTABLISHED, $withoutContext->getStatus());
             $this->assertSame(TcpConnection::STATUS_ESTABLISHED, $withoutActivity->getStatus());
         } finally {
+            $withoutContext->destroy();
+            $withoutActivity->destroy();
             Timer::delAll();
             @fclose($firstPeer);
             @fclose($secondPeer);
@@ -1467,6 +1502,7 @@ final class ServerWorkerTest extends TestCase
             $this->assertNull($connection->context);
             $this->assertSame(0, $eventLoop->getTimerCount(), 'stopping the test event loop clears its timers');
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
@@ -1502,6 +1538,7 @@ final class ServerWorkerTest extends TestCase
 
             $this->assertSame(TcpConnection::STATUS_ESTABLISHED, $connection->getStatus());
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
@@ -1522,6 +1559,7 @@ final class ServerWorkerTest extends TestCase
 
             $this->assertConnectionWasDestroyed($worker, $connection, $fileHandleId);
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
@@ -1558,6 +1596,7 @@ final class ServerWorkerTest extends TestCase
 
             $this->assertConnectionWasDestroyed($worker, $connection, $fileHandleId);
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
@@ -1635,6 +1674,7 @@ final class ServerWorkerTest extends TestCase
 
             $this->assertSame(TcpConnection::STATUS_ESTABLISHED, $connection->getStatus());
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
@@ -1656,6 +1696,7 @@ final class ServerWorkerTest extends TestCase
 
             $this->assertSame(TcpConnection::STATUS_CLOSED, $connection->getStatus());
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
