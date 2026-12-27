@@ -38,10 +38,12 @@ bin/console workerman:server start
 
 ### The server process after a start with `bin/console`
 
-In debug mode, `start` and `restart` do their checks in the console process.
+`start` and `restart` do their checks in the console process.
 Then the server replaces this process with a new PHP process, which has the same process ID.
 The new process does not boot your kernel. Only the workers boot it.
-So a reload loads new code, new configuration and new env values.
+So a reload loads new code and a new container.
+In debug mode, it also loads new env values.
+This is the same with debug on and off. A PHAR or binary file keeps the console process.
 
 The new process keeps these items:
 
