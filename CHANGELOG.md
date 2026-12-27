@@ -15,10 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Breaking**: a scheduler or a supervised process that cannot boot the application now waits longer before each new try, also with `restart.delay: 0`. With `restart.delay` above `0`, the delay applies to the scheduler too. See [UPGRADE.md](UPGRADE.md#a-scheduler-or-a-process-that-cannot-boot-waits-before-the-next-start) (#1354) (#1303)
-- A cron or date task no longer runs two times when its timer fires a little early (#1302)
-- A Messenger consumer that cannot save its restart state now waits 5 seconds after a failed run (#1354)
-- The error messages of Messenger consumers and scheduled tasks in the Workerman log hide passwords (#1354)
+- **Breaking**: in debug mode, a reload after `bin/console workerman:server start` or `restart` now loads new code, configuration and env values. The command replaces itself with a new process, which does not boot the kernel. See [UPGRADE.md](UPGRADE.md#in-debug-mode-start-and-restart-replace-the-console-process) (#1263)
 - **Breaking**: with `ext-grpc`, HTTP, scheduler, supervisor and Messenger workers no longer hang or crash when they end, for example after an exception, `max_requests`, `reload` or `stop`. They now end with `SIGKILL` after their shutdown functions. See [UPGRADE.md](UPGRADE.md#with-ext-grpc-each-worker-ends-with-sigkill) (#1306) (#1265)
 - `StaticFilesMiddleware` now serves a pre-compressed file when the plain file passed `$allowedExtensions`. `br` and `gz` are not necessary in the list (#1231)
 - **Breaking**: with a `pid_file` without the `.pid` suffix, `status` and `connections` no longer delete the PID file. The status file is now `<pid_file>.server-status`, see [UPGRADE.md](UPGRADE.md#status-file-of-a-pid_file-without-the-pid-suffix) (#1311)
@@ -46,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The scheduler log names a wrong cron expression or a missing `dragonmantank/cron-expression`, not `Invalid interval` (#1332)
 - A graceful stop or reload no longer waits for idle keep-alive connections. A busy client gets `Connection: close` and moves to another worker. See [UPGRADE.md](UPGRADE.md#a-graceful-stop-or-reload-closes-idle-connections) (#1267)
 - A reload with `reuse_port: true` on Linux now answers the connections that wait in the queue of the old worker, also for `max_requests` and the other reload strategies. See [UPGRADE.md](UPGRADE.md#a-reload-with-reuse_port-answers-the-queued-connections) (#1322)
+- **Breaking**: a scheduler or a supervised process that cannot boot the application now waits longer before each new try, also with `restart.delay: 0`. With `restart.delay` above `0`, the delay applies to the scheduler too. See [UPGRADE.md](UPGRADE.md#a-scheduler-or-a-process-that-cannot-boot-waits-before-the-next-start) (#1354) (#1303)
+- A cron or date task no longer runs two times when its timer fires a little early (#1302)
+- A Messenger consumer that cannot save its restart state now waits 5 seconds after a failed run (#1354)
+- The error messages of Messenger consumers and scheduled tasks in the Workerman log hide passwords (#1354)
 
 ### Security
 
