@@ -8,6 +8,8 @@ if (!\is_array($workermanStart)) {
     exit(1);
 }
 
-$_SERVER['SCRIPT_FILENAME'] = $_SERVER['SCRIPT_NAME'] = $_SERVER['PHP_SELF'] = $_SERVER['PATH_TRANSLATED'] = (string) $workermanStart['script'];
+foreach (['SCRIPT_FILENAME', 'SCRIPT_NAME', 'PHP_SELF', 'PATH_TRANSLATED'] as $workermanName) {
+    $_SERVER[$workermanName] = (string) $workermanStart['script'];
+}
 
 return \CrazyGoat\WorkermanBundle\CleanStart::app(require $_SERVER['SCRIPT_FILENAME'], $workermanStart);
