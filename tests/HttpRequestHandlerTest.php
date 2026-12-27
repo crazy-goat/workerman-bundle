@@ -1738,6 +1738,81 @@ final class HttpRequestHandlerTest extends TestCase
         self::assertStringNotContainsString('Set-Cookie', $connection->sentData[0]);
     }
 
+    public function testStaticFileResponsesCarryOneDateHeader(): void
+    {
+        $root = sys_get_temp_dir() . '/workerman-handler-date-' . bin2hex(random_bytes(4));
+        mkdir($root, 0777, true);
+        file_put_contents($root . '/asset.txt', 'static-content');
+        file_put_contents($root . '/secret.css', 'body{}');
+        $this->handler->withStaticFileConfig(['allowed_extensions' => ['txt']]);
+        $this->handler->withRootDirectory($root);
+
+        try {
+            foreach ([['/asset.txt', 200], ['/secret.css', 404]] as [$path, $status]) {
+                $connection = new MockTcpConnection();
+                ($this->handler)($connection, new Request("GET $path HTTP/1.1\r\nHost: test\r\n\r\n"));
+                $sent = $connection->sentData[0];
+                self::assertStringContainsString("HTTP/1.1 $status", $sent);
+                $this->assertSingleDateHeader($sent);
+            }
+
+            $modified = gmdate('D, d M Y H:i:s', (int) filemtime($root . '/asset.txt'));
+            $connection = new MockTcpConnection();
+            ($this->handler)($connection, new Request("GET /asset.txt HTTP/1.1\r\nHost: test\r\nIf-Modified-Since: $modified GMT\r\n\r\n"));
+            $sent = $connection->sentData[0];
+            self::assertStringContainsString('HTTP/1.1 304', $sent);
+            $this->assertSingleDateHeader($sent);
+        } finally {
+            @unlink($root . '/asset.txt');
+            @unlink($root . '/secret.css');
+            @rmdir($root);
+        }
+    }
+
+    public function testErrorResponsesCarryOneDateHeader(): void
+    {
+        $connection = new MockTcpConnection();
+        ($this->handler)($connection, new Request("GET /boom HTTP/1.1\r\nHost: test\r\nX-A: \x01\r\nConnection: close\r\n\r\n"));
+        $sent = $connection->sentData[0];
+        self::assertStringContainsString('HTTP/1.1 400', $sent);
+        $this->assertSingleDateHeader($sent);
+
+        $this->handler->withMiddlewares($this->throwingMiddleware(new \RuntimeException('Expected by the test')));
+        $connection = new MockTcpConnection();
+        ($this->handler)($connection, new Request(self::HTTP11));
+        $sent = $connection->sentData[0];
+        self::assertStringContainsString('HTTP/1.1 500', $sent);
+        $this->assertSingleDateHeader($sent);
+    }
+
+    public function testControllerDateHeaderIsKeptAsTheOnlyDateHeader(): void
+    {
+        $kernel = new HttpHandlerTestKernel(new SymfonyResponse('ok', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['Date' => 'Wed, 01 Jan 2025 00:00:00 GMT']));
+        $controller = new SymfonyController($kernel, new ResponseConverter([new DefaultResponseStrategy()]));
+        $handler = new HttpRequestHandler($controller, $this->rebootStrategy, new NullLogger());
+        $connection = new MockTcpConnection();
+        $handler($connection, new Request(self::HTTP11));
+        $sent = $connection->sentData[0];
+        self::assertStringContainsString('Wed, 01 Jan 2025 00:00:00 GMT', $sent);
+        $this->assertSingleDateHeader($sent);
+    }
+
+    public function testLowercaseDateHeaderFromMiddlewareIsKeptAsTheOnlyDateHeader(): void
+    {
+        $this->handler->withMiddlewares($this->middlewareReturning(new WorkermanResponse(200, ['date' => 'Wed, 01 Jan 2025 00:00:00 GMT'], 'ok')));
+        $connection = new MockTcpConnection();
+        ($this->handler)($connection, new Request(self::HTTP11));
+        $sent = $connection->sentData[0];
+        self::assertStringContainsString('date: Wed, 01 Jan 2025 00:00:00 GMT', $sent);
+        self::assertStringNotContainsString("\r\nDate:", $sent);
+        $this->assertSingleDateHeader($sent);
+    }
+
+    private function assertSingleDateHeader(string $sent): void
+    {
+        self::assertSame(1, preg_match_all('/^date:/mi', $sent));
+    }
+
     private function middlewareReturning(WorkermanResponse $response, ?MockTcpConnection $connection = null, string $cookie = ''): MiddlewareInterface
     {
         return new class ($response, $connection, $cookie) implements MiddlewareInterface {

@@ -119,6 +119,7 @@ final class ExecutionTimeLimitTest extends TestCase
         (new \ReflectionMethod($limit, 'answer'))->invoke($limit, $connection, new Request("GET / HTTP/1.1\r\nHost: x\r\n\r\n"));
 
         self::assertSame($expects503, $sent instanceof Response);
+        self::assertSame($expects503, $sent instanceof Response && $sent->getHeader('Date') !== null);
     }
 
     private function call(\Closure $handler): void
