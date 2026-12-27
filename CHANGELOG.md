@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Internal
+
+- The file permission tests are skipped when PHPUnit runs as `root` (#1247)
+
 ## [0.37.0] - 2026-12-27
 
 ### Changed
