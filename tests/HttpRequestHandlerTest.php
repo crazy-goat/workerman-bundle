@@ -49,6 +49,11 @@ class MockTcpConnection extends TcpConnection
     {
         $this->closed = true;
     }
+
+    public function end(mixed $data = null, bool $raw = false): void
+    {
+        $this->closed = true;
+    }
 }
 
 final class HttpHandlerTestKernel implements KernelInterface, TerminableInterface
