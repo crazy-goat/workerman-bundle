@@ -173,6 +173,11 @@ So choose by what changed:
 | `workerman.yaml`, services, constructor arguments, routes, `#[AsTask]` or `#[AsProcess]` attributes, listen addresses, or the number of workers, changed in place | `cache:clear` as the runtime user, then `restart` |
 | A new release directory with a symlink switch | `restart` (the new release must have its own warm cache) |
 
+A `reload` loads new code after a start with `bin/console` and after a start with `public/index.php`.
+One start is different: `restart --zero-downtime` runs the new server in the process of the command.
+A later `reload` keeps the old code of each class that this command loaded.
+After such a restart, apply changed code with a new release and a new `restart --zero-downtime`.
+
 With systemd, run them as `systemctl reload myapp` and `systemctl restart myapp`.
 `systemctl reload` only sends the signal and returns at once.
 The new workers are not up yet, so do not test the new code right after it.

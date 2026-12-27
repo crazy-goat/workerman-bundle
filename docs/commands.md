@@ -131,7 +131,7 @@ APP_RUNTIME='CrazyGoat\WorkermanBundle\Runtime' php public/index.php start
 
 The runtime has no `--listen`, `--processes`, `--max-requests` or `--server` option. It ignores them.
 
-In debug mode, `bin/console workerman:server start` and `restart` replace the console process with a new PHP process before the server starts.
+`bin/console workerman:server start` and `restart` replace the console process with a new PHP process before the server starts.
 See [Development](development.md#the-server-process-after-a-start-with-binconsole).
 
 ### A start that fails

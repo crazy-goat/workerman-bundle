@@ -148,7 +148,7 @@ final readonly class ServerManager
             $warn('net.ipv4.tcp_migrate_req is not 1: a connection that arrives at the moment an old worker closes its port can be reset. See docs/deployment.md.');
         }
 
-        if ($this->needsCleanProcess()) {
+        if ($this->kernel->isDebug() && $this->needsCleanProcess()) {
             $this->warnAboutInheritedState('"--zero-downtime" starts the new server from the console process');
         }
 
@@ -434,7 +434,7 @@ final readonly class ServerManager
 
     private function needsCleanProcess(): bool
     {
-        return $this->kernel->isDebug() && !PharHelper::isPhar();
+        return !PharHelper::isPhar();
     }
 
     private function warnAboutInheritedState(string $reason): void

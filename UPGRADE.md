@@ -133,6 +133,24 @@ The `max_requests`, `ttl` and `idle_ttl` strategies now reload one worker at a t
 
 See [One worker at a time with reuse_port](docs/reload-strategies.md#one-worker-at-a-time-with-reuse_port).
 
+### `start` and `restart` replace the console process with debug off too
+
+Before, with debug off, the console process became the main process.
+A reload then kept the old code of each class that the console command had loaded.
+Now `bin/console workerman:server start` and `restart` replace the console process with a new PHP process, as in debug mode.
+The process ID does not change. A PHAR or binary file does not change.
+
+- Your console script runs two times. Check code that must run only one time.
+- The server releases the `flock()` locks of the first run. Do not take another kind of lock in the script.
+- The first process does not run its shutdown functions or its destructors.
+- The server writes a `[WARN]` line to `log_file` at each start when it cannot replace the process. A reload can then keep old code. This happens when:
+  - your console script does not use `vendor/autoload_runtime.php` of `symfony/runtime`,
+  - `pcntl_exec()` is disabled,
+  - another command starts `workerman:server`.
+
+`restart --zero-downtime` still starts the new server from the console process.
+See [The server process after a start with `bin/console`](docs/development.md#the-server-process-after-a-start-with-binconsole).
+
 ---
 
 ## Upgrading to 0.37
