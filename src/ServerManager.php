@@ -24,6 +24,7 @@ use CrazyGoat\WorkermanBundle\Handover\ZeroDowntimeRestart;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Status\StatusCollector;
 use CrazyGoat\WorkermanBundle\Status\StatusReport;
+use CrazyGoat\WorkermanBundle\Status\StatusText;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Util\PidFilePath;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
@@ -33,6 +34,7 @@ use CrazyGoat\WorkermanBundle\Worker\RootFile;
 use CrazyGoat\WorkermanBundle\Worker\SslContext;
 use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
 use CrazyGoat\WorkermanBundle\Worker\WorkerAccount;
+use CrazyGoat\WorkermanBundle\Worker\WorkerLogFile;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
@@ -325,14 +327,13 @@ final readonly class ServerManager
             return null;
         }
 
+        StatusText::awaitAnswers($statusFile, $masterPid, $this->statusFileReader->getStatusTimeout());
         $content = RootFile::access($statusFile, $this->consumeFile(...));
         if (!\is_string($content) || $content === '') {
             return null;
         }
 
-        $lines = \explode("\n", $content);
-        unset($lines[0]);
-        $output = \implode("\n", $lines);
+        $output = StatusText::format($content, $masterPid);
 
         return $output !== '' ? $output : null;
     }
@@ -464,6 +465,7 @@ final readonly class ServerManager
 
         $line = \sprintf("[%s] [WARN] The master keeps the code of the console command, so a reload can keep old code, configuration and env values: %s. Restart the server after a change.\n", \date('Y-m-d H:i:s'), $reason);
         $this->configureRootFiles();
+        WorkerLogFile::prepare($logFile, \dirname($this->getConfiguredPidFile()));
         if (!is_dir(\dirname($logFile))) {
             @mkdir(\dirname($logFile), 0700, true);
         }

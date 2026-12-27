@@ -262,7 +262,7 @@ final class RootStateDirectory
     /**
      * @param \Closure(): void $action
      */
-    private static function asAccount(int $uid, int $gid, \Closure $action): void
+    public static function asAccount(int $uid, int $gid, \Closure $action): void
     {
         $previousGid = posix_getegid();
         $self = posix_getpwuid(0);

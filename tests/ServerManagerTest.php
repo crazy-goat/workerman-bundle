@@ -16,6 +16,7 @@ use CrazyGoat\WorkermanBundle\ProcessInspector;
 use CrazyGoat\WorkermanBundle\ServerManager;
 use CrazyGoat\WorkermanBundle\StatusFileReader;
 use CrazyGoat\WorkermanBundle\Util\Wait;
+use CrazyGoat\WorkermanBundle\Worker\RootFile;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresOperatingSystem;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
@@ -155,6 +156,25 @@ final class ServerManagerTest extends TestCase
         );
 
         $this->assertInstanceOf(ServerManager::class, $manager);
+    }
+
+    public function testRootGivesANewLogDirectoryToTheWorkerUserBeforeItsOwnWarning(): void
+    {
+        if (!\function_exists('posix_geteuid') || \posix_geteuid() !== 0 || \posix_getpwnam('nobody') === false) {
+            $this->markTestSkipped('Needs root and the user "nobody".');
+        }
+        chmod($this->tmpDir, 0755);
+        $log = $this->tmpDir . '/logs/workerman.log';
+        $this->configLoader->setWorkermanConfig(['pid_file' => $this->pidFile, 'log_file' => $log, 'user' => 'nobody']);
+
+        (new \ReflectionMethod($this->manager, 'warnAboutInheritedState'))->invoke($this->manager, 'a test');
+        RootFile::configure(null, null);
+
+        clearstatcache();
+        $account = \posix_getpwnam('nobody');
+        $this->assertNotFalse($account);
+        $this->assertSame($account['uid'], fileowner($this->tmpDir . '/logs'));
+        $this->assertStringContainsString('a test', (string) file_get_contents($log));
     }
 
     public function testResolveCacheWarmupTimeoutDefaultsWhenHolderEmpty(): void

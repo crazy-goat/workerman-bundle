@@ -125,8 +125,11 @@ class MasterWorker extends Worker
             self::$startFailure = $msg;
         }
 
-        $written = self::onFile(static::$logFile, static function () use ($msg, $decorated): bool {
-            parent::log($msg, $decorated);
+        $write = WorkerLogFile::write(...);
+        $written = self::onFile(static::$logFile, static function () use ($msg, $decorated, $write): bool {
+            $write(static::$logFile, static function () use ($msg, $decorated): void {
+                parent::log($msg, $decorated);
+            });
 
             return true;
         });
@@ -404,6 +407,12 @@ class MasterWorker extends Worker
                 }
             });
             self::$pidFile = '';
+        }
+
+        foreach (self::$workers as $worker) {
+            if ($worker instanceof UnixSocketWorker) {
+                $worker->keepSocketOfAnotherServer();
+            }
         }
 
         parent::exitAndClearAll();

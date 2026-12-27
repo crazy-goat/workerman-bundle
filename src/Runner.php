@@ -33,6 +33,7 @@ use CrazyGoat\WorkermanBundle\Worker\ServerWorker;
 use CrazyGoat\WorkermanBundle\Worker\StartReport;
 use CrazyGoat\WorkermanBundle\Worker\SupervisorWorker;
 use CrazyGoat\WorkermanBundle\Worker\WorkerAccount;
+use CrazyGoat\WorkermanBundle\Worker\WorkerLogFile;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Runtime\RunnerInterface;
 use Workerman\Connection\TcpConnection;
@@ -521,6 +522,7 @@ readonly class Runner implements RunnerInterface
         assert(is_int($maxPackageSize));
 
         $pidDir = dirname($pidFile);
+        $logWarning = $this->isStartOrRestart() ? WorkerLogFile::prepare($logFile, $pidDir) : null;
         if (!is_dir($pidDir) && !mkdir(directory: $pidDir, permissions: 0700, recursive: true) && !is_dir($pidDir)) {
             throw new InvalidCacheDirectoryException(\sprintf('Unable to create directory "%s".', $pidDir));
         }
@@ -545,6 +547,9 @@ readonly class Runner implements RunnerInterface
             RestartBackoff::reset($pidDir);
             $clearOpcache();
         };
+        if ($logWarning !== null) {
+            $this->logStartupWarning($logWarning);
+        }
     }
 
     private function applyMaxSendBufferSize(mixed $size): void
