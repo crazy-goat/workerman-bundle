@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-28
+
 ### Deprecated
 
 - The `workerman.runtime_dir` option, which never had an effect, is deprecated. Use `WORKERMAN_RUNTIME_DIR`. See [UPGRADE.md](UPGRADE.md#runtime_dir-is-deprecated) (#1341)
@@ -60,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A failed test of the runtime files no longer leaves a running server (#1339)
 - The timeout tests of `ServerWorkerTest` leave no open connection (#1239)
 - The file permission tests are skipped when PHPUnit runs as `root` (#1247)
+- `SchedulerWorkerSigchldTest` now names the signal that ended a process, not an exit code (#1236)
+- The docs say what happens when `connection_timeout` and `keepalive_timeout` are both `0` (#1238)
 
 ## [0.37.0] - 2026-12-27
 
