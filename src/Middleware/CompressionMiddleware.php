@@ -165,7 +165,12 @@ final readonly class CompressionMiddleware implements MiddlewareInterface
         $this->addVary($response);
 
         $ifNoneMatch = $request->header('if-none-match');
-        if (\is_string($ifNoneMatch) && \in_array('W/' . $etag, array_map(trim(...), explode(',', $ifNoneMatch)), true)) {
+        if (!\is_string($ifNoneMatch)) {
+            return;
+        }
+
+        preg_match_all('~(?:W/)?"[^"]*"|[^,\s]+~', $ifNoneMatch, $matches);
+        if (\in_array('W/' . $etag, $matches[0], true)) {
             $this->weakenEtag($response);
         }
     }
