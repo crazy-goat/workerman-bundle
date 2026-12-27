@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Fixtures;
 
+use CrazyGoat\WorkermanBundle\Event\WorkerStoppingEvent;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use CrazyGoat\WorkermanBundle\WorkermanBundle;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -17,7 +19,7 @@ use Symfony\Component\HttpKernel\Kernel;
 use Symfony\Component\Routing\Loader\Configurator\RoutingConfigurator;
 use Workerman\Worker;
 
-final class WorkerDrainKernel extends Kernel
+final class WorkerDrainKernel extends Kernel implements EventSubscriberInterface
 {
     use MicroKernelTrait;
 
@@ -26,6 +28,35 @@ final class WorkerDrainKernel extends Kernel
     public function __construct(private readonly string $runtimeDir)
     {
         parent::__construct('test', false);
+    }
+
+    public static function getSubscribedEvents(): array
+    {
+        return [WorkerStoppingEvent::class => 'onWorkerStopping'];
+    }
+
+    public function onWorkerStopping(): void
+    {
+        $this->record('stopping');
+    }
+
+    public function shutdown(): void
+    {
+        if ($this->booted) {
+            $this->record('shutdown');
+        }
+        parent::shutdown();
+    }
+
+    protected function initializeContainer(): void
+    {
+        parent::initializeContainer();
+        $this->record('boot');
+    }
+
+    private function record(string $event): void
+    {
+        \file_put_contents($this->runtimeDir . '/lifecycle', \sprintf("%s %d\n", $event, \getmypid()), \FILE_APPEND);
     }
 
     public function registerBundles(): iterable
@@ -50,6 +81,8 @@ final class WorkerDrainKernel extends Kernel
 
     public function pid(): Response
     {
+        $this->record('request');
+
         return new Response((string) \getmypid());
     }
 

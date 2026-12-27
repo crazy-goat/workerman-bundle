@@ -38,6 +38,16 @@ Now the worker finishes them, for at most `stop_timeout` (default 2 seconds).
 
 See [a plain stop or reload](docs/deployment.md#a-plain-stop-or-reload).
 
+### `WorkerStoppingEvent` comes after the last request
+
+Before, a worker sent `WorkerStoppingEvent` and shut the kernel down when the stop started.
+A request that came later booted the kernel again, and the worker did not shut that kernel down.
+Now both happen after the last request of the stop, also at a graceful stop or reload.
+With nothing to finish, they happen at once.
+
+A listener that must act when the stop starts does not get this moment.
+When the worker finishes requests until the limit, the listeners have about 0.5 seconds.
+
 ### The server ends its side first before it closes a connection
 
 After each response with `Connection: close`, and after a health check, the server now ends its side of the connection.

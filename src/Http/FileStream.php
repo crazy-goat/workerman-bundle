@@ -78,7 +78,14 @@ final class FileStream
     private static function closeWhenSent(TcpConnection $connection): void
     {
         $connection->pauseRecv();
-        $connection->onBufferDrain = self::closeInStages(...);
+        $previous = $connection->onBufferDrain;
+        $connection->onBufferDrain = static function (TcpConnection $connection) use ($previous): void {
+            $connection->onBufferDrain = $previous;
+            if (\is_callable($previous)) {
+                $previous($connection);
+            }
+            self::closeInStages($connection);
+        };
     }
 
     private static function isSending(TcpConnection $connection): bool

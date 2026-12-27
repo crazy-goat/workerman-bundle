@@ -94,7 +94,7 @@ For up to 1 second it then reads and discards what the client still sends.
 So input that the server did not read does not reset the connection.
 The connection closes at once when the client closes its side.
 The timeouts still close a connection when the client does not read.
-The `503` of [`max_execution_time`](configuration.md#max-execution-time) is an exception: the worker exits after it.
+An HTTP/1.0 response that fails after a part of it was sent closes at once: a clean end would look like a complete response.
 
 A timer looks at all connections.
 It runs every quarter of the shortest timeout that is not `0`, but not more than once per second.

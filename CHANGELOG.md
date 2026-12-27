@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: a plain `stop` or `reload` and a reload strategy no longer cut a running file download. The worker finishes it, for at most `stop_timeout`. A request that ends too late for `max_execution_time`, and pipelined input above `max_package_size`, no longer cut it either. See [UPGRADE.md](UPGRADE.md#a-plain-stop-or-reload-finishes-what-already-arrived) (#1345)
 - A plain `stop` or `reload` answers a request that already arrived but that the worker has not read, also without `reuse_port` (#1358)
 - **Breaking**: a response with `Connection: close` and a health check no longer reset the connection when input is unread. Over TLS the server sends `close_notify`. See [UPGRADE.md](UPGRADE.md#the-server-ends-its-side-first-before-it-closes-a-connection) (#1344)
+- **Breaking**: `WorkerStoppingEvent`, the kernel shutdown and the span flush now happen after the last request of a stop or reload, so no request boots the kernel again. See [UPGRADE.md](UPGRADE.md#workerstoppingevent-comes-after-the-last-request) (#1345)
 - A worker with the `select` event loop no longer misses a stop or reload signal until its next timer or network event. It wakes once a second (#1360)
 
 ## [0.37.0] - 2026-12-27

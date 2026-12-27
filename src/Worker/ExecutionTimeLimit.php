@@ -151,7 +151,7 @@ final class ExecutionTimeLimit
         try {
             $this->log($request, $worker, $this->trace(\array_slice(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, self::TRACE_DEPTH + 2), 1)));
             $this->answer($connection, $request);
-            $this->flush($worker);
+            $this->flush($worker, $connection);
             OutputCapture::report();
         } finally {
             ProcessTerminator::terminate(0);
@@ -195,10 +195,11 @@ final class ExecutionTimeLimit
             $request->method() === 'HEAD' ? '' : 'Service Unavailable',
         );
         $response->withProtocolVersion($request->protocolVersion());
-        $connection->close($response);
+        $connection->send($response);
+        FileStream::closeInStages($connection);
     }
 
-    private function flush(Worker $worker): void
+    private function flush(Worker $worker, TcpConnection $answered): void
     {
         $deadline = microtime(true) + self::FLUSH_SECONDS;
         do {
@@ -208,6 +209,10 @@ final class ExecutionTimeLimit
                     $connection->baseWrite();
                     $pending = true;
                 }
+            }
+            if ($answered->getStatus() === TcpConnection::STATUS_ENDING) {
+                $answered->baseRead($answered->getSocket());
+                $pending = true;
             }
             if ($pending) {
                 usleep(10_000);

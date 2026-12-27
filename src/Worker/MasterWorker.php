@@ -21,6 +21,8 @@ class MasterWorker extends Worker
 
     private const SIGNAL_CHECK_SECONDS = 1.0;
 
+    private const FOREGROUND_SIGINT_DELAY = 1;
+
     /** @internal */
     public ?bool $hardExit = null;
 
@@ -146,6 +148,8 @@ class MasterWorker extends Worker
             return;
         }
 
+        self::limitTheDrain($signal);
+
         $gracefulTerm = $signal === \SIGTERM && self::$gracefulSigterm;
         if (($signal !== \SIGQUIT && !$gracefulTerm) || self::$masterPid !== \posix_getpid()) {
             parent::signalHandler($signal, ...$args);
@@ -169,6 +173,7 @@ class MasterWorker extends Worker
                 return;
             }
 
+            WorkerDrain::endBeforeKill(self::$gracefulStopTimeout);
             Handover::drain(self::$workers);
             self::$gracefulStop = true;
             self::stopAll();
@@ -451,7 +456,26 @@ class MasterWorker extends Worker
 
     private static function isRepeatedStop(int $signal): bool
     {
-        return \in_array($signal, [\SIGINT, \SIGTERM, \SIGHUP, \SIGTSTP], true) && WorkerDrain::isFinishing();
+        return self::isFastStop($signal) && WorkerDrain::isFinishing();
+    }
+
+    private static function isFastStop(int $signal): bool
+    {
+        return \in_array($signal, [\SIGINT, \SIGTERM, \SIGHUP, \SIGTSTP], true);
+    }
+
+    private static function limitTheDrain(int $signal): void
+    {
+        if (self::$masterPid === \posix_getpid()) {
+            return;
+        }
+
+        if ($signal === \SIGQUIT) {
+            WorkerDrain::endBeforeKill(self::$gracefulStopTimeout);
+        } elseif (self::isFastStop($signal)) {
+            $signalledLate = $signal === \SIGINT && !self::$daemonize ? self::FOREGROUND_SIGINT_DELAY : 0;
+            WorkerDrain::endBeforeKill(self::$stopTimeout - $signalledLate);
+        }
     }
 
     private static function refusesReload(int $signal): bool

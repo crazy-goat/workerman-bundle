@@ -384,6 +384,16 @@ final class WorkerDrainE2ETest extends TestCase
         self::assertSame(2, @\fwrite($client, "\r\n"), 'The server reset the connection');
     }
 
+    public function testThe503OfMaxExecutionTimeWithUnreadInputIsNotAReset(): void
+    {
+        $this->start(maxExecutionTime: 1);
+        $client = $this->connect();
+        \fwrite($client, "GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n" . \str_repeat("\r\n", 200_000));
+
+        self::assertStringContainsString('503 Service Unavailable', $this->readToEnd($client));
+        self::assertSame(2, @\fwrite($client, "\r\n"), 'The server reset the connection');
+    }
+
     #[TestWith(['/stream'])]
     #[TestWith(['/pid'])]
     public function testACloseOverTlsEndsTheTlsSession(string $path): void
@@ -419,6 +429,114 @@ final class WorkerDrainE2ETest extends TestCase
 
         self::assertTrue(Wait::until(static fn(): bool => !\posix_kill($old, 0), self::END_WITHIN), 'The worker still runs');
         self::assertLessThan(4, \microtime(true) - $start);
+    }
+
+    #[TestWith([\SIGINT])]
+    #[TestWith([\SIGUSR1])]
+    #[TestWith([\SIGQUIT])]
+    #[TestWith([\SIGUSR2])]
+    #[TestWith([\SIGQUIT, \SIGINT])]
+    public function testTheKernelShutsDownAfterTheLastRequestOfTheDrain(int $signal, int $second = 0): void
+    {
+        $this->start();
+        $queued = $this->keptAlive();
+        $slow = $this->connect();
+        $this->request($slow, '/slow');
+        $this->waitForRunningRequest();
+        $this->request($queued, '/pid');
+
+        $old = $this->signalWorker($signal);
+        if ($second !== 0) {
+            \posix_kill($old, $second);
+        }
+        \touch($this->dir . '/release');
+
+        $this->readResponse($slow);
+        $this->readResponse($queued);
+        $this->assertStoppedOnce($old, ['boot', 'request', 'request', 'stopping', 'shutdown']);
+    }
+
+    public function testTheKernelShutsDownOnceWhenTheDrainReachesItsLimit(): void
+    {
+        $this->start(stopTimeout: 2);
+        $this->keptAlive();
+        [$download] = $this->startDownload();
+
+        $old = $this->signalWorker(\SIGUSR1);
+
+        $this->assertStoppedOnce($old, ['boot', 'request', 'stopping', 'shutdown']);
+        \fclose($download);
+    }
+
+    public function testTheKernelShutsDownOnceWhenThereIsNothingToDrain(): void
+    {
+        $this->start();
+        $this->keptAlive();
+
+        $old = $this->signalWorker(\SIGUSR1);
+
+        $this->assertStoppedOnce($old, ['boot', 'request', 'stopping', 'shutdown']);
+    }
+
+    public function testAForegroundStopEndsTheWorkerBeforeTheMasterKillsIt(): void
+    {
+        $this->start(stopTimeout: 3);
+        $this->keptAlive();
+        $old = $this->workerPid;
+        [$download] = $this->startDownload();
+
+        $this->command('stop');
+
+        $this->assertStoppedOnce($old, ['boot', 'request', 'stopping', 'shutdown']);
+        $this->assertNoKill();
+        \fclose($download);
+    }
+
+    #[TestWith(['http'])]
+    #[TestWith(['https'])]
+    public function testASilentQueuedConnectionDoesNotHoldTheWorker(string $scheme): void
+    {
+        if (\PHP_OS_FAMILY !== 'Linux') {
+            self::markTestSkipped('Only Linux gives each worker its own listen queue.');
+        }
+
+        if ($scheme === 'https') {
+            TlsTestCertificates::create($this->dir, 'secret');
+        }
+        $this->start(reusePort: true, scheme: $scheme);
+        $slow = $this->connect();
+        if ($scheme === 'https') {
+            self::assertTrue(\stream_socket_enable_crypto($slow, true, \STREAM_CRYPTO_METHOD_TLS_CLIENT));
+        }
+        $this->request($slow, '/slow');
+        $this->waitForRunningRequest();
+        $silent = $this->connect();
+
+        $this->command('reload');
+        self::assertTrue(Wait::until(fn(): bool => \str_contains($this->log(), 'reloading'), self::END_WITHIN));
+        $start = \microtime(true);
+        \touch($this->dir . '/release');
+        $old = $this->pidIn($this->readResponse($slow));
+
+        self::assertTrue(Wait::until(static fn(): bool => !\posix_kill($old, 0), self::END_WITHIN));
+        self::assertLessThan(5, \microtime(true) - $start);
+        \fclose($silent);
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    private function assertStoppedOnce(int $pid, array $expected): void
+    {
+        self::assertTrue(Wait::until(static fn(): bool => !\posix_kill($pid, 0), self::END_WITHIN), 'The worker still runs');
+        $events = [];
+        foreach (\file($this->dir . '/lifecycle', \FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+            [$event, $of] = \explode(' ', $line);
+            if ((int) $of === $pid) {
+                $events[] = $event;
+            }
+        }
+        self::assertSame($expected, $events);
     }
 
     private function signalWorker(int $signal): int
