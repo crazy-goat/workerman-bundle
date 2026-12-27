@@ -105,8 +105,8 @@ final class UnixSocketWorker extends MasterWorker
             }
 
             $this->bind($autoAccept);
-            $this->boundFile = $this->identify($this->path);
             $this->applyPermissions();
+            $this->boundFile = $this->identify($this->path);
         });
     }
 

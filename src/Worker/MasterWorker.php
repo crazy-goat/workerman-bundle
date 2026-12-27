@@ -109,8 +109,9 @@ class MasterWorker extends Worker
             self::$startFailure = $msg;
         }
 
-        $written = self::onFile(static::$logFile, static function () use ($msg, $decorated): bool {
-            WorkerLogFile::write(static::$logFile, static function () use ($msg, $decorated): void {
+        $write = WorkerLogFile::write(...);
+        $written = self::onFile(static::$logFile, static function () use ($msg, $decorated, $write): bool {
+            $write(static::$logFile, static function () use ($msg, $decorated): void {
                 parent::log($msg, $decorated);
             });
 
