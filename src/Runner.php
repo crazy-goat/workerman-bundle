@@ -28,7 +28,6 @@ use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
 use CrazyGoat\WorkermanBundle\Worker\RootFile;
 use CrazyGoat\WorkermanBundle\Worker\SchedulerWorker;
 use CrazyGoat\WorkermanBundle\Worker\ServerWorker;
-use CrazyGoat\WorkermanBundle\Worker\SocketContext;
 use CrazyGoat\WorkermanBundle\Worker\StartReport;
 use CrazyGoat\WorkermanBundle\Worker\SupervisorWorker;
 use CrazyGoat\WorkermanBundle\Worker\WorkerAccount;
@@ -80,11 +79,15 @@ readonly class Runner implements RunnerInterface
         $schedulerConfig = $configLoader->getSchedulerConfig();
         $processConfig = $configLoader->getProcessConfig();
 
-        $refusal = StartCheck::refusal($config);
+        $refusal = StartCheck::refusal($config, $this->kernelFactory->getProjectDir());
         if ($refusal !== null) {
             \fwrite(\STDERR, $refusal . "\n");
 
             return 1;
+        }
+
+        if (MasterWorker::controlsRunningServer()) {
+            return $this->runControlCommand($config);
         }
 
         if ($this->isStartOrRestart()) {
@@ -96,6 +99,7 @@ readonly class Runner implements RunnerInterface
         $this->applyEventLoop($config);
         RootFile::configure($config['user'] ?? null, $config['group'] ?? null);
         $this->applyLogFileMaxSize($config['log_file_max_size'] ?? null);
+        $this->applyMaxSendBufferSize($config['max_send_buffer_size'] ?? null);
         $this->applyWorkermanConfig($config);
         if ($this->isStartOrRestart()) {
             RootFile::assertUsable(Worker::$pidFile, Worker::$logFile, Worker::$stdoutFile);
@@ -120,6 +124,32 @@ readonly class Runner implements RunnerInterface
     }
 
     /**
+     * @param mixed[] $config
+     */
+    private function runControlCommand(#[\SensitiveParameter] array $config): int
+    {
+        RootFile::configure($config['user'] ?? null, $config['group'] ?? null);
+        $this->applyLogFileMaxSize($config['log_file_max_size'] ?? null);
+        $this->applyWorkermanConfig($config);
+        $this->runWorkers();
+
+        return 0;
+    }
+
+    /**
+     * @internal
+     * @param mixed[] $config
+     * @throws InvalidStaticRootException
+     * @throws InvalidMessengerConfigException
+     */
+    public function assertStartable(#[\SensitiveParameter] array $config): void
+    {
+        $this->messengerConsumers($config);
+        $this->checkStaticRoots($config);
+        $this->checkXSendfileRoots($config);
+    }
+
+    /**
      * @internal
      * @throws CacheWarmupException
      */
@@ -127,11 +157,15 @@ readonly class Runner implements RunnerInterface
     {
         $configLoader = $this->createConfigLoader();
 
-        $this->warmUpCache($configLoader, $this->kernelFactory->isDebug() && $this->isStartOrRestart());
+        try {
+            $this->warmUpCache($configLoader, $this->kernelFactory->isDebug() && $this->isStartOrRestart());
 
-        if ($configLoader->hasTrackedEnvChanged()) {
-            $this->rewarmCacheAfterEnvDrift($configLoader);
-            $configLoader = $this->createConfigLoader();
+            if ($configLoader->hasTrackedEnvChanged()) {
+                $this->rewarmCacheAfterEnvDrift($configLoader);
+                $configLoader = $this->createConfigLoader();
+            }
+        } catch (CacheWarmupException $e) {
+            StartCheck::assertCachedConfigIsEnough($e, $configLoader);
         }
 
         return $configLoader;
@@ -528,7 +562,6 @@ readonly class Runner implements RunnerInterface
         }
 
         TcpConnection::$defaultMaxPackageSize = $maxPackageSize;
-        $this->applyMaxSendBufferSize($config['max_send_buffer_size'] ?? null);
         Worker::$pidFile = $pidFile;
         Worker::$logFile = $logFile;
         Worker::$stdoutFile = $stdoutFile;
@@ -543,19 +576,7 @@ readonly class Runner implements RunnerInterface
 
     private function applyMaxSendBufferSize(mixed $size): void
     {
-        if ($size === null) {
-            return;
-        }
-
-        if (!\is_int($size) || $size < SocketContext::MIN_SEND_BUFFER_SIZE) {
-            throw new \InvalidArgumentException(\sprintf(
-                'The "max_send_buffer_size" option must be an integer of at least %d bytes or null, got %s.',
-                SocketContext::MIN_SEND_BUFFER_SIZE,
-                \var_export($size, true),
-            ));
-        }
-
-        TcpConnection::$defaultMaxSendBufferSize = $size;
+        StartCheck::applyMaxSendBufferSize($size);
     }
 
     private function warnAboutGrpcExtension(): void

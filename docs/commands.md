@@ -117,7 +117,12 @@ Write an IPv6 address in brackets, for example `--listen=http://[::1]:9000`.
 
 The command checks these values before `restart` stops the old server.
 If a check fails, the command prints one error and the old server continues.
-A `restart` without these options also checks the [TLS files and `ssl_options`](security.md#more-tls-options) of every `https://` server before it stops the old server.
+A `restart` without these options also checks the new configuration before it stops the old server.
+It warms up the config cache. Then it checks these items:
+
+* The middlewares, the static files roots and the `x_sendfile` roots.
+* The [TLS files and `ssl_options`](security.md#more-tls-options) of every `https://` server.
+* The socket options and the path of a Unix socket.
 
 The command does not check if the port is free or if the host name resolves.
 If one of these fails, `restart` has already stopped the old server.
@@ -174,6 +179,9 @@ Use `bin/console` if you need the code of these commands.
 
 ### stop, restart and reload
 
+`reload` only sends a signal. The server cancels a reload when a static files root is missing.
+Then it writes the reason to `log_file`.
+
 `stop`, `restart` and `reload` send a signal to the master process.
 The command looks for the master process in the `pid_file`.
 If no server runs, `stop`, `reload`, `status` and `connections` print an error and exit with a failure code.
@@ -190,6 +198,13 @@ With `-g`, it is the `graceful_stop_timeout` setting plus 3 seconds.
 With the defaults, this is 5 seconds, or 33 seconds with `-g`.
 If the master process does not end in time, `stop` and `restart` print an error and exit with a failure code.
 See [Configuration](configuration.md#top-level-keys).
+
+### A wrong value in the configuration
+
+`stop`, `reload`, `status` and `connections` need only the paths of a running server.
+A wrong value from `%env()%` does not stop these commands.
+If the bundle cannot read a value at all, these commands use the values of the config cache.
+`start` and `restart` refuse the wrong value.
 
 ### status
 

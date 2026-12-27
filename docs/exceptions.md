@@ -66,6 +66,7 @@ See [Commands](commands.md) for the commands.
 | `ServerAlreadyRunningException` | You run `start` and the server runs. | Use `restart` or `reload`, or `stop` the server first. |
 | `ServerNotRunningException` | A command needs a running server, for example `stop` or `reload`. The message says why the bundle found no server. | Start the server. If the message says that it cannot verify the master process, stop that process by hand. |
 | `ServerPermissionException` | A server command cannot signal the master process, or cannot read `pid_file`. | Run the command as the user that started the server. |
+| `RestartRefusedException` | `restart` found a problem in the new configuration. The running server was not stopped. | Fix the problem that the message names. |
 | `ServerStopFailedException` | `stop` or `restart` could not stop the server in time. | Look for the processes and the log file. Stop the master process by hand if it hangs. |
 | `ZeroDowntimeRestartException` | `restart --zero-downtime` cannot run or fails. Also `start`, `stop`, `restart` and `reload` while such a restart runs. | Read the message. It says what to change. See [Deployment](deployment.md). |
 | `UnixSocketException` | An `http+unix://` server has a wrong option or cannot use the socket path. | Fix the path, the rights or the option that the message names. See [HTTP server](http-server.md). |
@@ -81,6 +82,7 @@ The bundle catches it, closes the connection and writes a `[WARN]` line to the W
 | `KernelCreationException` | Your application closure does not return a Symfony kernel. | Return a `KernelInterface` object from the closure in your front controller. |
 | `InvalidCacheDirectoryException` | The server cannot create the directory of `pid_file`, `log_file` or `stdout_file`. | Give the user of the server write access, or change the path. |
 | `CacheWarmupException` | The bundle cannot warm up the cache before the start, or it takes too long. | Read the output above the error. Run `cache:warmup` by hand. Raise `WORKERMAN_CACHE_WARMUP_TIMEOUT` if it is slow. |
+| `ConfigurationNotLoadedException` | `start` or `restart` cannot read the configuration, for example because of a wrong `%env()%` value. | Fix the value that the message names. |
 | `InvalidStaticRootException` | At `start` or `restart`, a root directory of static files or of `x_sendfile` is missing or not allowed. | Create the directory or fix the path. Then run `cache:clear`. |
 | `UnusableRuntimePathException` | You start the server as root, and it cannot use a runtime file safely. | See [Root start and runtime files](security.md#root-start-and-runtime-files). |
 

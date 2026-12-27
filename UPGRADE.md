@@ -61,6 +61,12 @@ Before, `bin/console` said that the master process was not alive.
 Through `public/index.php`, `stop`, `reload`, `status` and `connections` could exit with code 0.
 `ServerManager` methods, `isRunning()` also, now throw `ServerPermissionException` in this case.
 
+### `ServerManager::restart()` throws `RestartRefusedException`
+
+Before, a check that refused a restart threw its own exception, for example `InvalidStaticRootException`.
+Now `restart()` throws `RestartRefusedException`, with the first exception as the previous one.
+`InvalidEventLoopException`, `InvalidMiddlewareException` and `\InvalidArgumentException` stay as before.
+
 ---
 
 ## Upgrading to 0.37
@@ -987,12 +993,14 @@ WorkermanExceptionInterface
 │   │   ├── ProxyProtocolException
 │   │   ├── ZeroDowntimeRestartException
 │   │   ├── ServerPermissionException
+│   │   ├── RestartRefusedException
 │   │   └── WorkerStartException
 │   ├── KernelException
 │   │   ├── KernelCreationException
 │   │   ├── InvalidCacheDirectoryException
 │   │   ├── CacheWarmupException
 │   │   ├── InvalidStaticRootException
+│   │   ├── ConfigurationNotLoadedException
 │   │   └── UnusableRuntimePathException
 │   └── UnsupportedListenSchemeException
 ├── SfxExtractionException (extends \RuntimeException)

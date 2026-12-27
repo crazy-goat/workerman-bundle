@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Command;
 
+use CrazyGoat\WorkermanBundle\Exception\ConfigurationNotLoadedException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
+use CrazyGoat\WorkermanBundle\Exception\RestartRefusedException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerPermissionException;
@@ -125,7 +127,7 @@ final class WorkermanCommand extends Command
                 ServerAction::STATUS => $this->handleOutput($io, $this->serverManager->getStatus(), 'No status data available.'),
                 ServerAction::CONNECTIONS => $this->handleOutput($io, $this->serverManager->getConnections(), 'No connection data available.'),
             };
-        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidEventLoopException | InvalidMiddlewareException | ZeroDowntimeRestartException | ServerPermissionException $e) {
+        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidEventLoopException | InvalidMiddlewareException | ZeroDowntimeRestartException | ServerPermissionException | RestartRefusedException | ConfigurationNotLoadedException $e) {
             ($startsWorkers ? $io->getErrorStyle() : $io)->error($e->getMessage());
 
             return Command::FAILURE;
@@ -257,6 +259,7 @@ final class WorkermanCommand extends Command
         $this->serverManager->reload($graceful);
 
         $io->success(\sprintf('Workerman %s signal sent.', $graceful ? 'graceful reload' : 'reload'));
+        $io->text('Check the log file: the server cancels a reload when a static files root is missing.');
 
         return Command::SUCCESS;
     }

@@ -229,6 +229,14 @@ class MasterWorker extends Worker
     /**
      * @internal
      */
+    public static function controlsRunningServer(): bool
+    {
+        return !\in_array(self::commandWord(), ['', 'start', 'restart'], true);
+    }
+
+    /**
+     * @internal
+     */
     public static function commandWord(): string
     {
         foreach (static::getArgv() as $value) {

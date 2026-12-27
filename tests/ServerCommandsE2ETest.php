@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\Util\Wait;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 /**
  * @see https://github.com/crazy-goat/workerman-bundle/issues/1283
+ * @see https://github.com/crazy-goat/workerman-bundle/issues/1286
+ * @see https://github.com/crazy-goat/workerman-bundle/issues/1317
+ * @see https://github.com/crazy-goat/workerman-bundle/issues/1244
  */
 #[Group('e2e')]
 final class ServerCommandsE2ETest extends TestCase
@@ -89,12 +93,122 @@ final class ServerCommandsE2ETest extends TestCase
         self::assertSame($fingerprint, \file_get_contents($this->dir . '/workerman.pid.fingerprint'));
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function wrongEnvValues(): iterable
+    {
+        yield 'out of range, console' => ['0', self::CONSOLE];
+        yield 'out of range, front controller' => ['0', self::APP];
+        yield 'not a number, console' => ['abc', self::CONSOLE];
+        yield 'not a number, front controller' => ['abc', self::APP];
+    }
+
+    #[DataProvider('wrongEnvValues')]
+    public function testAWrongEnvValueDoesNotBlockTheCommandsOfARunningServer(string $value, string $script): void
+    {
+        $this->env['WMB_START_BACKLOG'] = '100';
+        $this->startDaemon();
+        $first = $this->request();
+        $this->env['WMB_START_BACKLOG'] = $value;
+        $prefix = $script === self::CONSOLE ? ['workerman:server'] : [];
+
+        foreach (['status', 'connections', 'reload'] as $action) {
+            [$code, $output, $errors] = $this->runScript($script, [...$prefix, $action]);
+
+            self::assertSame(0, $code, $action . $output . $errors);
+        }
+
+        foreach ([['restart', '-d'], ['start', '-d']] as $arguments) {
+            [$code, $output, $errors] = $this->runScript($script, [...$prefix, ...$arguments]);
+
+            self::assertNotSame(0, $code, $output . $errors);
+            self::assertMatchesRegularExpression($value === '0' && $arguments[0] === 'start' ? '/already running|backlog/i' : '/backlog/i', $output . $errors);
+        }
+        self::assertTrue(Wait::until(fn(): bool => !\in_array($this->request(), [null, $first], true), 10), $this->log());
+
+        [$code, $output, $errors] = $this->runScript($script, [...$prefix, 'stop']);
+
+        self::assertSame(0, $code, $output . $errors);
+        $this->assertNoServerProcess();
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     */
+    public static function restartCommands(): iterable
+    {
+        yield 'console' => [self::CONSOLE, ['workerman:server', 'restart', '-d']];
+        yield 'front controller' => [self::APP, ['restart', '-d']];
+    }
+
+    /**
+     * @param list<string> $arguments
+     */
+    #[DataProvider('restartCommands')]
+    public function testARestartWithAMissingStaticRootKeepsTheRunningServer(string $script, array $arguments): void
+    {
+        \mkdir($this->dir . '/public');
+        $this->env['WMB_START_ROOT'] = $this->dir . '/public';
+        $this->startDaemon();
+        $master = \file_get_contents($this->dir . '/workerman.pid');
+        \rmdir($this->dir . '/public');
+
+        [$code, $output, $errors] = $this->runScript($script, $arguments);
+
+        self::assertNotSame(0, $code, $output . $errors);
+        self::assertStringContainsString('static files', (string) \preg_replace('/\s+/', ' ', $output . $errors));
+        self::assertSame($master, \file_get_contents($this->dir . '/workerman.pid'));
+        self::assertNotNull($this->request());
+
+        [$code, $output] = $this->runScript(self::CONSOLE, ['workerman:server', 'reload']);
+
+        self::assertSame(0, $code);
+        self::assertStringContainsString('Check the log file', $output);
+    }
+
+    /**
+     * @param list<string> $arguments
+     */
+    #[DataProvider('restartCommands')]
+    public function testARestartWithAnUnusableUnixSocketKeepsTheRunningServer(string $script, array $arguments): void
+    {
+        $this->env['WMB_START_LISTEN'] = 'http+unix://' . $this->dir . '/app.sock';
+        [$code, $output, $errors] = $this->runScript(self::APP, ['start', '-d']);
+        self::assertSame(0, $code, $output . $errors);
+        $master = \file_get_contents($this->dir . '/workerman.pid');
+        $this->env['WMB_START_LISTEN'] = 'http+unix://' . $this->dir . '/missing/app.sock';
+
+        [$code, $output, $errors] = $this->runScript($script, $arguments);
+
+        self::assertSame(1, $code, $output . $errors);
+        self::assertStringContainsString('does not exist', (string) \preg_replace('/\s+/', ' ', $errors));
+        self::assertSame($master, \file_get_contents($this->dir . '/workerman.pid'));
+        self::assertTrue(\posix_kill((int) $master, 0));
+    }
+
     private function startDaemon(): void
     {
         [$code, $output, $errors] = $this->runScript(self::CONSOLE, ['workerman:server', 'start', '-d']);
 
         self::assertSame(0, $code, $output . $errors);
         self::assertTrue(Wait::until(fn(): bool => $this->request() !== null, 10), $output . $errors);
+    }
+
+    private function log(): string
+    {
+        return (string) @\file_get_contents($this->dir . '/workerman.log');
+    }
+
+    private function assertNoServerProcess(): void
+    {
+        self::assertTrue(Wait::until(function (): bool {
+            $processes = [];
+            \exec('ps -A -ww -o command=', $processes);
+
+            return !\str_contains(\implode("\n", $processes), ':' . $this->port);
+        }, 10), 'A worker process still runs');
+        self::assertFileDoesNotExist($this->dir . '/workerman.pid');
     }
 
     private function request(): ?string

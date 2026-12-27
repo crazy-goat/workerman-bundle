@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking**: `php public/index.php restart -d --zero-downtime` no longer does a normal restart. It refuses the option and names the console command. See [UPGRADE.md](UPGRADE.md#the-front-controller-refuses-restart--d---zero-downtime) (#1355)
 - **Breaking**: a server command of a user who cannot signal the master now says that the permission is missing, not that the server is not alive. See [UPGRADE.md](UPGRADE.md#a-command-of-another-user-says-that-the-permission-is-missing) (#1317)
+- **Breaking**: `restart` now checks the static files roots, the sockets and the server options before it stops the old server. `reload` tells you to check the log file. See [UPGRADE.md](UPGRADE.md#servermanagerrestart-throws-restartrefusedexception) (#1244)
+- A wrong value from `%env()%` no longer stops `stop`, `status`, `connections` and `reload` of a running server (#1286)
 - No `.fingerprint` file stays after a refused start, or after `stop` through `public/index.php` (#1283)
 - **Breaking**: a scheduler or a supervised process that cannot boot the application now waits longer before each new try, also with `restart.delay: 0`. With `restart.delay` above `0`, the delay applies to the scheduler too. See [UPGRADE.md](UPGRADE.md#a-scheduler-or-a-process-that-cannot-boot-waits-before-the-next-start) (#1354) (#1303)
 - A cron or date task no longer runs two times when its timer fires a little early (#1302)

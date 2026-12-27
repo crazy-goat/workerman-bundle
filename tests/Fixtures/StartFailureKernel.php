@@ -55,6 +55,13 @@ final class StartFailureKernel extends Kernel
         if ((bool) getenv('WMB_START_BACKGROUND')) {
             $container->services()->set(StartFailureBackground::class)->args([$this->runtimeDir])->autoconfigure();
         }
+        $options = [];
+        if (getenv('WMB_START_BACKLOG') !== false) {
+            $options['socket'] = ['backlog' => '%env(int:WMB_START_BACKLOG)%'];
+        }
+        if (getenv('WMB_START_ROOT') !== false) {
+            $options += ['serve_files' => true, 'root_dir' => getenv('WMB_START_ROOT')];
+        }
         $container->extension('workerman', [
             'pid_file' => $this->runtimeDir . '/workerman.pid',
             'log_file' => $this->runtimeDir . '/workerman.log',
@@ -68,7 +75,7 @@ final class StartFailureKernel extends Kernel
                     'middlewares' => [StartFailureMiddleware::class],
                     'local_cert' => getenv('WMB_START_CERT') ?: null,
                     'local_pk' => getenv('WMB_START_KEY') ?: null,
-                ],
+                ] + $options,
             ],
         ]);
     }

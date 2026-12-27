@@ -20,6 +20,16 @@ final readonly class ConnectionLimit
 
     public static function fromConfig(Worker $worker, mixed $max, string $serverName): ?self
     {
+        $max = self::maxFromConfig($max, $serverName);
+
+        return $max === null ? null : new self($worker, $max);
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     */
+    public static function maxFromConfig(mixed $max, string $serverName): ?int
+    {
         if ($max === null) {
             return null;
         }
@@ -32,7 +42,7 @@ final readonly class ConnectionLimit
             ));
         }
 
-        return new self($worker, $max);
+        return $max;
     }
 
     public function connectionOpened(): void
