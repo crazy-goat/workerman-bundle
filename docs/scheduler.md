@@ -96,6 +96,7 @@ Notes:
   Use a cron expression for a long plan.
 - A cron expression needs the package `dragonmantank/cron-expression`. Install it with `composer require dragonmantank/cron-expression`. Without it, the text is read as a relative date, and it is most likely not valid.
 - Cron uses the PHP default time zone of the server. Set it with `date.timezone` in `php.ini` or with `date_default_timezone_set()`. An ISO 8601 date and time has its own offset.
+- When daylight saving time ends, the clock shows one hour two times. A cron expression with a time in that hour can then run two times. For example, `30 2 * * *` in `Europe/Warsaw` runs at 02:30 summer time and again at 02:30 winter time. Use the time zone `UTC` when a task must run one time.
 
 ## A timer that fires early
 
