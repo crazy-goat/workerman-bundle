@@ -7,7 +7,6 @@ namespace CrazyGoat\WorkermanBundle\Command;
 use CrazyGoat\WorkermanBundle\Exception\ConfigurationNotLoadedException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
-use CrazyGoat\WorkermanBundle\Exception\RestartRefusedException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerPermissionException;
@@ -127,12 +126,12 @@ final class WorkermanCommand extends Command
                 ServerAction::STATUS => $this->handleOutput($io, $this->serverManager->getStatus(), 'No status data available.'),
                 ServerAction::CONNECTIONS => $this->handleOutput($io, $this->serverManager->getConnections(), 'No connection data available.'),
             };
-        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidEventLoopException | InvalidMiddlewareException | ZeroDowntimeRestartException | ServerPermissionException | RestartRefusedException | ConfigurationNotLoadedException $e) {
+        } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidEventLoopException | InvalidMiddlewareException | ZeroDowntimeRestartException | ServerPermissionException | ConfigurationNotLoadedException $e) {
             ($startsWorkers ? $io->getErrorStyle() : $io)->error($e->getMessage());
 
             return Command::FAILURE;
         } catch (InvalidConfigurationException | WorkermanExceptionInterface | \InvalidArgumentException $e) {
-            if (!$overrides instanceof RunOverrides) {
+            if (!$overrides instanceof RunOverrides && !$startsWorkers) {
                 throw $e;
             }
 
@@ -257,9 +256,12 @@ final class WorkermanCommand extends Command
     private function handleReload(SymfonyStyle $io, bool $graceful): int
     {
         $this->serverManager->reload($graceful);
+        $missing = $this->serverManager->missingStaticRoot();
+        if ($missing !== null) {
+            $io->warning(\sprintf('The static files root "%s" does not exist, so the server can cancel this reload. See the log file.', $missing));
+        }
 
         $io->success(\sprintf('Workerman %s signal sent.', $graceful ? 'graceful reload' : 'reload'));
-        $io->text('Check the log file: the server cancels a reload when a static files root is missing.');
 
         return Command::SUCCESS;
     }

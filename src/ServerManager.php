@@ -9,7 +9,6 @@ use CrazyGoat\WorkermanBundle\Exception\CacheWarmupException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
-use CrazyGoat\WorkermanBundle\Exception\RestartRefusedException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerPermissionException;
@@ -28,6 +27,7 @@ use CrazyGoat\WorkermanBundle\Status\StatusReport;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
+use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use CrazyGoat\WorkermanBundle\Worker\RootFile;
 use CrazyGoat\WorkermanBundle\Worker\SslContext;
 use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
@@ -102,6 +102,8 @@ final readonly class ServerManager
      * @throws InvalidRunOverrideException
      * @throws InvalidEventLoopException
      * @throws InvalidMiddlewareException
+     * @throws \InvalidArgumentException
+     * @throws Exception\WorkermanException
      */
     public function restart(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null, ?Application $console = null): int
     {
@@ -126,7 +128,9 @@ final readonly class ServerManager
             } catch (\InvalidArgumentException $e) {
                 throw new \InvalidArgumentException($e->getMessage() . ' The running server was not stopped.', 0, $e);
             } catch (WorkermanExceptionInterface $e) {
-                throw new RestartRefusedException($e->getMessage() . ' The running server was not stopped.', 0, $e);
+                $type = $e::class;
+
+                throw new $type($e->getMessage() . ' The running server was not stopped.', 0, $e);
             }
 
             try {
@@ -275,6 +279,11 @@ final readonly class ServerManager
         }
     }
 
+    public function missingStaticRoot(): ?string
+    {
+        return MasterWorker::firstMissingPath(StaticRoots::fromConfig($this->configLoader->getWorkermanConfig()));
+    }
+
     /**
      * @throws ServerNotRunningException
      */
@@ -391,7 +400,7 @@ final readonly class ServerManager
 
     public function isRunning(): bool
     {
-        $masterPid = $this->getMasterPid();
+        $masterPid = $this->getMasterPid(true);
         $fingerprint = $this->loadMasterFingerprint();
 
         return $this->processInspector->isMasterRunning($masterPid, $fingerprint);
@@ -487,10 +496,10 @@ final readonly class ServerManager
         return ServerNotRunningException::unverifiable($masterPid, $fingerprint instanceof MasterFingerprint);
     }
 
-    private function getMasterPid(): int
+    private function getMasterPid(bool $starts = false): int
     {
         $pidFile = $this->getConfiguredPidFile();
-        $denial = MasterAccess::denial($pidFile);
+        $denial = MasterAccess::denial($pidFile, $starts);
         if ($denial !== null) {
             throw new ServerPermissionException($denial);
         }

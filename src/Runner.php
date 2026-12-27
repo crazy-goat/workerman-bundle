@@ -661,10 +661,6 @@ readonly class Runner implements RunnerInterface
         if (!$this->isSectionEnabled($config, 'processes', $processConfig !== [])) {
             $processConfig = [];
         }
-        if ($this->isStartOrRestart()) {
-            RestartBackoff::reset($runtimeDir);
-            SchedulerWorker::forgetImmediateRuns($runtimeDir);
-        }
         $this->prepareSchedulerDirectory($config, $schedulerConfig, $runtimeDir);
         $restartConfig = $config['restart'] ?? [];
         assert(is_array($restartConfig));

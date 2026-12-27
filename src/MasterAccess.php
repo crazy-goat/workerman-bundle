@@ -16,7 +16,7 @@ final class MasterAccess
     /**
      * @param (\Closure(int): (string|null))|null $title
      */
-    public static function denial(string $pidFile, ?\Closure $title = null): ?string
+    public static function denial(string $pidFile, bool $starts = false, ?\Closure $title = null): ?string
     {
         if ($pidFile === '') {
             return null;
@@ -27,21 +27,23 @@ final class MasterAccess
         }
 
         $pid = (int) @\file_get_contents($pidFile);
-        if ($pid <= 0 || \posix_kill($pid, 0) || \posix_get_last_error() !== self::EPERM || !self::canBeMaster(($title ?? self::title(...))($pid))) {
+        if ($pid <= 0 || \posix_kill($pid, 0) || \posix_get_last_error() !== self::EPERM) {
             return null;
         }
 
-        return \sprintf('Permission denied to signal the master process %d. Run the command as the user that started the server.', $pid);
+        $command = ($title ?? self::title(...))($pid);
+        if ($command === null) {
+            return $starts ? null : \sprintf('Permission denied: the process %d from the pid file belongs to another user. Run the command as the user that started the server.', $pid);
+        }
+
+        return \str_contains($command, 'WorkerMan: master process')
+            ? \sprintf('Permission denied to signal the master process %d. Run the command as the user that started the server.', $pid)
+            : null;
     }
 
     private static function title(int $pid): ?string
     {
         return \PHP_OS_FAMILY === 'Linux' ? ProcFileReader::read("/proc/{$pid}/cmdline") : null;
-    }
-
-    private static function canBeMaster(?string $title): bool
-    {
-        return $title === null || \str_contains($title, 'WorkerMan: master process');
     }
 
     private static function isHidden(string $path): bool

@@ -93,6 +93,89 @@ final class ServerCommandsE2ETest extends TestCase
         self::assertSame($fingerprint, \file_get_contents($this->dir . '/workerman.pid.fingerprint'));
     }
 
+    public function testAStalePidFileWithTheProcessOfAnotherUserDoesNotBlockAStart(): void
+    {
+        if (\posix_geteuid() === 0) {
+            self::markTestSkipped('root can signal the process 1.');
+        }
+
+        foreach (['start', 'restart'] as $action) {
+            \file_put_contents($this->dir . '/workerman.pid', '1');
+
+            [$code, $output, $errors] = $this->runScript(self::APP, [$action, '-d']);
+
+            self::assertSame(0, $code, $output . $errors);
+            self::assertTrue(Wait::until(fn(): bool => $this->request() !== null, 10), $this->log());
+            self::assertSame(0, $this->runScript(self::APP, ['stop'])[0]);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     */
+    public static function refusedCommands(): iterable
+    {
+        yield 'zero downtime through the front controller' => [self::APP, ['restart', '-d', '--zero-downtime']];
+        yield 'second start through the front controller' => [self::APP, ['start', '-d']];
+        yield 'second start through the console' => [self::CONSOLE, ['workerman:server', 'start', '-d']];
+    }
+
+    /**
+     * @param list<string> $arguments
+     */
+    #[DataProvider('refusedCommands')]
+    public function testARefusedCommandKeepsTheStateOfTheRunningServer(string $script, array $arguments): void
+    {
+        $this->startDaemon();
+        $states = $this->writeStateOfTheRunningServer();
+
+        [$code, $output, $errors] = $this->runScript($script, $arguments);
+
+        self::assertSame(1, $code, $output . $errors);
+        foreach ($states as $state) {
+            self::assertFileExists($state);
+        }
+    }
+
+    public function testARestartForgetsTheStateOfTheOldServer(): void
+    {
+        $this->startDaemon();
+        $states = $this->writeStateOfTheRunningServer();
+
+        self::assertSame(0, $this->runScript(self::APP, ['restart', '-d'])[0]);
+
+        foreach ($states as $state) {
+            self::assertFileDoesNotExist($state);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string}>
+     */
+    public static function refusedChecks(): iterable
+    {
+        yield 'server option' => [['WMB_START_BACKLOG' => '0'], 'socket.backlog'];
+        yield 'static root' => [['WMB_START_ROOT' => '/does/not/exist'], 'static files'];
+    }
+
+    /**
+     * @param array<string, string> $env
+     */
+    #[DataProvider('refusedChecks')]
+    public function testARefusedCheckGivesOneLineAndExitCodeOne(array $env, string $reason): void
+    {
+        $this->env += $env;
+
+        foreach (['start', 'restart'] as $action) {
+            [$code, $output, $errors] = $this->runScript(self::APP, [$action, '-d']);
+
+            self::assertSame(1, $code, $output . $errors);
+            self::assertStringContainsString($reason, $errors);
+            self::assertCount(1, \explode("\n", \trim($errors)), $errors);
+            self::assertStringNotContainsString('trace', $output);
+        }
+    }
+
     /**
      * @return iterable<string, array{string, string}>
      */
@@ -164,7 +247,12 @@ final class ServerCommandsE2ETest extends TestCase
         [$code, $output] = $this->runScript(self::CONSOLE, ['workerman:server', 'reload']);
 
         self::assertSame(0, $code);
-        self::assertStringContainsString('Check the log file', $output);
+        self::assertStringContainsString('can cancel this reload', (string) \preg_replace('/\s+/', ' ', $output));
+
+        \mkdir($this->dir . '/public');
+        [, $output] = $this->runScript(self::CONSOLE, ['workerman:server', 'reload']);
+
+        self::assertStringNotContainsString('cancel', $output);
     }
 
     /**
@@ -185,6 +273,22 @@ final class ServerCommandsE2ETest extends TestCase
         self::assertStringContainsString('does not exist', (string) \preg_replace('/\s+/', ' ', $errors));
         self::assertSame($master, \file_get_contents($this->dir . '/workerman.pid'));
         self::assertTrue(\posix_kill((int) $master, 0));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function writeStateOfTheRunningServer(): array
+    {
+        if (!\is_dir($this->dir . '/restart')) {
+            \mkdir($this->dir . '/restart', 0700);
+        }
+        $states = [$this->dir . '/restart/sentinel.state', $this->dir . '/workerman.task.sentinel.immediate'];
+        foreach ($states as $state) {
+            \touch($state);
+        }
+
+        return $states;
     }
 
     private function startDaemon(): void

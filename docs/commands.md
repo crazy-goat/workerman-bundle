@@ -123,6 +123,14 @@ It warms up the config cache. Then it checks these items:
 * The middlewares, the static files roots and the `x_sendfile` roots.
 * The [TLS files and `ssl_options`](security.md#more-tls-options) of every `https://` server.
 * The socket options and the path of a Unix socket.
+* The `user` and `group` options, the event loop, and the other server options.
+
+It cannot check these items, so `restart` stops the old server before it fails on them:
+
+* A port that another program uses, or a host name that does not resolve.
+* A Unix socket on which another server listens.
+* With `bin/console`, a directory of `pid_file`, `log_file` or `stdout_file` that does not exist and that the command cannot create.
+* An error that occurs only when a worker starts.
 
 The command does not check if the port is free or if the host name resolves.
 If one of these fails, `restart` has already stopped the old server.
@@ -148,7 +156,7 @@ The reason goes to STDERR and to `log_file`.
 | Case | Exit code |
 |---|---|
 | The server cannot listen: the port is in use, the host name does not resolve, or the Unix socket is not usable | 1 |
-| A [middleware](middlewares.md#the-check-of-the-middlewares) cannot be created | 1 from `bin/console`, 255 from `public/index.php` |
+| A [middleware](middlewares.md#the-check-of-the-middlewares) cannot be created | 1 |
 | `start` when the server already runs | 1 |
 | `restart` cannot stop the old server | 1 |
 | The command cannot signal the master process, because another user runs it | 1 |
@@ -181,6 +189,7 @@ Use `bin/console` if you need the code of these commands.
 
 `reload` only sends a signal. The server cancels a reload when a static files root is missing.
 Then it writes the reason to `log_file`.
+`bin/console` prints a warning when a root of the current configuration is missing.
 
 `stop`, `restart` and `reload` send a signal to the master process.
 The command looks for the master process in the `pid_file`.

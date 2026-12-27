@@ -10,6 +10,8 @@ use CrazyGoat\WorkermanBundle\ConfigLoader;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerStopFailedException;
+use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
+use CrazyGoat\WorkermanBundle\Exception\UnusableRuntimePathException;
 use CrazyGoat\WorkermanBundle\ProcessInspector;
 use CrazyGoat\WorkermanBundle\ServerManager;
 use CrazyGoat\WorkermanBundle\StatusFileReader;
@@ -507,6 +509,40 @@ final class ServerManagerTest extends TestCase
 
         try {
             $this->expectException(ServerStopFailedException::class);
+            $this->manager->restart();
+        } finally {
+            $this->killChildBlocking($pid);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{mixed[], class-string<\Throwable>}>
+     */
+    public static function refusedRestartConfigs(): iterable
+    {
+        $server = ['name' => 'main', 'listen' => 'http+unix:///does/not/exist.sock'];
+
+        yield 'Unix socket' => [['servers' => [$server]], UnixSocketException::class];
+        yield 'log stream' => [['log_file' => 'php://stdout'], UnusableRuntimePathException::class];
+        yield 'send buffer' => [['max_send_buffer_size' => 1], \InvalidArgumentException::class];
+    }
+
+    /**
+     * @param mixed[] $config
+     * @param class-string<\Throwable> $type
+     */
+    #[DataProvider('refusedRestartConfigs')]
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testARefusedRestartKeepsTheExceptionType(array $config, string $type): void
+    {
+        $this->configLoader->setWorkermanConfig(['pid_file' => $this->pidFile] + $config);
+        $pid = $this->forkMasterLikeChild();
+        file_put_contents($this->pidFile, (string) $pid);
+
+        try {
+            $this->expectException($type);
+            $this->expectExceptionMessage('The running server was not stopped.');
             $this->manager->restart();
         } finally {
             $this->killChildBlocking($pid);

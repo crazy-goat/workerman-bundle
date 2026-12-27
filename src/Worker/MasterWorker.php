@@ -561,6 +561,8 @@ class MasterWorker extends Worker
 
     protected static function saveMasterPid(): void
     {
+        self::forgetStateOfTheOldServer();
+
         if (Handover::isSuccessor()) {
             self::announceAsSuccessor();
 
@@ -595,6 +597,14 @@ class MasterWorker extends Worker
         }
 
         self::handoverState()->writeTo($pidFile);
+    }
+
+    private static function forgetStateOfTheOldServer(): void
+    {
+        if (self::$pidFile !== '') {
+            RestartBackoff::reset(\dirname(self::$pidFile));
+            SchedulerWorker::forgetImmediateRuns(\dirname(self::$pidFile));
+        }
     }
 
     private static function announceAsSuccessor(): void

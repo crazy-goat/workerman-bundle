@@ -61,11 +61,16 @@ Before, `bin/console` said that the master process was not alive.
 Through `public/index.php`, `stop`, `reload`, `status` and `connections` could exit with code 0.
 `ServerManager` methods, `isRunning()` also, now throw `ServerPermissionException` in this case.
 
-### `ServerManager::restart()` throws `RestartRefusedException`
+### A refused start through `public/index.php` gives one line and exit code 1
 
-Before, a check that refused a restart threw its own exception, for example `InvalidStaticRootException`.
-Now `restart()` throws `RestartRefusedException`, with the first exception as the previous one.
-`InvalidEventLoopException`, `InvalidMiddlewareException` and `\InvalidArgumentException` stay as before.
+Before, a refused check of `start`, `restart` or a server command threw an exception.
+`public/index.php` then printed a trace and exited with code 255.
+Now it prints the message on one line on STDERR and exits with code 1.
+Change a script that expects code 255.
+
+`ServerManager::restart()` keeps its exception types.
+It now throws them before it stops the old server, with `The running server was not stopped.` at the end of the message.
+A stream path in `log_file` now gives `UnusableRuntimePathException`, which is a `\RuntimeException`.
 
 ### An empty static files root or `/` is refused
 
@@ -1007,7 +1012,6 @@ WorkermanExceptionInterface
 │   │   ├── ProxyProtocolException
 │   │   ├── ZeroDowntimeRestartException
 │   │   ├── ServerPermissionException
-│   │   ├── RestartRefusedException
 │   │   └── WorkerStartException
 │   ├── KernelException
 │   │   ├── KernelCreationException

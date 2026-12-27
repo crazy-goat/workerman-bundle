@@ -37,19 +37,27 @@ final class MasterAccessTest extends TestCase
 
     public function testAProcessThatCannotBeSignaledGivesAPermissionMessage(): void
     {
-        $denial = MasterAccess::denial($this->dir . '/server.pid', static fn(): string => self::MASTER);
+        $denial = MasterAccess::denial($this->dir . '/server.pid', false, static fn(): string => self::MASTER);
 
         self::assertStringContainsString('Permission denied to signal the master process 1.', (string) $denial);
     }
 
-    public function testAProcessWithAnUnknownTitleGivesAPermissionMessage(): void
+    public function testAnUnknownTitleDoesNotBlockAStart(): void
     {
-        self::assertNotNull(MasterAccess::denial($this->dir . '/server.pid', static fn(): ?string => null));
+        self::assertNull(MasterAccess::denial($this->dir . '/server.pid', true, static fn(): ?string => null));
+    }
+
+    public function testAnUnknownTitleNamesAProcessOfAnotherUserAndNoMaster(): void
+    {
+        $denial = (string) MasterAccess::denial($this->dir . '/server.pid', false, static fn(): ?string => null);
+
+        self::assertStringContainsString('the process 1 from the pid file belongs to another user', $denial);
+        self::assertStringNotContainsString('master', $denial);
     }
 
     public function testAnotherProgramWithTheOldPidIsNotAServer(): void
     {
-        self::assertNull(MasterAccess::denial($this->dir . '/server.pid', static fn(): string => '/sbin/init'));
+        self::assertNull(MasterAccess::denial($this->dir . '/server.pid', false, static fn(): string => '/sbin/init'));
     }
 
     public function testAHiddenPidFileGivesAPermissionMessage(): void

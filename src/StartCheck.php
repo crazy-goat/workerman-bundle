@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle;
 
 use CrazyGoat\WorkermanBundle\Exception\CacheWarmupException;
 use CrazyGoat\WorkermanBundle\Exception\UnixSocketException;
+use CrazyGoat\WorkermanBundle\Exception\UnusableRuntimePathException;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Worker\ConnectionLimit;
 use CrazyGoat\WorkermanBundle\Worker\ExecutionTimeLimit;
@@ -31,7 +32,8 @@ final class StartCheck
             return null;
         }
 
-        $denial = MasterAccess::denial(\is_string($config['pid_file'] ?? null) ? $config['pid_file'] : '');
+        $starts = $command === 'start' || $command === 'restart';
+        $denial = MasterAccess::denial(\is_string($config['pid_file'] ?? null) ? $config['pid_file'] : '', $starts);
         if ($denial !== null || $command !== 'restart') {
             return $denial;
         }
@@ -106,12 +108,12 @@ final class StartCheck
     }
 
     /**
-     * @throws \RuntimeException
+     * @throws UnusableRuntimePathException
      */
     public static function assertLogFile(mixed $logFile): void
     {
         if (\is_string($logFile) && LogFilePath::isStreamPath($logFile)) {
-            throw new \RuntimeException(\sprintf(
+            throw new UnusableRuntimePathException(\sprintf(
                 'The "log_file" option cannot be a stream path "%s". Run the server in the foreground to send logs to stdout, or use a regular file.',
                 $logFile,
             ));
