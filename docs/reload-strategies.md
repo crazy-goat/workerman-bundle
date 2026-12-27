@@ -156,7 +156,10 @@ Use it in `dev` only.
 
 With the `inotify` PHP extension, the watch is fast and cheap.
 It waits a short time (a third of a second) after a change, so one save that changes many files gives one reload.
+A removed file, a moved file and a moved directory give a reload too.
 Without it, the process looks at the files every `polling_interval` seconds.
+It finds a saved file by its new modification time.
+It finds a removed file, or a file that has an old time, when it compares two complete sweeps.
 This can use much CPU and disk in a big project.
 Install `php-inotify` for a big project.
 Set `source_dir` and `file_pattern` to watch only the files that matter.
@@ -187,6 +190,7 @@ workerman:
 - A file can be absent at the start. The process sees it when you create it.
 - An absent entry writes a warning to the log. An absent file with a name that starts with `.env` does not.
 - A directory that is absent at the start is not watched. Create it, then restart the server.
+- A directory that you remove and create again is watched again. With `inotify`, its parent directory must stay.
 - With `inotify`, the parent directory of a single file must exist at the start.
 - `inotify` does not see a change of the target of a symbolic link, or a Kubernetes ConfigMap update, which swaps a link. The polling watcher sees both. The server uses polling when the `inotify` extension is not loaded.
 

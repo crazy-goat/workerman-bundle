@@ -20,6 +20,12 @@ class PollingMonitorWatcher extends FileMonitorWatcher
     /** @var list<string|null> */
     private array $fileStates = [];
 
+    /** @var array<int, array<string, int>> */
+    private array $sweptFiles = [];
+
+    /** @var array<int, array<string, int>> */
+    private array $knownFiles = [];
+
     /**
      * @param string[] $sourceDir
      * @param string[] $filePattern
@@ -68,17 +74,18 @@ class PollingMonitorWatcher extends FileMonitorWatcher
             $dirIdx = $dirKeys[($this->sweepStart + $offset) % $dirCount];
             $dir = $this->sourceDir[$dirIdx];
             $iterator = $this->iterators[$dirIdx] ?? null;
-            if ($iterator === null) {
-                $iterator = $this->createRecursiveIterator(
-                    $dir,
-                    \FilesystemIterator::SKIP_DOTS | \FilesystemIterator::UNIX_PATHS,
-                    \RecursiveIteratorIterator::LEAVES_ONLY,
-                );
-                $iterator->rewind();
-                $this->iterators[$dirIdx] = $iterator;
-            }
-
             try {
+                if ($iterator === null) {
+                    $this->sweptFiles[$dirIdx] = [];
+                    $iterator = $this->createRecursiveIterator(
+                        $dir,
+                        \FilesystemIterator::SKIP_DOTS | \FilesystemIterator::UNIX_PATHS,
+                        \RecursiveIteratorIterator::LEAVES_ONLY,
+                    );
+                    $iterator->rewind();
+                    $this->iterators[$dirIdx] = $iterator;
+                }
+
                 while ($iterator->valid()) {
                     $filesProcessed++;
                     if ($filesProcessed > $this->maxFilesPerTick) {
@@ -98,8 +105,7 @@ class PollingMonitorWatcher extends FileMonitorWatcher
 
                             continue;
                         }
-                        if ($mtime > $this->lastMTime) {
-                            $this->lastMTime = $mtime;
+                        if ($this->recordFile($dirIdx, $file->getPathname(), $mtime)) {
                             $this->resetSweep();
 
                             $this->reload();
@@ -111,15 +117,53 @@ class PollingMonitorWatcher extends FileMonitorWatcher
                     $iterator->next();
                 }
             } catch (\UnexpectedValueException) {
-                unset($this->iterators[$dirIdx]);
+                clearstatcache(true, $dir);
+                if (is_dir($dir)) {
+                    unset($this->iterators[$dirIdx]);
 
-                continue;
+                    continue;
+                }
             }
 
             unset($this->iterators[$dirIdx]);
+
+            if ($this->differsFromLastSweep($dirIdx)) {
+                $this->resetSweep();
+                $this->reload();
+
+                return;
+            }
         }
 
         $this->sweepStart = 0;
+    }
+
+    private function recordFile(int $dirIdx, string $path, int $mtime): bool
+    {
+        $this->sweptFiles[$dirIdx][$path] = $mtime;
+        if ($mtime <= $this->lastMTime) {
+            return false;
+        }
+
+        if (isset($this->knownFiles[$dirIdx])) {
+            $this->knownFiles[$dirIdx][$path] = $mtime;
+        }
+        $this->lastMTime = $mtime;
+
+        return true;
+    }
+
+    private function differsFromLastSweep(int $dirIdx): bool
+    {
+        $files = $this->sweptFiles[$dirIdx] ?? [];
+        ksort($files);
+        $known = $this->knownFiles[$dirIdx] ?? null;
+        if ($known !== null) {
+            ksort($known);
+        }
+        $this->knownFiles[$dirIdx] = $files;
+
+        return $known !== null && $known !== $files;
     }
 
     /**
