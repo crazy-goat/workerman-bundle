@@ -41,6 +41,7 @@ final class CleanStartKernel extends Kernel
         $container->extension('framework', ['test' => true]);
         $container->parameters()->set('wmb.value', '%env(WMB_VALUE)%');
         $container->import($this->appDir . '/config/services.php');
+        $container->services()->set(OuterStartCommand::class)->autoconfigure();
         $container->services()->set(DotenvProcess::class)->autoconfigure()->args([$this->appDir . '/var', '%env(WMB_VALUE)%']);
         $container->extension('workerman', [
             'pid_file' => $this->appDir . '/var/workerman.pid',

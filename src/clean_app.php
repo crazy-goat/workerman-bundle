@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+if (\PHP_SAPI !== 'cli') {
+    exit(1);
+}
+
 $workermanStart = $GLOBALS['workermanStart'] ?? null;
 if (!\is_array($workermanStart)) {
     fwrite(\STDERR, "This script is a part of \"workerman:server start\". Do not run it.\n");

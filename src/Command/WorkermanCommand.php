@@ -17,6 +17,8 @@ use Symfony\Bundle\FrameworkBundle\Console\Application as FrameworkConsole;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Exception\ExceptionInterface as ConsoleException;
+use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -210,8 +212,24 @@ final class WorkermanCommand extends Command
     private function getFrameworkConsole(): ?FrameworkConsole
     {
         $application = $this->getApplication();
+        if (!$application instanceof FrameworkConsole) {
+            return null;
+        }
 
-        return $application instanceof FrameworkConsole ? $application : null;
+        $input = new ArgvInput();
+
+        try {
+            $input->bind($application->getDefinition());
+        } catch (ConsoleException) {
+        }
+
+        try {
+            $command = $application->find((string) $input->getFirstArgument());
+        } catch (ConsoleException) {
+            return null;
+        }
+
+        return $command->getName() === $this->getName() ? $application : null;
     }
 
     /**

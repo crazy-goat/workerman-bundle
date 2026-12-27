@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\Util\Wait;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
@@ -17,6 +18,8 @@ final class CleanStartE2ETest extends TestCase
     use CleansUpOnSignal;
 
     private string $dir = '';
+
+    private int $changes = 0;
 
     protected function setUp(): void
     {
@@ -39,7 +42,7 @@ final class CleanStartE2ETest extends TestCase
     public function testReloadLoadsNewCodeConfigurationAndEnvValues(): void
     {
         [, $output] = $this->console(['list']);
-        \usleep(1_100_000);
+        $this->makeOlder($this->dir . '/var/cache');
         \touch($this->dir . '/src/Controller.php');
 
         [$exit, $output] = $this->console(['workerman:server', 'start', '-d'], ['-d', 'memory_limit=321M']);
@@ -48,25 +51,22 @@ final class CleanStartE2ETest extends TestCase
         self::assertSame(['one', 'one'], [$first['config'], $first['env']]);
         self::assertSame('321M', $first['memory_limit'], 'The "-d" option of PHP must survive');
         self::assertFalse($first['real_env'], 'A value of a .env file must not become a real variable');
-        self::assertSame($this->dir, $first['cwd']);
+        self::assertSame(\realpath($this->dir), $first['cwd']);
         self::assertFalse($first['state']);
         self::assertStringEndsWith('clean_start_console.php', (string) $first['start_file']);
         self::assertStringNotContainsString('[WARN] The master keeps', $this->log());
         $this->waitForLog('[FileMonitor] started', 1);
         $this->waitForLog('"dotenv-process" started', 1);
 
-        \usleep(1_100_000);
         $this->writeController('two');
         $this->assertResponse(['code' => 'two'], $output);
         $this->waitForLog('"dotenv-process" started', 2);
 
-        \usleep(1_100_000);
         $this->writeServices('two');
         $this->assertResponse(['config' => 'two'], $output);
         $this->waitForLog('"dotenv-process" started', 3);
 
-        \usleep(1_100_000);
-        \file_put_contents($this->dir . '/.env.local', "WMB_VALUE=two\n");
+        $this->change('.env.local', "WMB_VALUE=two\n");
         $this->assertResponse(['env' => 'two'], $output);
         $this->assertProcessValue('two');
         $this->waitForLog('"dotenv-process" started', 4);
@@ -81,7 +81,6 @@ final class CleanStartE2ETest extends TestCase
         $this->waitForLog('[FileMonitor] started', 2);
         $this->waitForLog('"dotenv-process" started', 4 + 1);
 
-        \usleep(1_100_000);
         $this->writeController('three');
         $this->assertResponse(['code' => 'three'], $output);
 
@@ -99,8 +98,7 @@ final class CleanStartE2ETest extends TestCase
         $this->assertResponse(['env' => 'one', 'real' => 'real', 'verbosity' => '1'], $output);
         $this->waitForLog('[FileMonitor] started', 1);
 
-        \usleep(1_100_000);
-        \file_put_contents($this->dir . '/.env.local', "WMB_VALUE=two\nWMB_REAL=local\n");
+        $this->change('.env.local', "WMB_VALUE=two\nWMB_REAL=local\n");
         $this->assertResponse(['env' => 'two', 'real' => 'real', 'real_env' => 'two'], $output);
     }
 
@@ -174,6 +172,50 @@ final class CleanStartE2ETest extends TestCase
         self::assertStringContainsString('Workerman did not start', $output);
     }
 
+    public function testAStartFromAnotherCommandKeepsTheConsoleProcess(): void
+    {
+        [$exit, $output] = $this->console(['wmb:outer']);
+
+        self::assertSame(0, $exit, $output);
+        $this->assertResponse(['code' => 'one'], $output);
+        self::assertStringContainsString('workerman:server is not the command of this process', $this->log());
+    }
+
+    public function testAnAbbreviatedCommandNameAlsoStartsAcleanProcess(): void
+    {
+        [$exit, $output] = $this->console(['--env', 'dev', 'work:serv', 'start', '-d']);
+
+        self::assertSame(0, $exit, $output);
+        $this->assertResponse(['code' => 'one'], $output);
+        self::assertStringNotContainsString('[WARN] The master keeps', $this->log());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function secondRunProvider(): iterable
+    {
+        yield 'an exception' => ['throw'];
+        yield 'exit code 0' => ['exit'];
+    }
+
+    #[DataProvider('secondRunProvider')]
+    public function testAFailureOfTheSecondRunAfterARestartStoppedTheServerIsReported(string $failure): void
+    {
+        [$exit, $output] = $this->console(['workerman:server', 'start', '-d']);
+        self::assertSame(0, $exit, $output);
+        $this->assertResponse(['code' => 'one'], $output);
+
+        [$exit, $output] = $this->console(['workerman:server', 'restart', '-d'], [], ['WMB_CLEAN_SECOND_RUN' => $failure]);
+
+        self::assertSame(1, $exit, $output);
+        $errors = (string) \file_get_contents($this->dir . '/var/command.err');
+        self::assertStringContainsString('Workerman did not start', $errors, $output);
+        if ($failure === 'throw') {
+            self::assertStringContainsString('The console script fails in its second run.', $errors);
+        }
+    }
+
     public function testNoDebugStartsInTheConsoleProcessWithoutAWarning(): void
     {
         [$exit, $output] = $this->console(['workerman:server', 'start', '-d', '--no-debug']);
@@ -202,7 +244,7 @@ final class CleanStartE2ETest extends TestCase
 
     private function commandOutput(): string
     {
-        return (string) @\file_get_contents($this->dir . '/var/command.log');
+        return @\file_get_contents($this->dir . '/var/command.log') . @\file_get_contents($this->dir . '/var/command.err');
     }
 
     private function assertProcessValue(string $expected): void
@@ -213,9 +255,24 @@ final class CleanStartE2ETest extends TestCase
         self::assertSame($expected, @\file_get_contents($file), 'A process must see the value that the main process resolved');
     }
 
+    private function change(string $file, string $content): void
+    {
+        \file_put_contents($this->dir . '/' . $file, $content);
+        \touch($this->dir . '/' . $file, \time() + 2 * $this->changes++);
+    }
+
+    private function makeOlder(string $directory): void
+    {
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            \assert($file instanceof \SplFileInfo);
+            \touch($file->getPathname(), \time() - 10);
+        }
+    }
+
     private function writeController(string $value): void
     {
-        \file_put_contents($this->dir . '/src/Controller.php', <<<PHP
+        $this->change('src/Controller.php', <<<PHP
             <?php
 
             namespace WmbCleanStart;
@@ -253,7 +310,7 @@ final class CleanStartE2ETest extends TestCase
 
     private function writeServices(string $value): void
     {
-        \file_put_contents($this->dir . '/config/services.php', <<<PHP
+        $this->change('config/services.php', <<<PHP
             <?php
 
             use Symfony\\Component\\DependencyInjection\\Loader\\Configurator\\ContainerConfigurator;
@@ -324,10 +381,12 @@ final class CleanStartE2ETest extends TestCase
         unset($env['APP_ENV'], $env['APP_DEBUG'], $env['APP_CACHE_DIR'], $env['SYMFONY_DOTENV_VARS'], $env['SYMFONY_DOTENV_PATH'], $env['WMB_VALUE'], $env['APP_RUNTIME']);
 
         $output = $this->dir . '/var/command.log';
+        $errors = $this->dir . '/var/command.err';
         \file_put_contents($output, '');
+        \file_put_contents($errors, '');
         $process = \proc_open(
             [\PHP_BINARY, ...$options, __DIR__ . '/Fixtures/' . $script, ...$arguments],
-            [0 => ['file', '/dev/null', 'r'], 1 => ['file', $output, 'a'], 2 => ['file', $output, 'a']],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', $output, 'a'], 2 => ['file', $errors, 'a']],
             $pipes,
             $this->dir,
             [...$env, 'WMB_CLEAN_APP_DIR' => $this->dir, ...$variables],

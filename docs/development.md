@@ -59,10 +59,16 @@ So the code of the script runs two times.
 The first process does not run its shutdown functions or its destructors.
 
 The server releases the `flock()` locks of the first process before it replaces it.
-The second run of the script takes these locks again, and the server holds them.
-Another process can take a lock in the short time between the two runs.
+These locks stay free. The server does not take them again.
+The second run of the script takes a lock only when the code of the script does this.
+Another process can take a lock in the time between the two runs.
 The server does not release other locks, such as a semaphore or a database lock.
 Do not take such a lock in the console script, because the second run can then wait for it without an end.
+
+The open files and connections of the first process stay open in the main process, as before.
+
+If the second run fails, the command writes the reason to STDERR and exits with a code other than 0.
+With `restart`, the old server is then already stopped.
 
 The `Kernel` class and the classes that the console script loads are in the main process.
 After you change one of them, stop the server and start it again.
@@ -74,7 +80,7 @@ A reload can then keep old code, configuration and env values, so restart the se
 These are the causes:
 
 - The console script does not use `vendor/autoload_runtime.php` of `symfony/runtime`.
-- Another program runs the command, not the console application of your kernel. A test with `CommandTester` is an example.
+- `workerman:server` is not the command of the process. Examples are another command that calls it, and a test with `CommandTester`.
 - The `pcntl_exec()` function is disabled.
 - The server cannot read the PHP options. On macOS, this occurs when the value of a `-d` option has a space.
 - You use `restart --zero-downtime`.

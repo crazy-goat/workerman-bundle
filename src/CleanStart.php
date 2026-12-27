@@ -32,7 +32,7 @@ final class CleanStart
     public static function replaceProcess(?Application $console, KernelInterface $kernel, array $start): string
     {
         if (!$console instanceof Application || $console->getKernel() !== $kernel) {
-            return 'the command does not run in the console application of the kernel';
+            return 'workerman:server is not the command of this process in the console application of the kernel';
         }
 
         if (!\function_exists('pcntl_exec')) {
@@ -100,6 +100,7 @@ final class CleanStart
             return 1;
         }
 
+        $GLOBALS['workermanStarted'] = true;
         set_time_limit(0);
 
         try {
@@ -164,13 +165,17 @@ final class CleanStart
     /**
      * @param list<string> $options
      */
-    private static function execute(array $options, string $state): string
+    private static function execute(array $options, string $state, string $binary = \PHP_BINARY): string
     {
+        if (!is_executable($binary)) {
+            return sprintf('the PHP binary "%s" cannot be executed', $binary);
+        }
+
         self::releaseFileLocks();
         while (ob_get_level() > 0 && @ob_end_flush()) {
         }
 
-        @pcntl_exec(\PHP_BINARY, [...$options, __DIR__ . '/clean_start.php'], [...self::environment(), self::STATE => $state]);
+        @pcntl_exec($binary, [...$options, __DIR__ . '/clean_start.php'], [...self::environment(), self::STATE => $state]);
 
         return sprintf('pcntl_exec() failed: %s', pcntl_strerror(pcntl_get_last_error()));
     }
