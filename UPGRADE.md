@@ -24,6 +24,45 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.38
+
+### A scheduler or a process that cannot boot waits before the next start
+
+Before, the scheduler started again about one time each second when the kernel could not boot.
+A supervised process did the same with `restart.delay: 0`.
+Now the first wait is 1 second, and it doubles up to `restart.max_delay`.
+A reload ends the wait.
+
+A server with no HTTP server, no Messenger consumer and no restart delay does not create the `restart/` directory at the start.
+A worker then creates it. When it cannot, each wait is a fixed 5 seconds.
+
+With `restart.delay` above `0`, the delay now applies to the scheduler too.
+A scheduler that ends sooner than `restart.healthy_after` seconds after its start then waits before the next start.
+
+The master still writes `exit with status 64000` for each failed start, but less often.
+Change an alert that counts these lines in a period.
+The log now also has an `[ERROR] ... cannot start` line with the reason.
+
+A supervised process that cannot boot now throws `WorkerStartException`, not the exception of the application.
+Its message names the class of that exception and hides passwords.
+See [Restart delay](docs/supervisor.md#restart-delay).
+
+### An empty static files root or `/` is refused
+
+`start` and `restart` now stop with a non-zero exit code when the root directory is empty or `/`.
+This applies to `root_dir` with `serve_files: true` and to `$rootDirectory` of a `StaticFilesMiddleware`.
+The constructor throws `StaticFileMiddlewareException`.
+
+Before, an empty root and `root_dir: '/'` served the files of the working directory, usually the project directory.
+A `$rootDirectory` of `/` in a service served no file.
+
+**Migration:** set the root to a directory with public files only, for example `%kernel.project_dir%/public`.
+If you do not serve files, remove the middleware or `serve_files`.
+If the root comes from an `%env()%` value, make sure that the variable is not empty.
+The check before the start does not read such a value, so the new workers cannot start.
+
+---
+
 ## Upgrading to 0.37
 
 The changes about `.env` files and the cache of a build apply to a PHAR or BIN file only. Build the file again to get them.

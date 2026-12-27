@@ -336,9 +336,10 @@ It needs `symfony/messenger`.
 
 ## restart
 
-The restart backoff slows down a process or an HTTP worker that fails at once.
+The restart backoff slows down a process, the scheduler or an HTTP worker that fails at once.
 See [supervisor.md](supervisor.md#restart-delay) for how it works and for the per-process override.
-An HTTP worker that cannot boot the application or create a middleware waits also with `delay: 0`.
+A worker that cannot boot the application waits also with `delay: 0`.
+This also applies to an HTTP worker that cannot create a middleware.
 The first wait is then 1 second.
 
 | Key | Type | Default | What it does |
@@ -496,7 +497,7 @@ See [security.md](security.md#static-files-protection).
 | Key | Type | Default | What it does |
 |-----|------|---------|--------------|
 | `servers[].serve_files` | bool | `false` | Serves files from `root_dir`. |
-| `servers[].root_dir` | string or null | `null` | The directory that `serve_files` serves. It [must exist](middlewares.md#the-check-of-the-root-directory). |
+| `servers[].root_dir` | string or null | `null` | The directory that `serve_files` serves. It [must exist](middlewares.md#the-check-of-the-root-directory). With `serve_files`, it must not be empty or `/`. |
 | `servers[].static_files.allowed_extensions` | list of strings | `[]` | The allowed file extensions, without a dot. It works only with `serve_files` and `root_dir`. A `StaticFilesMiddleware` that you register as a service does not read it. It uses its constructor argument `$allowedExtensions`. |
 
 ## `%env()%` in `workerman.yaml`

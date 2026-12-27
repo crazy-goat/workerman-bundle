@@ -870,11 +870,34 @@ final class RunnerTest extends TestCase
             ['serve_files' => false, 'root_dir' => '/does/not/exist/public'],
             ['serve_files' => true, 'root_dir' => 'phar:///does/not/exist.phar/public'],
             ['serve_files' => true, 'root_dir' => null],
-            ['serve_files' => true, 'root_dir' => '/'],
+            ['serve_files' => false, 'root_dir' => '/'],
             ['serve_files' => true, 'root_dir' => __DIR__ . '/'],
         ]]);
 
         $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function emptyStaticRootProvider(): iterable
+    {
+        yield 'empty root_dir' => [['servers' => [['serve_files' => true, 'root_dir' => '']]]];
+        yield 'slash root_dir' => [['servers' => [['serve_files' => true, 'root_dir' => '/']]]];
+        yield 'empty service root' => [['static_roots' => ['']]];
+        yield 'slash service root' => [['static_roots' => ['/']]];
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    #[DataProvider('emptyStaticRootProvider')]
+    public function testEmptyStaticRootStopsTheStart(array $config): void
+    {
+        $this->expectException(InvalidStaticRootException::class);
+        $this->expectExceptionMessage('must not be empty or "/"');
+
+        $this->checkStaticRootsOnStart($config);
     }
 
     public function testPharModeChecksARootOutsideOfTheArchive(): void
@@ -1340,6 +1363,45 @@ final class RunnerTest extends TestCase
             $this->assertCount($beforeCount + 1, $this->getWorkersProperty());
         } finally {
             $this->restoreWorkerState($saved);
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([0, 0o750])]
+    #[\PHPUnit\Framework\Attributes\TestWith([1, 0o751])]
+    public function testOnlyARestartDelayOpensTheRuntimeDirectoryForTheSchedulerAndProcesses(int $delay, int $mode): void
+    {
+        if (\posix_geteuid() === 0) {
+            self::markTestSkipped('root prepares the directory in another way.');
+        }
+
+        $saved = $this->saveWorkerState();
+        $dir = \sys_get_temp_dir() . '/workerman_runner_mode_' . \bin2hex(\random_bytes(6));
+        \mkdir($dir, 0700);
+        \chmod($dir, 0o750);
+        $account = \posix_getpwuid(\posix_geteuid());
+        self::assertIsArray($account);
+
+        try {
+            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $this->createMock(KernelInterface::class), []));
+            $config = [
+                'servers' => [],
+                'pid_file' => $dir . '/workerman.pid',
+                'user' => $account['name'],
+                'group' => null,
+                'restart' => ['delay' => $delay],
+                'reload_strategy' => [
+                    'file_monitor' => ['active' => false, 'source_dir' => [], 'file_pattern' => []],
+                ],
+            ];
+
+            $this->invokeRunnerMethod($runner, 'createWorkers', $config, ['task' => ['schedule' => '1 second']], ['process' => ['processes' => 1]]);
+
+            \clearstatcache();
+            self::assertSame($mode, \fileperms($dir) & 0o777);
+        } finally {
+            $this->restoreWorkerState($saved);
+            @\rmdir($dir . '/restart');
+            \rmdir($dir);
         }
     }
 
