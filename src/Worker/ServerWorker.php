@@ -19,6 +19,7 @@ use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\PharHelper;
+use CrazyGoat\WorkermanBundle\Reboot\ReloadTurn;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\MaxJobsRebootStrategy;
 use CrazyGoat\WorkermanBundle\Reboot\TimedReload;
 use CrazyGoat\WorkermanBundle\Util\PathHash;
@@ -126,6 +127,7 @@ final readonly class ServerWorker
         ?string $user,
         ?string $group,
     ): \CrazyGoat\WorkermanBundle\Worker\MasterWorker {
+        $scheme->assertValidAddress($listen, $serverConfig['name']);
         $listen = str_replace($scheme->value . '://', $scheme->workermanPrefix(), $listen);
 
         $context = SocketContext::fromServerConfig($scheme, $serverConfig, $user, $group);
@@ -236,6 +238,8 @@ final readonly class ServerWorker
                     }
                 },
             );
+
+            ReloadTurn::join($worker, $this->restartBackoff, sprintf('server:%s:%s', $serverConfig['name'], (string) ($serverConfig['listen'] ?? '')));
 
             $worker->log(sprintf('%s "%s" started', $worker->name, $serverConfig['name']));
 

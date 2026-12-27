@@ -56,6 +56,32 @@ The next request goes to another worker.
 `ttl` and `idle_ttl` do not wait for a request. A timer in the HTTP worker checks them.
 Scheduler and supervisor processes do not use these strategies.
 
+## One worker at a time with reuse_port
+
+With [`reuse_port: true`](http-server.md#reuse_port), each worker has its own socket.
+If all workers reload at the same time, no socket listens for a short time, and clients get "connection refused".
+So the `max_requests`, `ttl` and `idle_ttl` strategies take turns. Only one worker of a server reloads at a time.
+The next one waits until the new worker has started.
+If the new worker does not start in 30 seconds, one waiting worker takes the turn.
+So a worker waits at most 30 seconds for each worker before it.
+A worker that waits continues to serve requests.
+No request limit ends the wait, so a worker can serve many more than `requests` requests.
+
+The `exception`, `memory` and `always` strategies do not wait.
+They reload a worker at once, also while the worker waits for its turn.
+A worker that cannot use the turn file reloads without a turn.
+Two servers on the same address need their own `pid_file` directory or their own server names.
+
+A new worker accepts connections from its start. They wait in its queue until the application has booted.
+So a very low `requests` value makes many requests slow.
+
+A load test on Linux used 4 workers, 4 CPUs, `requests: 500`, the default `dispersion`, 40 clients and a new connection for each request.
+Without turns, 8 to 38 percent of the connections were refused. With turns, no connection was refused.
+The server answered 30 to 40 percent fewer requests in this test, because a booting worker always had a part of the connections.
+With `requests: 10000`, both versions answered about the same number of requests, and no request failed.
+In the test with `requests: 500`, up to 4 connections of each run were reset or got an empty answer.
+[`net.ipv4.tcp_migrate_req=1`](deployment.md#the-limit-of-this-restart) made this rarer (at most 1 in each run).
+
 ## exception
 
 The worker reloads after a request that threw an error, because a service can be in a bad state after an error.

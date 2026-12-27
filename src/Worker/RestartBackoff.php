@@ -143,6 +143,65 @@ final readonly class RestartBackoff
         });
     }
 
+    /**
+     * @param \Closure(resource): mixed $action
+     */
+    public function withLockedFile(string $key, \Closure $action): mixed
+    {
+        $name = hash('sha256', $key) . '.lock';
+
+        return $this->inStateDirectory(true, static function (string $prefix) use ($name, $action): mixed {
+            $file = self::openOwnFile($prefix . $name);
+            if ($file === null) {
+                return null;
+            }
+
+            try {
+                return flock($file, \LOCK_EX) ? $action($file) : null;
+            } finally {
+                fclose($file);
+            }
+        });
+    }
+
+    /**
+     * @return resource|null
+     */
+    private static function openOwnFile(string $path): mixed
+    {
+        clearstatcache(true, $path);
+        $entry = @lstat($path);
+        if ($entry !== false && !self::isOwnFile($entry)) {
+            return null;
+        }
+
+        $file = @fopen($path, 'c+');
+        if ($file === false) {
+            return null;
+        }
+
+        clearstatcache(true, $path);
+        $named = @lstat($path);
+        $opened = fstat($file);
+        if ($named !== false && $opened !== false && self::isOwnFile($named)
+            && [$named['dev'], $named['ino']] === [$opened['dev'], $opened['ino']]
+        ) {
+            return $file;
+        }
+
+        fclose($file);
+
+        return null;
+    }
+
+    /**
+     * @param array<int|string, int> $entry
+     */
+    private static function isOwnFile(array $entry): bool
+    {
+        return ($entry['mode'] & 0170000) === 0100000 && $entry['nlink'] === 1 && $entry['uid'] === posix_geteuid();
+    }
+
     public static function prepare(string $runtimeDir, ?string $user, ?string $group): ?string
     {
         if ($runtimeDir === '') {

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking**: with debug off, a reload after `bin/console workerman:server start` or `restart` no longer keeps the classes that the console command loaded. The command now replaces itself with a new process, as in debug mode. See [UPGRADE.md](UPGRADE.md#start-and-restart-replace-the-console-process-with-debug-off-too) (#1362)
+- **Breaking**: with `reuse_port: true`, the workers of a server now take turns when `max_requests`, `ttl` or `idle_ttl` reloads them, so a connection is not refused. A worker can reload later and serve more requests than before. See [UPGRADE.md](UPGRADE.md#with-reuse_port-the-workers-of-a-server-reload-in-turns) (#1359)
 - **Breaking**: a scheduler or a supervised process that cannot boot the application now waits longer before each new try, also with `restart.delay: 0`. With `restart.delay` above `0`, the delay applies to the scheduler too. See [UPGRADE.md](UPGRADE.md#a-scheduler-or-a-process-that-cannot-boot-waits-before-the-next-start) (#1354) (#1303)
 - A cron or date task no longer runs two times when its timer fires a little early (#1302)
 - A Messenger consumer that cannot save its restart state now waits 5 seconds after a failed run (#1354)
@@ -43,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `start` and `restart` now stop when OpenSSL refuses the TLS certificate or key, for example a key that is too small. See [UPGRADE.md](UPGRADE.md#a-certificate-that-openssl-refuses-stops-the-start) (#1278)
 - **Breaking**: a `StreamedResponse` no longer sends output that the callback discards, and drops the unsent rest of the body when the callback throws. A cut is also reported when the callback then throws another error, and the logger no longer gets the exception object. See [UPGRADE.md](UPGRADE.md#a-streamedresponse-does-not-send-discarded-output) (#1246)
 - Buffered Sentry logs and metrics of a scheduled task, a supervised process and a Messenger consumer are no longer lost. The bundle now flushes Sentry, with a time limit of `stop_timeout`, before each process ends (#1309)
+- **Breaking**: a wrong host or port in `servers[].listen` now stops the start with an error that names the server. Before, a text port started the server on a random port. Port `0`, a `/` at the end and an IPv6 zone work as before. See [UPGRADE.md](UPGRADE.md#an-invalid-listen-host-or-port-stops-the-start) (#1271) (#1356)
+- **Breaking**: with the `X-Sendfile` or `X-Accel-Redirect` hand-off to a proxy, the server no longer deletes a `deleteFileAfterSend()` file. It deleted the file before the proxy could read it. See [UPGRADE.md](UPGRADE.md#a-file-of-an-x-sendfile-hand-off-is-not-deleted) (#1033)
+- The check of the static files root no longer reads the arguments of a factory as the root directory. `start` stopped with a wrong error for a `StaticFilesMiddleware` from a factory (#1245)
 
 ### Security
 
@@ -50,8 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
+- The zero-downtime test waits until the slow request runs before it starts the restart (#1351)
 - `bin/check-upgrade-exceptions.php` no longer reads type names from the exception hierarchy tree (#1235)
 - A failed test of the runtime files no longer leaves a running server (#1339)
+- The timeout tests of `ServerWorkerTest` leave no open connection (#1239)
 
 ## [0.37.0] - 2026-12-27
 
