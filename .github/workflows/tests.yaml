@@ -184,6 +184,7 @@ jobs:
   tests-root-permissions:
     name: Tests (root-only cache permissions)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: [changes, lint]
     if: needs.changes.outputs.code == 'true'
     steps:

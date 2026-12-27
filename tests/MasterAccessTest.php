@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\MasterAccess;
+use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -74,5 +75,32 @@ final class MasterAccessTest extends TestCase
         self::assertNull(MasterAccess::denial($this->dir . '/own.pid'));
         self::assertNull(MasterAccess::denial($this->dir . '/missing/server.pid'));
         self::assertNull(MasterAccess::denial(''));
+    }
+
+    public function testAPipeAsPidFileDoesNotBlock(): void
+    {
+        $pipe = $this->dir . '/pipe.pid';
+        \posix_mkfifo($pipe, 0600);
+        $code = \sprintf(
+            'require %s; exit(%s::denial(%s, true) === null ? 0 : 1);',
+            \var_export(\dirname(__DIR__) . '/vendor/autoload.php', true),
+            '\\' . MasterAccess::class,
+            \var_export($pipe, true),
+        );
+        $process = \proc_open([\PHP_BINARY, '-r', $code], [], $pipes);
+        self::assertIsResource($process);
+        $state = [];
+        $ended = Wait::until(static function () use ($process, &$state): bool {
+            $state = \proc_get_status($process);
+
+            return !$state['running'];
+        }, 20);
+        if (!$ended) {
+            \proc_terminate($process, \SIGKILL);
+        }
+        \proc_close($process);
+
+        self::assertTrue($ended, 'The check waits for the pipe.');
+        self::assertSame(0, $state['exitcode']);
     }
 }

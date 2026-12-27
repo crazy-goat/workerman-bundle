@@ -26,7 +26,7 @@ final class MasterAccess
             return \sprintf('Permission denied for the pid file "%s". Run the command as the user that started the server.', $pidFile);
         }
 
-        $pid = (int) @\file_get_contents($pidFile);
+        $pid = \is_file($pidFile) ? (int) @\file_get_contents($pidFile) : 0;
         if ($pid <= 0 || \posix_kill($pid, 0) || \posix_get_last_error() !== self::EPERM) {
             return null;
         }
