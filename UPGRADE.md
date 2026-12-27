@@ -24,6 +24,24 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.38
+
+### An empty static files root or `/` is refused
+
+`start` and `restart` now stop with a non-zero exit code when the root directory is empty or `/`.
+This applies to `root_dir` with `serve_files: true` and to `$rootDirectory` of a `StaticFilesMiddleware`.
+The constructor throws `StaticFileMiddlewareException`.
+
+Before, an empty root and `root_dir: '/'` served the files of the working directory, usually the project directory.
+A `$rootDirectory` of `/` in a service served no file.
+
+**Migration:** set the root to a directory with public files only, for example `%kernel.project_dir%/public`.
+If you do not serve files, remove the middleware or `serve_files`.
+If the root comes from an `%env()%` value, make sure that the variable is not empty.
+The check before the start does not read such a value, so the new workers cannot start.
+
+---
+
 ## Upgrading to 0.37
 
 The changes about `.env` files and the cache of a build apply to a PHAR or BIN file only. Build the file again to get them.
