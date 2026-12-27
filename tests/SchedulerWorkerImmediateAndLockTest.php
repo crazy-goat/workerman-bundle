@@ -304,10 +304,7 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
         date_default_timezone_set($timeZone);
 
         try {
-            $planned = (new \DateTimeImmutable())->setTimestamp(intdiv(time(), 60) * 60 + 60);
-            if ($planned->getTimestamp() - time() < 5) {
-                $planned = $planned->modify('+60 seconds');
-            }
+            $planned = $this->nextFullMinute();
             $config = ['schedule' => '* * * * *'];
             $service = new ServiceMethod('test.cron', '__invoke');
             $worker = $this->worker();
@@ -322,6 +319,15 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
         } finally {
             date_default_timezone_set($previous);
         }
+    }
+
+    private function nextFullMinute(): \DateTimeImmutable
+    {
+        while (time() % 60 >= 55 || time() % 60 === 0) {
+            usleep(100_000);
+        }
+
+        return (new \DateTimeImmutable())->setTimestamp((intdiv(time(), 60) + 1) * 60);
     }
 
     public function testATaskThatFailsInItsChildHidesPasswordsInTheLog(): void
@@ -350,10 +356,7 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
 
     public function testSharedLockOfAnEarlyCronRunIsHeldUntilTheRunAfterIt(): void
     {
-        $planned = new \DateTimeImmutable('@' . (intdiv(time(), 60) * 60 + 60));
-        if ($planned->getTimestamp() - time() < 2) {
-            $planned = $planned->modify('+60 seconds');
-        }
+        $planned = $this->nextFullMinute();
         $worker = $this->worker();
         (new \ReflectionProperty($worker, 'nextRunDates'))->setValue($worker, ['task' => $planned]);
 
