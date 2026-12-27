@@ -75,6 +75,23 @@ final class WorkerAccount
             && posix_getgid() === $ids['gid'] && posix_getegid() === $ids['gid'];
     }
 
+    public static function switchTo(string $user, string $group): bool
+    {
+        $ids = self::resolve($user, $group);
+
+        return $ids !== null && self::apply($ids);
+    }
+
+    /**
+     * @param array{name: string, uid: int, gid: int} $ids
+     */
+    private static function apply(array $ids): bool
+    {
+        return posix_setgid($ids['gid'])
+            && posix_initgroups($ids['name'], $ids['gid'])
+            && posix_setuid($ids['uid']);
+    }
+
     private static function name(mixed $value): string
     {
         return \is_scalar($value) ? (string) $value : '';
@@ -116,9 +133,7 @@ final class WorkerAccount
             throw new \InvalidArgumentException('Cannot check that the workers can switch to the configured account: the process cannot fork.');
         }
         if ($pid === 0) {
-            $switched = posix_setgid($ids['gid'])
-                && posix_initgroups($ids['name'], $ids['gid'])
-                && posix_setuid($ids['uid']);
+            $switched = self::apply($ids);
             pcntl_signal(\SIGTERM, \SIG_DFL);
             posix_kill(posix_getpid(), $switched ? \SIGKILL : \SIGTERM);
             exit(1);

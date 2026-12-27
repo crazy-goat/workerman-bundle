@@ -289,6 +289,11 @@ It writes one line to the log, skips the task and goes on with the other tasks.
 - No schedule: `Task "<name>" skipped. Trigger has not been set`
 - Bad schedule: `Task "<name>" skipped. Trigger "<schedule>" is incorrect: <reason>`
 
+A schedule with five or six fields that is not an interval is read as a cron expression. The reason is then one of these:
+
+- `Invalid cron expression "<schedule>"`
+- `Cannot use the cron expression "<schedule>": the package "dragonmantank/cron-expression" is not installed. Run "composer require dragonmantank/cron-expression"`
+
 When a task is planned, you see the line `Task "<name>" scheduled. Trigger: "<trigger>"`.
 The scheduler reads the tasks only when it starts.
 After you change a schedule, clear the cache and restart the server.

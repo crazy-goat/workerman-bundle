@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
+use CrazyGoat\WorkermanBundle\Exception\WorkerStartException;
 use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Handover\HandoverWorker;
 use CrazyGoat\WorkermanBundle\Http\AccessLog;
@@ -64,6 +65,8 @@ final readonly class ServerWorker
 
     private RestartBackoff $restartBackoff;
 
+    private bool $delaysFailedStartsOnly;
+
     private ?ExecutionTimeLimit $executionTimeLimit;
 
     /**
@@ -83,7 +86,9 @@ final readonly class ServerWorker
         string        $runtimeDir = '',
         private ?array $maxRequestsOverride = null,
     ) {
-        $this->restartBackoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig);
+        $delay = is_numeric($restartConfig['delay'] ?? null) ? (int) $restartConfig['delay'] : 0;
+        $this->delaysFailedStartsOnly = $delay <= 0;
+        $this->restartBackoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig, max(1, $delay));
 
         $listen = $serverConfig['listen'] ?? '';
         assert(is_string($listen));
@@ -220,33 +225,67 @@ final readonly class ServerWorker
             $serveFiles = $serverConfig['serve_files'] ?? false;
             $rootDir = $serveFiles ? $serverConfig['root_dir'] ?? null : null;
 
-            $this->restartBackoff->beforeStart(
+            $saved = $this->restartBackoff->beforeStart(
                 $this->restartBackoffKey($serverConfig, $worker),
                 'HTTP server',
                 $serverConfig['name'],
                 static fn(string $message) => $worker->log($message),
             );
 
+            try {
+                $this->boot($worker, $kernelFactory, $serverConfig, $rootDir);
+            } catch (\Throwable $e) {
+                OutputCapture::ready();
+
+                throw $this->startFailure($worker, $serverConfig['name'], $e, $saved);
+            }
+
             $worker->log(sprintf('%s "%s" started', $worker->name, $serverConfig['name']));
-            $kernel = $kernelFactory->bootKernel('web=1&worker=1');
-
-            $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
-            $this->applyMaxRequestsOverride($handler, $worker);
-
-            $accessLog = AccessLog::attach($serverConfig['access_log'] ?? null, $serverConfig['name'], $kernelFactory->getProjectDir(), $handler);
-            $handler = $this->executionTimeLimit?->wrap($handler, $worker) ?? $handler;
-            $handler = TimedReload::attach($kernel->getContainer(), $worker, $handler);
-
-            $worker->onMessage = $this->messageHandler(HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null, $accessLog));
-            OutputCapture::debug($kernel->isDebug());
-            WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
-            WorkerDrain::attach($worker);
-            OutputCapture::ready();
+            if ($this->delaysFailedStartsOnly) {
+                $this->restartBackoff->forget($this->restartBackoffKey($serverConfig, $worker));
+            }
 
             if ($limit instanceof ConnectionLimit) {
                 Timer::add(ConnectionLimit::RECHECK_INTERVAL, $limit->recheck(...));
             }
         };
+    }
+
+    /**
+     * @param ServerConfig $serverConfig
+     */
+    private function boot(Worker $worker, KernelFactory $kernelFactory, array $serverConfig, ?string $rootDir): void
+    {
+        $kernel = $kernelFactory->bootKernel('web=1&worker=1');
+
+        $handler = $this->configureHandler($kernel, $serverConfig, $rootDir);
+        $this->applyMaxRequestsOverride($handler, $worker);
+
+        $accessLog = AccessLog::attach($serverConfig['access_log'] ?? null, $serverConfig['name'], $kernelFactory->getProjectDir(), $handler);
+        $handler = $this->executionTimeLimit?->wrap($handler, $worker) ?? $handler;
+        $handler = TimedReload::attach($kernel->getContainer(), $worker, $handler);
+
+        $worker->onMessage = $this->messageHandler(HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null, $accessLog));
+        OutputCapture::debug($kernel->isDebug());
+        WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
+        WorkerDrain::attach($worker);
+        OutputCapture::ready();
+    }
+
+    private function startFailure(Worker $worker, string $serverName, \Throwable $failure, bool $saved): WorkerStartException
+    {
+        $reason = StartReport::describe($failure);
+        $worker->log(sprintf(
+            '[ERROR] HTTP server "%s" cannot start, the worker tries again later%s. %s',
+            $serverName,
+            $saved ? '' : sprintf(' (the restart state cannot be saved, so the wait is fixed at %d seconds)', RestartBackoff::UNSAVED_WAIT),
+            $reason,
+        ));
+        if (!$saved) {
+            $this->restartBackoff->waitWithoutState();
+        }
+
+        return new WorkerStartException($reason);
     }
 
     /**

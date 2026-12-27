@@ -24,7 +24,7 @@ final class PeriodicalTrigger implements TriggerInterface
                 $dateInterval = new \DateInterval($interval);
                 $description = sprintf('DateInterval (%s)', $interval);
             } elseif (\is_string($interval)) {
-                $dateInterval = \DateInterval::createFromDateString($interval);
+                $dateInterval = @\DateInterval::createFromDateString($interval);
                 if ($dateInterval === false) {
                     throw new InvalidTriggerException(sprintf('Invalid string interval "%s"', $interval));
                 }

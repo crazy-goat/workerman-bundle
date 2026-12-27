@@ -37,6 +37,13 @@ class MasterWorker extends Worker
 
     private static ?float $retireDeadline = null;
 
+    private static ?\Throwable $startFailure = null;
+
+    /** @var resource|null */
+    private static $startChannel;
+
+    private static bool $parsingStartCommand = false;
+
     /**
      * @param mixed[] $config
      */
@@ -93,6 +100,10 @@ class MasterWorker extends Worker
 
     public static function log(\Stringable|string $msg, bool $decorated = false): void
     {
+        if ($msg instanceof \Throwable && static::$status === static::STATUS_STARTING) {
+            self::$startFailure = $msg;
+        }
+
         $written = self::onFile(static::$logFile, static function () use ($msg, $decorated): bool {
             parent::log($msg, $decorated);
 
@@ -183,9 +194,136 @@ class MasterWorker extends Worker
 
     protected static function parseCommand(): void
     {
-        if (!Handover::isSuccessor()) {
-            parent::parseCommand();
+        if (Handover::isSuccessor()) {
+            return;
         }
+
+        self::refuseRestartWithoutDowntime();
+
+        if (self::isStartCommand()) {
+            \register_shutdown_function(static function (): void {
+                if (self::$parsingStartCommand) {
+                    exit(1);
+                }
+            });
+            self::$parsingStartCommand = true;
+        }
+
+        try {
+            parent::parseCommand();
+        } finally {
+            self::$parsingStartCommand = false;
+        }
+    }
+
+    private static function isStartCommand(): bool
+    {
+        return \in_array(self::commandWord(), ['start', 'restart'], true);
+    }
+
+    private static function commandWord(): string
+    {
+        foreach (static::getArgv() as $value) {
+            if (\in_array($value, ['start', 'restart', 'stop', 'reload', 'status', 'connections'], true)) {
+                return $value;
+            }
+        }
+
+        return '';
+    }
+
+    private static function refuseRestartWithoutDowntime(): void
+    {
+        $arguments = static::getArgv();
+        if (self::commandWord() !== 'restart' || !\in_array('--zero-downtime', $arguments, true)) {
+            return;
+        }
+
+        $pid = self::pidInFile();
+        $reason = match (true) {
+            !\in_array('-d', $arguments, true) => '"--zero-downtime" needs "-d": both the old and the new server must run as daemons. The running server was not changed.',
+            $pid <= 0 || !static::checkMasterIsAlive($pid) => '"--zero-downtime" needs a running server: use "start".',
+            default => null,
+        };
+
+        if ($reason !== null) {
+            \fwrite(\STDERR, $reason . "\n");
+            exit(1);
+        }
+    }
+
+    protected static function daemonize(): void
+    {
+        if (!static::$daemonize || \DIRECTORY_SEPARATOR !== '/' || Handover::isSuccessor()) {
+            parent::daemonize();
+
+            return;
+        }
+
+        $pair = \stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, 0);
+        if ($pair === false) {
+            throw new \RuntimeException('Cannot create a socket pair');
+        }
+        [$report, $channel] = $pair;
+
+        \umask(0);
+        $pid = \pcntl_fork();
+        if ($pid === -1) {
+            throw new \RuntimeException('Fork fail');
+        }
+        if ($pid > 0) {
+            \fclose($channel);
+            exit(StartReport::exitCode($report, StartReport::TIMEOUT, static::$logFile));
+        }
+        \fclose($report);
+        self::$startChannel = $channel;
+
+        if (\posix_setsid() === -1) {
+            throw new \RuntimeException('Setsid fail');
+        }
+        $pid = \pcntl_fork();
+        if ($pid === -1) {
+            throw new \RuntimeException('Fork fail');
+        }
+        if ($pid > 0) {
+            exit(0);
+        }
+    }
+
+    public static function reportStartFailure(): bool
+    {
+        $failure = self::$startFailure;
+        if (!$failure instanceof \Throwable) {
+            return false;
+        }
+
+        foreach (self::getAllWorkerPids() as $pid) {
+            @\posix_kill($pid, \SIGKILL);
+        }
+
+        $reason = StartReport::describe($failure);
+        if (Handover::isSuccessor()) {
+            Handover::report('fail ' . $reason);
+        } elseif (self::$startChannel !== null) {
+            self::closeStartChannel($reason);
+        } else {
+            \fwrite(\STDERR, sprintf("Workerman did not start: %s\n", $reason));
+        }
+
+        return true;
+    }
+
+    private static function closeStartChannel(?string $report): void
+    {
+        if (self::$startChannel === null) {
+            return;
+        }
+
+        if ($report !== null) {
+            StartReport::send(self::$startChannel, $report);
+        }
+        \fclose(self::$startChannel);
+        self::$startChannel = null;
     }
 
     protected static function installSignal(): void
@@ -240,7 +378,8 @@ class MasterWorker extends Worker
         } finally {
             self::$workers = $workers;
         }
-        \array_map(self::assertPortAvailable(...), $withIpv6Only);
+        $unchecked = \array_filter($workers, static fn(Worker $worker): bool => $worker->transport === 'ssl');
+        \array_map(self::assertPortAvailable(...), $withIpv6Only + $unchecked);
 
         foreach (self::$workers as $worker) {
             if ($worker instanceof UnixSocketWorker) {
@@ -259,7 +398,7 @@ class MasterWorker extends Worker
     private static function assertPortAvailable(Worker $worker): void
     {
         $address = \parse_url($worker->getSocketName());
-        if (\DIRECTORY_SEPARATOR !== '/' || self::$status !== self::STATUS_STARTING || $worker->transport !== 'tcp' || !isset($address['host'], $address['port'])) {
+        if (\DIRECTORY_SEPARATOR !== '/' || self::$status !== self::STATUS_STARTING || !\in_array($worker->transport, ['tcp', 'ssl'], true) || !isset($address['host'], $address['port'])) {
             return;
         }
 
@@ -271,7 +410,7 @@ class MasterWorker extends Worker
             $errorCode,
             $error,
             \STREAM_SERVER_BIND | \STREAM_SERVER_LISTEN,
-            \stream_context_create(['socket' => ['ipv6_v6only' => self::ipv6Only($worker)]]),
+            \stream_context_create(['socket' => \array_filter(['ipv6_v6only' => self::ipv6Only($worker)], \is_bool(...))]),
         );
         if ($server === false) {
             throw new \RuntimeException(\sprintf('Cannot listen on %s: %s', $probe, $error));
@@ -297,6 +436,8 @@ class MasterWorker extends Worker
 
     public static function resetStd(): void
     {
+        self::closeStartChannel(self::$masterPid === \getmypid() ? StartReport::STARTED : null);
+
         foreach (self::$stdioStreams as $stream) {
             if (is_resource($stream)) {
                 @fclose($stream);
@@ -398,6 +539,7 @@ class MasterWorker extends Worker
     public static function runAll(): void
     {
         pcntl_async_signals(false);
+        self::$startFailure = null;
 
         parent::runAll();
     }

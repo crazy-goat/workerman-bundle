@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Handover;
 
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
+use CrazyGoat\WorkermanBundle\Worker\StartReport;
 use Workerman\Worker;
 
 /**
@@ -31,7 +32,7 @@ final class HandoverWorker extends MasterWorker
                     $start($worker);
                 }
             } catch (\Throwable $e) {
-                Handover::report(sprintf('fail %s: %s', $e::class, $e->getMessage()));
+                Handover::report('fail ' . StartReport::describe($e));
 
                 throw $e;
             }
@@ -75,7 +76,7 @@ final class HandoverWorker extends MasterWorker
             try {
                 $this->listen();
             } catch (\Throwable $e) {
-                Handover::report(sprintf('fail %s', $e->getMessage()));
+                Handover::report('fail ' . StartReport::describe($e));
 
                 throw $e;
             }

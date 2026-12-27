@@ -7,6 +7,7 @@ namespace CrazyGoat\WorkermanBundle;
 use CrazyGoat\WorkermanBundle\Command\ServerAction;
 use CrazyGoat\WorkermanBundle\Exception\CacheWarmupException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidEventLoopException;
+use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidRunOverrideException;
 use CrazyGoat\WorkermanBundle\Exception\ServerAlreadyRunningException;
 use CrazyGoat\WorkermanBundle\Exception\ServerNotRunningException;
@@ -98,6 +99,7 @@ final readonly class ServerManager
      * @throws ServerStopFailedException
      * @throws InvalidRunOverrideException
      * @throws InvalidEventLoopException
+     * @throws InvalidMiddlewareException
      */
     public function restart(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null): int
     {
@@ -106,11 +108,16 @@ final readonly class ServerManager
             $this->assertValidOverrides($overrides);
         }
 
+        $middlewaresChecked = false;
         if ($this->isRunning()) {
             try {
-                $this->assertCanStart($overrides);
+                $checker = $this->createRunner($overrides, true);
+                $checker->assertMiddlewares($this->assertCanStart($overrides, $checker));
+                $middlewaresChecked = true;
             } catch (InvalidEventLoopException $e) {
                 throw new InvalidEventLoopException($e->getMessage() . ' The running server was not stopped.', 0, $e);
+            } catch (InvalidMiddlewareException $e) {
+                throw new InvalidMiddlewareException($e->getMessage() . ' The running server was not stopped.', 0, $e);
             } catch (\InvalidArgumentException $e) {
                 throw new \InvalidArgumentException($e->getMessage() . ' The running server was not stopped.', 0, $e);
             }
@@ -126,7 +133,7 @@ final readonly class ServerManager
         $this->writeMasterFingerprint($daemon);
         $this->prepareWorkerStart(ServerAction::RESTART, $daemon, $graceful);
 
-        return (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger, $overrides))->run();
+        return $this->createRunner($overrides, !$middlewaresChecked)->run();
     }
 
     /**
@@ -212,14 +219,15 @@ final readonly class ServerManager
     }
 
     /**
+     * @return mixed[]
      * @throws InvalidEventLoopException
      * @throws \InvalidArgumentException
      * @throws CacheWarmupException
      */
-    private function assertCanStart(?RunOverrides $overrides): void
+    private function assertCanStart(?RunOverrides $overrides, ?Runner $checker = null): array
     {
-        $configLoader = $this->configLoader->hasTrackedEnvChanged()
-            ? (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger))->loadConfig()
+        $configLoader = $this->configLoader->hasTrackedEnvChanged() || ($checker instanceof Runner && $this->kernel->isDebug())
+            ? ($checker ?? $this->createRunner(null, false))->loadConfig()
             : $this->configLoader;
         $config = $configLoader->getWorkermanConfig();
         if ($overrides instanceof RunOverrides) {
@@ -237,6 +245,8 @@ final readonly class ServerManager
                 SslContext::fromServerConfig($server, $config['user'] ?? null, $config['group'] ?? null);
             }
         }
+
+        return $config;
     }
 
     /**
@@ -451,6 +461,11 @@ final readonly class ServerManager
         $timeout = $config['graceful_stop_timeout'] ?? 30;
 
         return \is_int($timeout) && $timeout >= 1 ? $timeout : 30;
+    }
+
+    private function createRunner(?RunOverrides $overrides, bool $checksMiddlewares): Runner
+    {
+        return new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger, $overrides, $checksMiddlewares);
     }
 
     private function createKernelFactory(): KernelFactory

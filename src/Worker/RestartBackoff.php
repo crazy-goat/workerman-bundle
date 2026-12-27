@@ -9,6 +9,8 @@ use Workerman\Worker;
 
 final readonly class RestartBackoff
 {
+    public const UNSAVED_WAIT = 5;
+
     private const SLEEP_SLICE_MICROSECONDS = 100_000;
 
     /** @var \Closure(int): void */
@@ -58,10 +60,10 @@ final readonly class RestartBackoff
     /**
      * @param \Closure(string): void $log
      */
-    public function beforeStart(string $key, string $kind, string $label, \Closure $log): void
+    public function beforeStart(string $key, string $kind, string $label, \Closure $log): bool
     {
         if ($this->delay <= 0) {
-            return;
+            return true;
         }
 
         $now = ($this->now)();
@@ -89,11 +91,16 @@ final readonly class RestartBackoff
             $unhealthyLogged = true;
         }
 
-        $this->write($key, [
+        return $this->write($key, [
             'failures' => $failures + 1,
             'startedAt' => ($this->now)(),
             'unhealthyLogged' => $unhealthyLogged,
         ]);
+    }
+
+    public function waitWithoutState(): void
+    {
+        ($this->sleep)(self::UNSAVED_WAIT);
     }
 
     public function forget(string $key): void
@@ -259,20 +266,25 @@ final readonly class RestartBackoff
     /**
      * @param array{failures: int, startedAt: int, unhealthyLogged: bool} $state
      */
-    private function write(string $key, array $state): void
+    private function write(string $key, array $state): bool
     {
         $name = $this->stateName($key);
-        $this->inStateDirectory(true, static function (string $prefix) use ($name, $state): void {
+
+        return $this->inStateDirectory(true, static function (string $prefix) use ($name, $state): bool {
             $path = $prefix . $name;
             $temporary = $path . '.' . (int) getmypid() . '.tmp';
             if (@file_put_contents($temporary, json_encode($state, \JSON_THROW_ON_ERROR), \LOCK_EX) === false) {
-                return;
+                return false;
             }
 
             if (!@rename($temporary, $path)) {
                 @unlink($temporary);
+
+                return false;
             }
-        });
+
+            return true;
+        }) === true;
     }
 
     private function stateName(string $key): string
