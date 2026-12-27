@@ -313,14 +313,7 @@ final class SchedulerWorker
         }
 
         if ($scheduleTrigger instanceof PeriodicalTrigger) {
-            if (!isset($this->nextRunDates[$key]) && isset($this->immediateTasks[$key])) {
-                $nextRunDate = $this->firstImmediateRunDate($scheduleTrigger, $service, $currentDate);
-            } else {
-                $nextRunDate = $scheduleTrigger->getNextRunDate($this->nextRunDates[$key] ?? $currentDate);
-                while ($nextRunDate instanceof \DateTimeImmutable && $nextRunDate <= $currentDate) {
-                    $nextRunDate = $scheduleTrigger->getNextRunDate($nextRunDate);
-                }
-            }
+            $nextRunDate = $this->nextPeriodicalRunDate($scheduleTrigger, $service, $key, $currentDate);
         } else {
             $first = !isset($this->nextRunDates[$key]);
             if ($first) {
@@ -346,6 +339,20 @@ final class SchedulerWorker
             ];
         }
         $this->worker::$globalEvent?->delay(max(0.001, $interval), $tickCallbacks[$key][0], $tickCallbacks[$key][1]);
+    }
+
+    private function nextPeriodicalRunDate(PeriodicalTrigger $trigger, ServiceMethod $service, string $key, \DateTimeImmutable $now): ?\DateTimeImmutable
+    {
+        if (!isset($this->nextRunDates[$key]) && isset($this->immediateTasks[$key])) {
+            return $this->firstImmediateRunDate($trigger, $service, $now);
+        }
+
+        $nextRunDate = $trigger->getNextRunDate($this->nextRunDates[$key] ?? $now);
+        while ($nextRunDate instanceof \DateTimeImmutable && $nextRunDate <= $now) {
+            $nextRunDate = $trigger->getNextRunDate($nextRunDate);
+        }
+
+        return $nextRunDate;
     }
 
     private function endOfStartedRun(string $key, \DateTimeImmutable $now): \DateTimeImmutable
