@@ -216,13 +216,26 @@ final class CleanStartE2ETest extends TestCase
         }
     }
 
-    public function testNoDebugStartsInTheConsoleProcessWithoutAWarning(): void
+    /**
+     * @see https://github.com/crazy-goat/workerman-bundle/issues/1362
+     */
+    public function testReloadWithoutDebugLoadsNewCodeAndANewContainer(): void
     {
-        [$exit, $output] = $this->console(['workerman:server', 'start', '-d', '--no-debug']);
-
+        $prod = ['--env=prod', '--no-debug'];
+        [$exit, $output] = $this->console(['workerman:server', 'start', '-d', ...$prod]);
         self::assertSame(0, $exit, $output);
-        $this->assertResponse(['code' => 'one'], $output);
+        $this->assertResponse(['code' => 'one', 'config' => 'one'], $output);
         self::assertStringNotContainsString('[WARN] The master keeps', $this->log());
+
+        $this->writeController('two');
+        $this->writeServices('two');
+        \exec('rm -rf ' . \escapeshellarg($this->dir . '/var/cache/prod'));
+        [$exit, $output] = $this->console(['cache:warmup', ...$prod]);
+        self::assertSame(0, $exit, $output);
+        [$exit, $output] = $this->console(['workerman:server', 'reload', ...$prod]);
+        self::assertSame(0, $exit, $output);
+
+        $this->assertResponse(['code' => 'two', 'config' => 'two'], $output);
     }
 
     public function testAConsoleWithoutTheRuntimeStartsAsBeforeAndWritesAWarning(): void
@@ -235,6 +248,26 @@ final class CleanStartE2ETest extends TestCase
             '[WARN] The master keeps the code of the console command, so a reload can keep old code, configuration and env values: the console script does not use "vendor/autoload_runtime.php" of symfony/runtime.',
             $this->log(),
         );
+    }
+
+    public function testAConsoleWithoutTheRuntimeKeepsOldCodeWithoutDebugAndSaysSo(): void
+    {
+        $prod = ['WMB_CLEAN_ENV' => 'prod', 'WMB_VALUE' => 'one'];
+        $script = 'clean_start_plain_console.php';
+        [$exit, $output] = $this->console(['workerman:server', 'start', '-d'], [], $prod, $script);
+        self::assertSame(0, $exit, $output);
+        $this->assertResponse(['code' => 'one'], $output);
+        self::assertStringContainsString('[WARN] The master keeps the code of the console command', $this->log());
+
+        $this->writeController('two');
+        $this->writeServices('two');
+        \exec('rm -rf ' . \escapeshellarg($this->dir . '/var/cache/prod'));
+        [$exit, $output] = $this->console(['cache:warmup'], [], $prod, $script);
+        self::assertSame(0, $exit, $output);
+        [$exit, $output] = $this->console(['workerman:server', 'reload'], [], $prod, $script);
+        self::assertSame(0, $exit, $output);
+
+        $this->assertResponse(['code' => 'one', 'config' => 'two'], $output);
     }
 
     private function log(): string

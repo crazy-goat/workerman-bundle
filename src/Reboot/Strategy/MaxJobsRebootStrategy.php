@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Reboot\Strategy;
 
+use CrazyGoat\WorkermanBundle\Reboot\ReloadTurn;
+
 final class MaxJobsRebootStrategy implements RebootStrategyInterface
 {
     private int $jobsCount = 0;
@@ -26,6 +28,6 @@ final class MaxJobsRebootStrategy implements RebootStrategyInterface
 
     public function shouldReboot(): bool
     {
-        return ++$this->jobsCount >= $this->maxJobs;
+        return ++$this->jobsCount >= $this->maxJobs && ReloadTurn::take();
     }
 }

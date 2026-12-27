@@ -16,4 +16,10 @@ spl_autoload_register(static function (string $class): void {
     }
 });
 
-(new Application(new CleanStartKernel('dev', true, (string) getenv('WMB_CLEAN_APP_DIR'))))->run();
+$environment = getenv('WMB_CLEAN_ENV');
+
+(new Application(new CleanStartKernel(
+    $environment === false ? 'dev' : $environment,
+    $environment === false,
+    (string) getenv('WMB_CLEAN_APP_DIR'),
+)))->run();
