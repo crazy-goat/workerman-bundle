@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `ext-grpc` start warning now ignores a `GRPC_ENABLE_FORK_SUPPORT` from `.env`, sees `grpc.enable_fork_support` in `php.ini`, and has its own text for `0` (#1350)
 - A scheduled task runs again after a change of `user` when an old task file of the earlier user stays. The scheduler removes the file, or writes one line that names it (#1337)
 - **Breaking**: workers now write to `log_file` when `root` starts the server with a `user`. A log directory that the server creates belongs to that user. In other cases the group of that user can write a file of `root:root`, and `start` warns when the workers still cannot write. See [UPGRADE.md](UPGRADE.md#log-file-permissions-on-a-root-start) (#1261)
-- A stop no longer removes a Unix socket file that another server made, and two servers that start at the same time on one path no longer both run (#1260)
+- A stop no longer removes a Unix socket file that another server made, and a server waits up to 5 seconds for another server that starts at the same time on the same path (#1260)
 - **Breaking**: the `status` command now shows a line with `[busy]` for a process that does not answer, for example a process that blocks in its method. It waits for each process, at most `status_timeout`. See [UPGRADE.md](UPGRADE.md#status-waits-for-each-process) (#1296)
 
 ### Security

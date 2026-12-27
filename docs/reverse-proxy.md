@@ -258,7 +258,7 @@ Rules for the socket file:
 - A reload keeps the socket. A stop removes the file, but not a file that another server made at the same path after the start.
 - Two servers with the same path are a configuration error. When they start at the same time, one of them stops with an error.
   For this, the server locks the directory of the socket (`flock`) for a short time.
-  It waits at most 5 seconds for the lock, and then it stops with an error.
+  If another process holds the lock for 5 seconds, the server writes a `[WARN]` line to `log_file` and starts without the lock.
 - On macOS, a socket with a full connection queue refuses a new connection, like a socket that nobody uses.
   A second server can then remove the file of the first one. Do not start two servers with the same path.
 - After a crash, the file stays. The next start removes it, if no worker is still alive. If only the master stopped, the workers still answer on the socket. Stop them first.

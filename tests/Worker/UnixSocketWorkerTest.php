@@ -115,7 +115,7 @@ final class UnixSocketWorkerTest extends TestCase
         }
     }
 
-    public function testListenStopsWhenTheDirectoryStaysLocked(): void
+    public function testALockOfAnotherProcessDoesNotBlockTheStart(): void
     {
         $directory = \fopen($this->dir, 'r');
         self::assertIsResource($directory);
@@ -123,13 +123,16 @@ final class UnixSocketWorkerTest extends TestCase
         $worker = new UnixSocketWorker($this->dir . '/s', ['name' => 'web']);
         (new \ReflectionProperty(UnixSocketWorker::class, 'lockSeconds'))->setValue($worker, 0);
 
+        $logFile = Worker::$logFile;
+        Worker::$logFile = $this->dir . '/log';
+
         try {
             $worker->listen(false);
-            self::fail('The server listens without the lock');
-        } catch (UnixSocketException $e) {
-            self::assertStringContainsString('another process holds a lock', $e->getMessage());
-            self::assertFileDoesNotExist($this->dir . '/s');
+
+            self::assertSame('socket', \filetype($this->dir . '/s'));
+            self::assertStringContainsString('starts without the lock', (string) \file_get_contents($this->dir . '/log'));
         } finally {
+            Worker::$logFile = $logFile;
             \fclose($directory);
         }
     }
