@@ -98,6 +98,11 @@ What the important lines do:
 - `ExecStart` runs `start` with no `-d`. The command stays in the foreground.
 - `ExecReload` makes `systemctl reload myapp` run the `reload` command.
   It runs as the same `User=`, so it finds the master with the PID file.
+  Do not put a `-` before this command: a reload that fails must be visible.
+- The unit needs no `ExecStop`, because `KillSignal` stops the server.
+  If you add one, write `ExecStop=-/usr/bin/php ...`.
+  `stop` exits with code 1 when no server runs, for example after the server ended on its own.
+  The `-` tells systemd to accept this code.
 - `KillSignal=SIGINT` is the signal that `workerman:server stop` sends to the master process.
   The master stops the workers and ends.
   The default signal of systemd is `SIGTERM`, which the master handles in the same way.
