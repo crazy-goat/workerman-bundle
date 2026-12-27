@@ -161,6 +161,7 @@ final class ServerManagerTest extends TestCase
         if (!\function_exists('posix_geteuid') || \posix_geteuid() !== 0 || \posix_getpwnam('nobody') === false) {
             $this->markTestSkipped('Needs root and the user "nobody".');
         }
+        chmod($this->tmpDir, 0755);
         $log = $this->tmpDir . '/logs/workerman.log';
         $this->configLoader->setWorkermanConfig(['pid_file' => $this->pidFile, 'log_file' => $log, 'user' => 'nobody']);
 
