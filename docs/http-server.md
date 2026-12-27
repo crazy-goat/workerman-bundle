@@ -88,6 +88,10 @@ The server closes the connection after the response when:
 - the request has the header `Connection: close`.
 
 The response then has the header `Connection: close`.
+A file of 2 MB or more is sent in parts. The server closes the connection after the last part.
+After a file of any size, it first ends its side of the connection.
+For 1 second it then reads and discards what the client still sends.
+The timeouts still close a connection when the client does not read.
 
 A timer looks at all connections.
 It runs every quarter of the shortest timeout that is not `0`, but not more than once per second.
@@ -426,7 +430,9 @@ The server sends a Symfony response in the way that fits its type.
 - Symfony can remove the body of a file response. Then the server sends no file and does not open it.
   This happens with a `1xx`, `204` or `304` status.
   It also happens with the `X-Sendfile` or `X-Accel-Redirect` hand-off, where the server in front sends the file.
-  The reply keeps the `Content-Length` that `prepare()` set: the file size for the hand-off, `0` for the empty statuses.
+  The hand-off reply keeps the `Content-Length` of the file that `prepare()` set.
+- A `204` or `304` response has no `Content-Length` and no default `Content-Type`.
+  A `304` response keeps a `Content-Length` that the application sets after `prepare()`.
 
 ### X-Sendfile and X-Accel-Redirect
 
