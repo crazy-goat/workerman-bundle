@@ -11,6 +11,9 @@ workerman:
 
 `GET http://127.0.0.1:9100/metrics` then gives the values. Each other path gets 404.
 
+If another process uses the address, `start` stops with an error.
+`restart` stops the old server first, so then no server runs. Check the address before you change `listen`.
+
 A process of its own, `[Metrics]`, serves the endpoint. So a busy HTTP worker does not block a scrape.
 
 ## Metrics
