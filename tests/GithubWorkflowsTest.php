@@ -177,6 +177,44 @@ final class GithubWorkflowsTest extends TestCase
         $this->assertStringContainsString('if [ "$CODE" = "true" ]', $ciOk);
     }
 
+    public function testRootOnlyTestsHaveANameThatTheCiFilterSelects(): void
+    {
+        $workflow = (string) file_get_contents(dirname(__DIR__) . '/.github/workflows/tests.yaml');
+        $unselected = [];
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(__DIR__, \FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            self::assertInstanceOf(\SplFileInfo::class, $file);
+            if (!str_ends_with($file->getFilename(), 'Test.php')) {
+                continue;
+            }
+            foreach ($this->rootOnlyTests((string) file_get_contents($file->getPathname())) as $name) {
+                if (!str_starts_with($name, 'testRoot') && !str_contains($workflow, $name)) {
+                    $unselected[] = $file->getFilename() . '::' . $name;
+                }
+            }
+        }
+
+        self::assertSame([], $unselected, 'CI runs these root-only tests only if their names start with "testRoot".');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function rootOnlyTests(string $source): array
+    {
+        $parts = (array) preg_split('/^    (?:public|protected|private)(?: static)? function (\w+)/m', $source, -1, \PREG_SPLIT_DELIM_CAPTURE);
+        $bodies = [];
+        $counter = \count($parts);
+        for ($index = 1; $index + 1 < $counter; $index += 2) {
+            $bodies[(string) $parts[$index]] = (string) $parts[$index + 1];
+        }
+        $guards = array_keys(array_filter($bodies, static fn(string $body): bool => preg_match('/get(?:e)?uid\(\) !== 0/', $body) === 1 && str_contains($body, 'markTestSkipped')));
+        $calls = $guards === [] ? null : '/(?:->|::)(?:' . implode('|', $guards) . ')\(/';
+
+        return array_values(array_filter(array_keys($bodies), static fn(string $name): bool => str_starts_with($name, 'test')
+            && (\in_array($name, $guards, true) || \in_array('setUp', $guards, true) || ($calls !== null && preg_match($calls, $bodies[$name]) === 1))));
+    }
+
     public function testRootOnlyPermissionTestsRunAsRootAndGateCi(): void
     {
         $content = $this->jobContent('tests-root-permissions');

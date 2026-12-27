@@ -90,7 +90,7 @@ final class RuntimeFilesStartTest extends TestCase
 
     private function killServers(): void
     {
-        $script = preg_quote($this->project() . '/tests/Fixtures/runtime_files_app.php', '~');
+        $script = preg_quote($this->project() . '/tests/Fixtures/runtime_files_', '~') . '(?:app|console)\.php';
         $server = sprintf('~^(?:WorkerMan: master process +start_file=%s|\S*php\S* %1$s |WorkerMan: worker process .*127\.0\.0\.1:%d\b)~', $script, $this->port);
         exec('ps -ww -A -o pgid=,command=', $processes);
         foreach ($processes as $process) {
@@ -247,7 +247,7 @@ final class RuntimeFilesStartTest extends TestCase
 
     #[TestWith([0755, 'runs'])]
     #[TestWith([01777, 'named'])]
-    public function testATaskFileOfAnEarlierUserDoesNotStopATaskSilently(int $mode, string $outcome): void
+    public function testRootDoesNotStopATaskSilentlyForATaskFileOfAnEarlierUser(int $mode, string $outcome): void
     {
         $this->needRoot();
         mkdir($this->run, 0700);
@@ -271,7 +271,7 @@ final class RuntimeFilesStartTest extends TestCase
     #[TestWith(['made by the bundle'])]
     #[TestWith(['of root'])]
     #[TestWith(['of root, with a log of an earlier start'])]
-    public function testWorkersOfARootStartWriteTheLogAlsoAfterItIsCut(string $layout): void
+    public function testRootStartWorkersWriteTheLogAlsoAfterItIsCut(string $layout): void
     {
         $this->needRoot();
         $this->user = 'nobody';
@@ -304,7 +304,7 @@ final class RuntimeFilesStartTest extends TestCase
         self::assertStringNotContainsString('Permission denied', (string) file_get_contents($this->run . '/stdout.log'));
     }
 
-    public function testWorkersOfAZeroDowntimeRestartWriteTheLogOfARootStart(): void
+    public function testRootZeroDowntimeRestartWorkersWriteTheLog(): void
     {
         $this->needRoot();
         $this->user = 'nobody';
@@ -314,7 +314,7 @@ final class RuntimeFilesStartTest extends TestCase
         self::assertSame(0, $code, $output);
         $first = $this->waitForAnotherWorker('');
 
-        [$code, $output] = $this->console(['restart', '-d', '--zero-downtime']);
+        [$code, $output] = $this->console(['workerman:server', 'restart', '-d', '--zero-downtime'], 'runtime_files_console.php');
         self::assertSame(0, $code, $output);
 
         $this->assertWorkerWrote($this->logs . '/workerman.log', $this->waitForAnotherWorker($first));
