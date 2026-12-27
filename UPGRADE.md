@@ -122,6 +122,32 @@ Before, unread input could reset the connection.
 A client that does not close its side keeps the connection open for this second.
 The connection counts for `max_connections` during this time.
 
+### A certificate that OpenSSL refuses stops the start
+
+`start` and `restart` now give `local_cert`, `local_pk`, the passphrase and `ciphers` to OpenSSL before the server starts.
+When OpenSSL refuses them, the command stops with a non-zero exit code.
+`restart` then keeps the old server.
+
+Before, the server started, but each TLS handshake failed.
+An example is an RSA key with 1024 bits at security level 2.
+
+**Migration:** use a certificate that your OpenSSL accepts.
+To keep the old certificate, lower the security level, for example `ciphers: 'DEFAULT@SECLEVEL=0'`.
+This makes TLS weaker.
+
+### A `StreamedResponse` does not send discarded output
+
+Before, the client also got output that your callback discarded with `ob_clean()`, `ob_end_clean()` or `ob_get_clean()`.
+Now it gets only the output that you keep.
+
+When the callback throws, the client no longer gets the part of the body that was still in the buffer.
+The body is broken in both cases.
+
+The warning `The stream callback threw after the response was cut.` no longer has the exception object in `context.exception`.
+It has `exception_class`, `exception_message`, `file` and `line`.
+
+**Migration:** to send output, do not discard it. Use `ob_flush()` before you clean a buffer.
+
 ---
 
 ## Upgrading to 0.37
