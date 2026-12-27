@@ -2199,6 +2199,40 @@ final class StaticFilesMiddlewareTest extends TestCase
         }
     }
 
+    /**
+     * @return iterable<string, array{string, string|null}>
+     */
+    public static function wildcardAcceptEncodings(): iterable
+    {
+        yield 'any encoding takes the first variant' => ['*', 'br'];
+        yield 'an excluded encoding is not taken by the wildcard' => ['br;q=0, *', 'gzip'];
+        yield 'a wildcard of quality 0 takes no variant' => ['*;q=0', null];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('wildcardAcceptEncodings')]
+    public function testPrecompressedFollowsTheWildcard(string $acceptEncoding, ?string $encoding): void
+    {
+        file_put_contents($this->rootDirectory . '/app.js', 'console.log("plain");');
+        file_put_contents($this->rootDirectory . '/app.js.br', 'fake-br-bytes');
+        file_put_contents($this->rootDirectory . '/app.js.gz', 'fake-gz-bytes');
+
+        try {
+            $middleware = new StaticFilesMiddleware($this->rootDirectory, [], false, ['br', 'gzip']);
+
+            $request = $this->createRequest('/app.js');
+            $request->setHeader('Accept-Encoding', $acceptEncoding);
+            $next = fn(): Response => new Response(404);
+
+            $response = $middleware($request, $next);
+
+            $this->assertSame($encoding, $response->getHeader('Content-Encoding'));
+        } finally {
+            @unlink($this->rootDirectory . '/app.js');
+            @unlink($this->rootDirectory . '/app.js.br');
+            @unlink($this->rootDirectory . '/app.js.gz');
+        }
+    }
+
     public function testPrecompressedVariantSupportsConditionalRequests(): void
     {
         file_put_contents($this->rootDirectory . '/app.js', 'console.log("plain");');

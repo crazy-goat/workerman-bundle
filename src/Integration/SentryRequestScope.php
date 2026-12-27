@@ -38,7 +38,7 @@ final readonly class SentryRequestScope
 
     public function discardBuffered(): void
     {
-        if (method_exists(SentrySdk::class, 'getGlobalScope')) {
+        if ($this->sdkHas('getGlobalScope')) {
             $scope = $this->invoke(SentrySdk::getIsolationScope(...));
             $globalScope = $this->invoke(SentrySdk::getGlobalScope(...));
             \assert(\is_object($globalScope));
@@ -51,6 +51,11 @@ final readonly class SentryRequestScope
         $hub = $this->invoke([SentrySdk::class, 'getCurrentHub']);
         $this->invoke(SentrySdk::init(...));
         $this->invoke([SentrySdk::class, 'setCurrentHub'], $hub);
+    }
+
+    private function sdkHas(string $method): bool
+    {
+        return method_exists(SentrySdk::class, $method);
     }
 
     private function changeScope(string $isolationScopeMethod, string $hubMethod): void

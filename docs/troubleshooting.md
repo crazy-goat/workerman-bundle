@@ -250,8 +250,10 @@ Such a child can **deadlock** on these threads, unless you turn fork support on.
   With `GRPC_ENABLE_FORK_SUPPORT=1`, the server then did not start in our tests
   (`Oops, failed to shutdown gRPC Core after fork()`).
 
-The server prints a warning at start-up when the `grpc` extension is loaded
-and `GRPC_ENABLE_FORK_SUPPORT` is unset.
+When the `grpc` extension is loaded, `start` writes one warning to the log file.
+The warning is about fork support when the environment at the start of PHP does not have `GRPC_ENABLE_FORK_SUPPORT=1`
+and `php.ini` does not have `grpc.enable_fork_support=1`. A line in a `.env` file does not count.
+The value `0` has its own warning.
 
 Without fork support, a gRPC **call** in a worker can also hang.
 In our tests, a call with a 200 ms deadline never returned in some workers.

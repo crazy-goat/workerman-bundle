@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deprecated
+
+- The `workerman.runtime_dir` option, which never had an effect, is deprecated. Use `WORKERMAN_RUNTIME_DIR`. See [UPGRADE.md](UPGRADE.md#runtime_dir-is-deprecated) (#1341)
+
 ### Fixed
 
 - **Breaking**: a scheduler or a supervised process that cannot boot the application now waits longer before each new try, also with `restart.delay: 0`. With `restart.delay` above `0`, the delay applies to the scheduler too. See [UPGRADE.md](UPGRADE.md#a-scheduler-or-a-process-that-cannot-boot-waits-before-the-next-start) (#1354) (#1303)
@@ -14,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Messenger consumer that cannot save its restart state now waits 5 seconds after a failed run (#1354)
 - The error messages of Messenger consumers and scheduled tasks in the Workerman log hide passwords (#1354)
 - Static files, error responses, health checks and responses of a middleware now have a `Date` header (#1281)
+- `servers[].processes` and `servers[].body_size_cap` now accept an explicit `null`. It gives the default (#1269)
+- `StaticFilesMiddleware` now serves a pre-compressed file for `Accept-Encoding: *` (#1255)
+- `start` and `restart` now warn when a server ignores `local_cert`, `local_pk`, `socket_mode`, `socket_user` or `socket_group` because of its `listen` scheme (#1259)
+- **Breaking**: `workerman:build:phar --include-tests` now adds only `tests/`. It no longer packs `.env`, `var/`, `build/`, `docs/` or `.git/`. See [UPGRADE.md](UPGRADE.md#--include-tests-adds-only-the-tests-directory) (#1218)
+- **Breaking**: `start` and `restart` now refuse a `pid_file` that ends with `.status` or `.server-status`, because another server can use this path for its status file. See [UPGRADE.md](UPGRADE.md#a-pid_file-cannot-end-with-status-or-server-status) (#1338)
+- The server now starts when `APP_CACHE_DIR` is set and your kernel does not use it. `start` reads the config cache from the cache directory of the kernel (#1347)
+- The `ext-grpc` start warning now ignores a `GRPC_ENABLE_FORK_SUPPORT` from `.env`, sees `grpc.enable_fork_support` in `php.ini`, and has its own text for `0` (#1350)
 - `file_monitor` now reloads the workers after a removed or moved file, and watches a `source_dir` directory that is created again (#1274)
 - **Breaking**: `start` and `restart` now stop when OpenSSL refuses the TLS certificate or key, for example a key that is too small. See [UPGRADE.md](UPGRADE.md#a-certificate-that-openssl-refuses-stops-the-start) (#1278)
 - **Breaking**: a `StreamedResponse` no longer sends output that the callback discards, and drops the unsent rest of the body when the callback throws. A cut is also reported when the callback then throws another error, and the logger no longer gets the exception object. See [UPGRADE.md](UPGRADE.md#a-streamedresponse-does-not-send-discarded-output) (#1246)
@@ -22,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **Breaking**: an empty static files root, or `/`, is now refused. An empty root served the files of the working directory. See [UPGRADE.md](UPGRADE.md#an-empty-static-files-root-or-is-refused) (#1242)
+
+### Internal
+
+- `bin/check-upgrade-exceptions.php` no longer reads type names from the exception hierarchy tree (#1235)
 
 ## [0.37.0] - 2026-12-27
 

@@ -18,7 +18,7 @@ final class DeploymentDocTest extends TestCase
         $leaves = DocsHelper::configLeaves();
         $page = DocsHelper::read(self::PAGE);
 
-        foreach (['user', 'group', 'stop_timeout', 'runtime_dir', 'pid_file', 'log_file', 'stdout_file'] as $key) {
+        foreach (['user', 'group', 'stop_timeout', 'pid_file', 'log_file', 'stdout_file'] as $key) {
             self::assertArrayHasKey($key, $leaves);
             self::assertStringContainsString('`' . $key . '`', $page);
         }

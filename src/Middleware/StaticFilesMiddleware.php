@@ -200,7 +200,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
         $qualities = AcceptEncoding::qualities($acceptEncoding);
 
         foreach ($this->precompressed as $encoding) {
-            if (($qualities[$encoding] ?? 0.0) <= 0.0) {
+            if (($qualities[$encoding] ?? $qualities['*'] ?? 0.0) <= 0.0) {
                 continue;
             }
             $variantPath = $filePath . self::PRECOMPRESSED_SUFFIXES[$encoding];

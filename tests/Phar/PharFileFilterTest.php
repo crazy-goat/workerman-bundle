@@ -36,6 +36,28 @@ final class PharFileFilterTest extends TestCase
         self::assertTrue($filter->shouldInclude($this->file('tests/Unit/FooTest.php')));
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function alwaysExcludedPaths(): iterable
+    {
+        yield 'env file' => ['.env'];
+        yield 'local env file' => ['.env.local'];
+        yield 'var' => ['var/log/app.log'];
+        yield 'build' => ['build/app.phar'];
+        yield 'docs' => ['docs/index.md'];
+        yield 'git' => ['.git/config'];
+        yield 'github' => ['.github/workflows/ci.yaml'];
+        yield 'archive in the root' => ['app.phar'];
+        yield 'tool config' => ['rector.php'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('alwaysExcludedPaths')]
+    public function testIncludeTestsKeepsTheOtherExclusions(string $path): void
+    {
+        self::assertFalse($this->filter(includeTests: true)->shouldInclude($this->file($path)));
+    }
+
     public function testExcludesTestsWhenIncludeTestsIsFalse(): void
     {
         $filter = $this->filter(includeTests: false);

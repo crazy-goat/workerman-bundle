@@ -15,12 +15,14 @@ use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
+use CrazyGoat\WorkermanBundle\Util\GrpcForkSupport;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
+use CrazyGoat\WorkermanBundle\Util\PidFilePath;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\FileMonitorWorker;
-use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
+use CrazyGoat\WorkermanBundle\Worker\IgnoredServerOptions;
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
 use CrazyGoat\WorkermanBundle\Worker\MessengerWorker;
 use CrazyGoat\WorkermanBundle\Worker\MiddlewareCheck;
@@ -162,14 +164,6 @@ readonly class Runner implements RunnerInterface
     }
 
     /**
-     * @param mixed[] $server
-     */
-    private function listenScheme(#[\SensitiveParameter] array $server): ListenScheme
-    {
-        return ListenScheme::fromListen(\is_string($server['listen'] ?? null) ? $server['listen'] : '');
-    }
-
-    /**
      * @param mixed[] $config
      */
     private function logIgnoredServerOptions(#[\SensitiveParameter] array $config): void
@@ -179,28 +173,11 @@ readonly class Runner implements RunnerInterface
         }
 
         foreach ($this->servers($config) as $server) {
-            if (($server['ssl_options'] ?? []) !== [] && !$this->listenScheme($server)->requiresSslContext()) {
-                $this->logStartupWarning(\sprintf('[WARN] The server "%s" ignores "ssl_options": it does not listen with https://, so it uses no TLS.', $server['name'] ?? ''));
-            }
-
-            if (isset($server['socket']['ipv6_v6only']) && $this->listensWithoutIpv6($server)) {
-                $this->logStartupWarning(\sprintf('[WARN] The server "%s" ignores "socket.ipv6_v6only": it does not listen on an IPv6 address.', $server['name'] ?? ''));
+            $warning = IgnoredServerOptions::warning($server);
+            if ($warning !== null) {
+                $this->logStartupWarning($warning);
             }
         }
-    }
-
-    /**
-     * @param mixed[] $server
-     */
-    private function listensWithoutIpv6(#[\SensitiveParameter] array $server): bool
-    {
-        if ($this->listenScheme($server) === ListenScheme::HttpUnix) {
-            return true;
-        }
-
-        $host = \parse_url(\is_string($server['listen'] ?? null) ? $server['listen'] : '', \PHP_URL_HOST);
-
-        return \filter_var($host, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4) !== false;
     }
 
     /**
@@ -244,7 +221,7 @@ readonly class Runner implements RunnerInterface
     {
         return new ConfigLoader(
             projectDir: $this->kernelFactory->getProjectDir(),
-            cacheDir: $this->getCacheDir(),
+            cacheDir: $this->kernelFactory->getCacheDir(),
             isDebug: $this->kernelFactory->isDebug(),
             logger: $this->logger,
         );
@@ -500,6 +477,9 @@ readonly class Runner implements RunnerInterface
                 $logFile,
             ));
         }
+        if ($this->isStartOrRestart()) {
+            PidFilePath::assertUsable($pidFile);
+        }
         $stopTimeout = $config['stop_timeout'];
         $maxPackageSize = $config['max_package_size'];
         assert(is_int($stopTimeout));
@@ -556,14 +536,11 @@ readonly class Runner implements RunnerInterface
             return;
         }
 
-        $forkSupport = $_ENV['GRPC_ENABLE_FORK_SUPPORT'] ?? \getenv('GRPC_ENABLE_FORK_SUPPORT');
-        if ($forkSupport !== '1' && $forkSupport !== 'true') {
-            $this->logStartupWarning('[WARN] grpc extension detected but GRPC_ENABLE_FORK_SUPPORT is not set: forked children (scheduler tasks, supervised processes) can deadlock. Set GRPC_ENABLE_FORK_SUPPORT=1 before starting the server — see docs/troubleshooting.md "gRPC Extension and Fork Safety".');
-
-            return;
-        }
-
-        $this->logStartupWarning('[WARN] grpc extension detected: workers and forked task children are terminated with SIGKILL on completion because grpc_shutdown() can hang in forked children — destructors are skipped for them. See docs/troubleshooting.md "gRPC Extension and Fork Safety".');
+        $this->logStartupWarning(GrpcForkSupport::startupWarning(
+            \getenv('GRPC_ENABLE_FORK_SUPPORT'),
+            (string) ($_SERVER['SYMFONY_DOTENV_VARS'] ?? ''),
+            \ini_get('grpc.enable_fork_support'),
+        ));
     }
 
     protected static function grpcLoaded(): bool
@@ -784,16 +761,5 @@ readonly class Runner implements RunnerInterface
     private function getCacheWarmupTimeout(): int
     {
         return $this->cacheWarmupTimeout;
-    }
-
-    private function getCacheDir(): string
-    {
-        $environment = $this->kernelFactory->getEnvironment();
-
-        if (isset($_SERVER['APP_CACHE_DIR']) && $_SERVER['APP_CACHE_DIR'] !== '') {
-            return $_SERVER['APP_CACHE_DIR'] . '/' . $environment;
-        }
-
-        return $this->kernelFactory->getCacheDir();
     }
 }

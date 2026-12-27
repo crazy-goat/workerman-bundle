@@ -29,7 +29,7 @@ final readonly class PharFileFilter
             return false;
         }
 
-        if (!$this->includeTests && PharBuilder::isExcluded($relativePath)) {
+        if (PharBuilder::isExcluded($relativePath, $this->includeTests)) {
             return false;
         }
 
