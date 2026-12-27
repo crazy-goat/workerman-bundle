@@ -79,6 +79,18 @@ final class StreamedResponseAbortTest extends TestCase
             }
         }), '1.1'];
 
+        yield from self::streamWriterResponses();
+
+        yield from self::indirectResponses();
+
+        yield from self::symfonyResponses();
+    }
+
+    /**
+     * @return iterable<string, array{\Closure(self): StreamedResponse, string}>
+     */
+    private static function streamWriterResponses(): iterable
+    {
         yield 'CSV export with fputcsv' => [static fn(self $test): StreamedResponse => new StreamedResponse(static function () use ($test): void {
             $output = fopen('php://output', 'w');
             assert($output !== false);
@@ -101,8 +113,13 @@ final class StreamedResponseAbortTest extends TestCase
             }
         }), '1.1'];
 
-        yield from self::indirectResponses();
+    }
 
+    /**
+     * @return iterable<string, array{\Closure(self): StreamedResponse, string}>
+     */
+    private static function symfonyResponses(): iterable
+    {
         if (class_exists(StreamedJsonResponse::class)) {
             yield 'StreamedJsonResponse' => [static fn(self $test): StreamedResponse => new StreamedJsonResponse(['rows' => $test->items()]), '1.1'];
         }
