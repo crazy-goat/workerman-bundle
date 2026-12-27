@@ -47,6 +47,20 @@ A supervised process that cannot boot now throws `WorkerStartException`, not the
 Its message names the class of that exception and hides passwords.
 See [Restart delay](docs/supervisor.md#restart-delay).
 
+### An empty static files root or `/` is refused
+
+`start` and `restart` now stop with a non-zero exit code when the root directory is empty or `/`.
+This applies to `root_dir` with `serve_files: true` and to `$rootDirectory` of a `StaticFilesMiddleware`.
+The constructor throws `StaticFileMiddlewareException`.
+
+Before, an empty root and `root_dir: '/'` served the files of the working directory, usually the project directory.
+A `$rootDirectory` of `/` in a service served no file.
+
+**Migration:** set the root to a directory with public files only, for example `%kernel.project_dir%/public`.
+If you do not serve files, remove the middleware or `serve_files`.
+If the root comes from an `%env()%` value, make sure that the variable is not empty.
+The check before the start does not read such a value, so the new workers cannot start.
+
 ### A plain stop or reload finishes what already arrived
 
 Before, a plain `stop`, `reload` or a reload strategy closed each connection at once.

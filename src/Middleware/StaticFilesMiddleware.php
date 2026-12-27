@@ -78,6 +78,12 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
      */
     public function __construct(string $rootDirectory, array $allowedExtensions = [], private bool $followSymlinks = false, array $precompressed = [])
     {
+        if (rtrim(trim($rootDirectory), '/') === '') {
+            throw new StaticFileMiddlewareException(
+                'The root directory of the static files middleware must not be empty or "/".',
+            );
+        }
+
         if ($this->isPharPath($rootDirectory)) {
             $this->rootRealPath = rtrim($rootDirectory, '\\/');
         } else {

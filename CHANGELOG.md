@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking**: `WorkerStoppingEvent`, the kernel shutdown and the span flush now happen after the last request of a stop or reload, so no request boots the kernel again. See [UPGRADE.md](UPGRADE.md#workerstoppingevent-comes-after-the-last-request) (#1345)
 - A worker with the `select` event loop no longer misses a stop or reload signal until its next timer or network event. It wakes once a second (#1360)
 
+### Security
+
+- **Breaking**: an empty static files root, or `/`, is now refused. An empty root served the files of the working directory. See [UPGRADE.md](UPGRADE.md#an-empty-static-files-root-or-is-refused) (#1242)
+
 ## [0.37.0] - 2026-12-27
 
 ### Changed

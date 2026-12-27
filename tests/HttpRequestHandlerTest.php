@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Exception\StaticFileMiddlewareException;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\ResponseConverter;
@@ -314,9 +315,21 @@ final class HttpRequestHandlerTest extends TestCase
         $this->assertSame($this->handler, $this->handler->withRootDirectory(sys_get_temp_dir()));
     }
 
-    public function testHandlerWithEmptyRootDirectory(): void
+    #[DataProvider('emptyRootDirectoryProvider')]
+    public function testHandlerRefusesEmptyRootDirectory(string $rootDirectory): void
     {
-        $this->assertSame($this->handler, $this->handler->withRootDirectory(''));
+        $this->expectException(StaticFileMiddlewareException::class);
+
+        $this->handler->withRootDirectory($rootDirectory);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function emptyRootDirectoryProvider(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'slash' => ['/'];
     }
 
     public function testHandlerChaining(): void
