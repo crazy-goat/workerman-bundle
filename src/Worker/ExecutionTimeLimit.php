@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Http\DateHeader;
+use CrazyGoat\WorkermanBundle\Http\FileStream;
 use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
@@ -151,7 +152,7 @@ final class ExecutionTimeLimit
         try {
             $this->log($request, $worker, $this->trace(\array_slice(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, self::TRACE_DEPTH + 2), 1)));
             $this->answer($connection, $request);
-            $this->flush($worker);
+            $this->flush($worker, $connection);
             OutputCapture::report();
         } finally {
             ProcessTerminator::terminate(0);
@@ -161,7 +162,7 @@ final class ExecutionTimeLimit
     private function stopAfterOverrun(TcpConnection $connection, Request $request, Worker $worker): void
     {
         $this->log($request, $worker, 'none, the request has ended');
-        $connection->close();
+        FileStream::closeAfter($connection);
         Worker::stopAll();
     }
 
@@ -196,10 +197,11 @@ final class ExecutionTimeLimit
         );
         $response->withProtocolVersion($request->protocolVersion());
         DateHeader::addTo($response);
-        $connection->close($response);
+        $connection->send($response);
+        FileStream::closeInStages($connection);
     }
 
-    private function flush(Worker $worker): void
+    private function flush(Worker $worker, TcpConnection $answered): void
     {
         $deadline = microtime(true) + self::FLUSH_SECONDS;
         do {
@@ -209,6 +211,10 @@ final class ExecutionTimeLimit
                     $connection->baseWrite();
                     $pending = true;
                 }
+            }
+            if ($answered->getStatus() === TcpConnection::STATUS_ENDING) {
+                $answered->baseRead($answered->getSocket());
+                $pending = true;
             }
             if ($pending) {
                 usleep(10_000);

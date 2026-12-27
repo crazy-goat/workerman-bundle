@@ -176,12 +176,14 @@ When the time is over, the worker does these steps:
 1. It writes one `[ERROR]` line to the Workerman log file. The line has the server name, the method, the path without the query string and a short stack trace.
 2. It answers `503 Service Unavailable` with `Connection: close`. If a part of the response was sent (also a `103 Early Hints`), it only closes the connection.
 3. It tries for up to one second to write the responses that wait in a send buffer.
+   In this time it also waits for the client of the `503` to close its side, so that unread input does not reset the connection.
 4. It exits, and the master starts a new worker.
 
 The log line contains the path. Do not put secrets, such as reset or invite tokens, in a path.
 
 The limit throws no exception, so `catch (\Throwable $e)` cannot stop it. `finally` blocks do not run.
 `WorkerStoppingEvent` is not sent and the kernel is not shut down. Shutdown functions and destructors run.
+A worker that already stops and waits to finish requests is an exception: it sends the event and shuts the kernel down.
 If they take more than 5 seconds, the system kills the worker.
 Workerman also writes a `process terminated` line.
 
@@ -196,7 +198,8 @@ With `restart.delay: 0`, the new worker starts at once. Then a server where each
 
 One worker handles one request at a time, so the other requests of this worker wait behind the slow one. When the worker exits:
 
-- Its other connections are closed. A client that sent a request there gets no answer, not a `503`.
+- Its other connections are closed, and a response that is not fully sent after 1 second is cut.
+  A client that sent a request there gets no answer, not a `503`.
   We tested 10 clients, one worker and a limit of 1 second.
   60 requests gave 12 expiries (`503`) and 12 more requests without any answer.
 - Requests after the slow one on the same connection (pipelining) get no answer.

@@ -10,6 +10,9 @@ You can turn each strategy on or off.
 Use different strategies for `dev` and `prod`.
 The config keys and their defaults are in the [configuration reference](configuration.md#reload_strategy).
 
+A reload by a strategy does not cut the responses of other clients.
+The worker finishes them first, for at most `stop_timeout` (see [a plain stop or reload](deployment.md#a-plain-stop-or-reload)).
+
 ## The strategies
 
 | Strategy | What it does | Use it |
