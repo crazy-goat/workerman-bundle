@@ -85,22 +85,7 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
         }, $sendChunkSize);
 
         try {
-            try {
-                $response->sendContent();
-
-                while (ob_get_level() > $initialLevel) {
-                    ob_end_flush();
-                }
-            } catch (\Throwable $e) {
-                try {
-                    $this->rethrowUnlessAbort($e);
-                    unset($e);
-                } finally {
-                    while (ob_get_level() > $initialLevel) {
-                        ob_end_clean();
-                    }
-                }
-            }
+            $this->sendContent($response, $initialLevel);
         } catch (\Throwable $error) {
             $this->failDroppedConnection($dropped, $connection);
 
@@ -118,6 +103,26 @@ final readonly class StreamedResponseStrategy implements RequestMethodAwareRespo
         $this->failDroppedConnection($dropped, $connection);
 
         return new WorkermanResponse($response->getStatusCode(), $headers, '');
+    }
+
+    private function sendContent(SymfonyResponse $response, int $initialLevel): void
+    {
+        try {
+            $response->sendContent();
+
+            while (ob_get_level() > $initialLevel) {
+                ob_end_flush();
+            }
+        } catch (\Throwable $e) {
+            try {
+                $this->rethrowUnlessAbort($e);
+                unset($e);
+            } finally {
+                while (ob_get_level() > $initialLevel) {
+                    ob_end_clean();
+                }
+            }
+        }
     }
 
     /**
