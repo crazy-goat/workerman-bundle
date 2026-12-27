@@ -142,7 +142,7 @@ final class WorkermanCommandUnitTest extends TestCase
             $tester->execute(['action' => 'restart', '--grace' => true]);
 
             self::assertSame(1, $tester->getStatusCode());
-            self::assertStringContainsString('gracefully stopping', $tester->getDisplay());
+            self::assertStringContainsString('gracefully restarting', $tester->getDisplay());
             self::assertStringContainsString('stop failed', $tester->getDisplay());
         } finally {
             $this->killChild($pid);

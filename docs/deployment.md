@@ -117,6 +117,9 @@ What the important lines do:
   `systemctl stop` does not trigger a restart.
   But a `bin/console workerman:server stop` that you run by hand does: use `systemctl stop` instead.
 
+A [start that fails](commands.md#a-start-that-fails) exits with a code other than 0.
+`Restart=always` of this unit also starts the server again after such a failure.
+
 The signal `SIGQUIT` (a graceful stop) is not used here.
 A graceful stop now ends after `graceful_stop_timeout` (see [Stop time and graceful stop](#stop-time-and-graceful-stop)).
 
@@ -127,6 +130,25 @@ systemctl daemon-reload
 systemctl enable --now myapp
 ```
 
+### A dependency that starts later
+
+A [middleware](middlewares.md#the-check-of-the-middlewares) that connects to a service in its constructor stops `start` when the service is down.
+Connect at the first request, or let the supervisor start the server again.
+
+For systemd, set a policy and a pause. `StartLimitIntervalSec=0` removes the limit of five starts in 10 seconds:
+
+```ini
+[Service]
+Restart=on-failure
+RestartSec=5
+
+[Unit]
+StartLimitIntervalSec=0
+```
+
+For Docker, set the policy of the service in the Compose file, `restart: on-failure` or `restart: unless-stopped`.
+With `docker run`, use `--restart on-failure`.
+
 ## Deploy script
 
 The master process reads the config cache and the settings in `workerman.yaml` once, at start.
@@ -135,9 +157,12 @@ A `reload` does not read them again.
 In `prod` (debug is off), the server does not compare `workerman.yaml` with the cache file.
 If `var/cache/prod/workerman/config.cache.php` exists, the server loads it, even when you changed `workerman.yaml` after it was made.
 So after an in-place change of `workerman.yaml`, services or tags, run `bin/console cache:clear` as the runtime user (or remove `var/cache/prod`) before you restart.
-In debug mode, the server builds a stale cache again by itself.
-The exception is a changed `%env()%` value used in `workerman.yaml` (see [configuration.md](configuration.md#env-in-workermanyaml)):
-the server notices the new value at start and warms the cache again by itself, so `PORT=8081 ... restart` just works.
+In debug mode, each `start` and `restart` builds the config cache again from the container.
+So a change in a config file, an imported file or an `#[AsTask]` or `#[AsProcess]` attribute applies at the next start.
+This costs one more kernel boot at start.
+A changed `%env()%` value in `workerman.yaml` is an exception (see [configuration.md](configuration.md#env-in-workermanyaml)).
+The server finds the new value at start and warms the cache again.
+So `PORT=8081 ... restart` works.
 That re-warm writes to the cache directory, so the starting user must own it, or the start fails with an error.
 
 So choose by what changed:
@@ -151,7 +176,7 @@ So choose by what changed:
 With systemd, run them as `systemctl reload myapp` and `systemctl restart myapp`.
 `systemctl reload` only sends the signal and returns at once.
 The new workers are not up yet, so do not test the new code right after it.
-While `restart` runs, the server does not answer for a moment.
+While `restart` runs, the server does not answer for a moment (see [restart without downtime](#restart-without-downtime)).
 A request that takes longer than `stop_timeout` is cut: the client gets an empty reply (see [Stop time and graceful stop](#stop-time-and-graceful-stop)).
 See [Commands](commands.md#stop-restart-and-reload) for the signals and the wait times.
 
@@ -181,8 +206,136 @@ systemctl restart myapp
 ```
 
 Step 3 is the one that people forget: see the next section.
-The server also warms up the cache itself at start when the cache file is missing (in `prod`) or out of date (in debug mode).
+The server also warms up the cache itself at start when the cache file is missing. In debug mode, it does this at each `start` and `restart`.
 Then the user of the unit owns the cache, so this is safe, but the start takes longer.
+
+The unit above starts the server as `www-data`, so no process runs as `root`.
+If you start the server as `root`, read [Root start and runtime files](security.md#root-start-and-runtime-files) first.
+In that case, do not give `var/cache` to the runtime user.
+
+## Restart without downtime
+
+`restart -d --zero-downtime` starts the new server next to the old one, on the same ports.
+The old server stops only when all new HTTP workers listen.
+Use it for a new release directory, or for a change that needs `restart`.
+
+### When you can use it
+
+| Setup | Does it work? |
+|-------|---------------|
+| Linux, server started with `start -d` | Yes |
+| systemd unit in the foreground (the [unit above](#systemd-unit)), Docker or Kubernetes with the server as PID 1 | No. The watcher sees the old main process end, and stops or restarts the service or the container |
+| systemd unit with `Type=forking`, where the master is the main process of the unit | No, for the same reason |
+| macOS | No |
+| A server on a Unix socket, or a server without `reuse_port: true` | No |
+
+In each "No" case the command ends with an error, and the running server does not change.
+There is no way yet to use it with a foreground unit.
+When the running server is in a `.service` cgroup, the command asks `systemctl` for the main process of that service.
+If `systemctl` gives no answer, the command refuses.
+A running server writes what the command needs to know to `<pid_file>.handover`, next to the pid file.
+The command sends signals only to a WorkerMan master of the user that runs the command. It refuses when the files name another process.
+
+When `root` starts the server and another user can change the directory of `pid_file`, the command refuses.
+The directory and its parents must not be group-writable, also not for the group `root`.
+It does not open or read a file there, and it sends no signal. A normal `restart` still works.
+To use `--zero-downtime`, start the server as that user.
+You can also put `pid_file` into a directory that only `root` can change, for example `/run/my-app/`.
+
+### What you need
+
+1. Set `reuse_port: true` on every server.
+2. Use the same `pid_file` path in all releases.
+   The default is inside the project directory, so a new release directory does not find the old server.
+   Put it in a shared directory (see the example below).
+3. Run the old and the new server as the same user. Linux lets only the same user share a port.
+   Keep the `listen` address of every server the same, also the values of `--listen`.
+   The command refuses a difference, because clients of a removed address would get no answer.
+   To change an address, use `restart` without this option.
+4. Set `net.ipv4.tcp_migrate_req=1` (Linux 5.14 or newer, see [the limit](#the-limit-of-this-restart)):
+
+   ```bash
+   echo 'net.ipv4.tcp_migrate_req = 1' | sudo tee /etc/sysctl.d/60-workerman.conf
+   sudo sysctl --system
+   ```
+
+5. Start the server one time with `start -d`, with a version of the bundle that has this option.
+
+An example of steps 1 and 2:
+
+```yaml
+workerman:
+  pid_file: /var/www/myapp/shared/run/workerman.pid
+  servers:
+    - name: web
+      listen: http://127.0.0.1:8080
+      reuse_port: true
+```
+
+### Deploy steps
+
+Do steps 1 to 3 of the [deploy script](#deploy-script). Then switch the symlink and restart:
+
+```bash
+ln -sfn "$RELEASE" /var/www/myapp/current
+cd /var/www/myapp/current
+sudo -u www-data APP_ENV=prod php bin/console workerman:server restart -d --zero-downtime
+```
+
+Do not delete the old release before the command ends. The old workers still use it.
+
+The command does this:
+
+1. It checks the new config and the running server.
+2. It starts the new master. The new HTTP workers boot the application, but do not listen yet.
+3. When all of them are booted, they listen.
+4. The pid file now has the new master.
+5. The command sends `SIGURG` to the old master. Each old HTTP worker accepts the connections that wait in its queue, then closes its port.
+   It ends the running requests, and answers with `Connection: close`.
+6. It waits until the old master and its workers end.
+
+The new server can fail to get ready in `--ready-timeout` seconds (default 30), or it can end.
+Then the command kills it and ends with exit code 1. The old server keeps running.
+
+### While the restart runs, and when something fails
+
+- `start`, `stop`, `restart` and `reload` end with an error while the restart runs.
+  The lock ends with the process of the restart, so a killed command does not block them.
+- `systemctl`, `kill` and other signals still work. The old master can stop or die during the wait.
+  Then the command cancels the switch, stops the new server, and says what happened to the old one.
+- If you press Ctrl+C or send `SIGTERM` to the command before the switch, it stops the new server and ends with exit code 1.
+- If you stop or kill the command after the switch, the new master stops the old server by itself.
+- If the new master dies directly after the switch, the command ends with exit code 1.
+- A master that is killed with `SIGKILL` leaves its workers running. This is true for every master, not only here.
+  They still answer on the port, but `stop` and `status` do not see them.
+  Stop them by hand: `ps -ef | grep 'WorkerMan: worker process'`, then `kill`.
+  Do this before the next `start`, or two releases answer on the same port.
+
+### What happens to background work
+
+- Scheduled tasks, `#[AsProcess]` processes and Messenger consumers of the new server wait.
+  They start only when the old master and all its workers are gone, so they do not run two times.
+  The command kills old workers that are left after `graceful_stop_timeout` plus 5 seconds.
+  For a short time, none of them run. The scheduler skips a task that was due in that time.
+- The command does not check that these new workers can boot. Check the log after the restart.
+- A scheduled task that is still running goes on. Keep the same `pid_file` directory, so that its lock works.
+- A supervised process without `async` does not act on a graceful stop.
+  With such a process, the old server ends only after `graceful_stop_timeout`.
+- The old server closes idle keep-alive connections, see [connections at a graceful stop or reload](#connections-at-a-graceful-stop-or-reload).
+
+### The limit of this restart
+
+Linux has one queue of new connections for each worker that uses `reuse_port`.
+An old worker empties its queue before it closes its port.
+A connection that completes between these two steps is reset, unless `net.ipv4.tcp_migrate_req` is `1`.
+With `1`, Linux moves it to another worker. The command prints a warning when the value is not `1`.
+In Docker, set it with `--sysctl net.ipv4.tcp_migrate_req=1`.
+
+In load tests with many parallel clients, up to about 40 requests in a million failed with `0`.
+With `1`, 38 of 39 runs had no failure. One keep-alive run had 32 failures, one for each client. The cause is not known.
+This is a measurement, not a proof. A request that runs longer than `graceful_stop_timeout` is still cut.
+A client that reuses an idle keep-alive connection can meet the moment when the server closes it, as with any restart or keep-alive timeout.
+Pipelined requests after the first answer with `Connection: close` get no answer.
 
 ## Config cache and the runtime user
 
@@ -287,7 +440,10 @@ Why the file looks like this:
 - `USER www-data` comes before `cache:warmup`.
   So `www-data` owns `var/cache/prod/workerman/config.cache.php`, and the server accepts it (see [the config cache](#config-cache-and-the-runtime-user)).
   The container ran as `uid=33(www-data)`, and the cache files had the owner `33`.
-- If you must warm up as `root`, remove the `USER www-data` line before `RUN composer install`, add `&& chown -R www-data:www-data var` at the end of that `RUN`, and put `USER www-data` after it.
+- If you must warm up as `root`:
+  remove the `USER www-data` line before `RUN composer install`.
+  Add `&& chown -R www-data:www-data var` at the end of that `RUN`.
+  Then put `USER www-data` after it.
   Change the owner of the whole `var` directory: the server must also write `var/run` and `var/log`.
   This variant was built and run too: it was healthy.
 - `pcntl` is the only extension that you must add: the image has `posix`, and `sockets`, `event` and `opcache` are optional.
@@ -298,7 +454,8 @@ Why the file looks like this:
 - The server starts in the foreground, which is what a container needs.
   Do not use `-d`: the container would stop at once.
 - `STOPSIGNAL SIGQUIT` makes Docker send a graceful stop signal instead of `SIGTERM`.
-  Without this line Docker sends `SIGTERM` (Kubernetes always does); set `graceful_sigterm: true` to treat it as graceful too.
+  Without this line Docker sends `SIGTERM`, and Kubernetes always does.
+  Set `graceful_sigterm: true` to make `SIGTERM` graceful too.
   See [Stop time and graceful stop](#stop-time-and-graceful-stop).
 - The health check uses PHP, so you need no extra tool in the image.
 
@@ -319,15 +476,15 @@ services:
       - /app/var/log:uid=33,gid=33
 ```
 
-- `stop_grace_period` must be at least `stop_timeout` plus 3 seconds,
-  or at least `graceful_stop_timeout` plus 3 seconds when the stop signal is
-  `SIGQUIT` or `graceful_sigterm` is on.
+- `stop_grace_period` must be at least `stop_timeout` plus 3 seconds.
+  With `SIGQUIT` or `graceful_sigterm`, use `graceful_stop_timeout` plus 3 seconds instead.
 - With `read_only: true`, the server needs a writable `var/run` (PID file and status file) and `var/log` (log file).
   The `tmpfs` lines give them to uid 33, which is `www-data`.
   The warm config cache stays in the image.
   Your application may need more writable directories, for example for Symfony cache pools.
 - The `HEALTHCHECK` of the image is used by Compose: the service showed `healthy` after the start.
-- If you set `trusted_hosts`, a check without a `Host` header gets status 400 and the container turns `unhealthy`. So the `HEALTHCHECK` above sends a `Host` from your list. Without `trusted_hosts` you can drop the header. See [Logging and monitoring](logging-monitoring.md#a-health-check).
+- If you set `trusted_hosts`, a check without a `Host` header gets status 400. The container then turns `unhealthy`.
+  So the `HEALTHCHECK` above sends a `Host` from your list. Without `trusted_hosts` you can remove the header. See [Logging and monitoring](logging-monitoring.md#a-health-check).
 
 ## Logs in a container
 
@@ -336,14 +493,13 @@ In the foreground, the server writes each log line to stdout.
 By default the server also writes the same lines to `var/log/workerman.log` inside the container.
 Workerman 5.2 or newer cuts it when it gets too big (see [Logging and monitoring](logging-monitoring.md#the-workerman-log)).
 
-`log_file` must be a file path that Workerman can append to and stat.
-`/dev/stdout`, `/dev/stderr`, `/dev/fd/1`, `/dev/fd/2`, `/dev/tty`,
-`/proc/self/fd/N` and `php://...` are rejected with a clear error, because
-Workerman appends to the file and calls `filesize()` on it (see
-[issue 985](https://github.com/crazy-goat/workerman-bundle/issues/985)).
+`log_file` must be a file path, because Workerman appends to the file and reads its size.
+The server rejects `/dev/stdout`, `/dev/stderr`, `/dev/fd/1`, `/dev/fd/2`, `/dev/tty`,
+`/proc/self/fd/N` and `php://...` with a clear error.
+See [issue 985](https://github.com/crazy-goat/workerman-bundle/issues/985).
 Run the server in the foreground to send logs to stdout.
-A value from `%env()%` is resolved after the config tree, so make sure the
-environment value is a file path too.
+The server resolves a `%env()%` value after it checks the config.
+So make sure that the value of the variable is a file path too.
 The `stdout_file` key is only used in daemon mode (see [Configuration](configuration.md#top-level-keys)).
 
 The warnings at the start (for example the one about the `grpc` extension) are written to the log file only.
@@ -361,24 +517,26 @@ or until `stop_timeout` is over.
 It counts from the stop signal.
 Then the master kills the worker with `SIGKILL`, and the client gets an empty reply.
 
-Set `graceful_sigterm: true` to treat `SIGTERM` like `SIGQUIT`: a running request
-may finish before the worker stops.
-`graceful_stop_timeout` (default `30`) is the backstop: after it, the master
-kills the workers with `SIGKILL`.
+Set `graceful_sigterm: true` to treat `SIGTERM` like `SIGQUIT`.
+Then a running request can end before the worker stops.
+`graceful_stop_timeout` (default `30`) is the limit.
+After it, the master kills the workers with `SIGKILL`.
 For a fast stop or reload, set `stop_timeout` longer than the longest request.
 For a graceful stop (`-g`, or `graceful_sigterm: true`), set `graceful_stop_timeout` longer than the longest request.
 
-With supervised processes a graceful stop can only stop them through the
-backstop: their loop never dispatches `SIGQUIT` (see [Supervisor](supervisor.md#stop-and-reload)).
-Keep `graceful_sigterm` off for such apps, and set `graceful_stop_timeout` close
-to `stop_timeout`.
+A supervised process without `async` does not react to `SIGQUIT`.
+A graceful stop ends it only at this limit (see [Supervisor](supervisor.md#stop-and-reload)).
+For such applications, keep `graceful_sigterm` off and set `graceful_stop_timeout` close to `stop_timeout`.
 
-In Docker you can also set `STOPSIGNAL SIGQUIT` in the image (the Dockerfile
-example above does); then Docker sends the graceful signal directly.
+In Docker you can also set `STOPSIGNAL SIGQUIT` in the image, as the Dockerfile above does.
+Then Docker sends the graceful signal directly.
 Kubernetes always sends `SIGTERM`, so use `graceful_sigterm: true` there.
-A graceful stop with `-g` (`SIGQUIT`) has the same `graceful_stop_timeout`
-backstop, so it ends even when a worker does not dispatch `SIGQUIT`.
-We ran the tests again on the fixed code (8f0fb14): a route that works for 5 seconds, on a Linux host and in Docker, with the Select and `event` loops, stopped 0.5 seconds after the request began:
+A graceful stop with `-g` (`SIGQUIT`) has the same limit.
+So it ends also when a worker does not react to `SIGQUIT`.
+We ran the tests again on the fixed code (8f0fb14).
+We tested a route that works for 5 seconds.
+We ran it on a Linux host and in Docker, with the `select` and `event` loops.
+We sent the stop 0.5 seconds after the request started.
 
 | Setup | Result |
 |-------|--------|
@@ -387,27 +545,73 @@ We ran the tests again on the fixed code (8f0fb14): a route that works for 5 sec
 | `stop_timeout: 2`, stop | Cut 2 s after the stop, empty reply |
 | Old code 0446513, `stop_timeout: 10`, Select | Cut after about 1 s (stop) or at once (reload) |
 
-These results are for HTTP workers. A scheduler worker on the `event` loop has a known open problem: it does not stop or reload in this way (see [issue 1023](https://github.com/crazy-goat/workerman-bundle/issues/1023)).
+These results are for HTTP workers.
+A scheduler worker on the `event` loop has a known open problem.
+It does not stop or reload in this way (see [issue 1023](https://github.com/crazy-goat/workerman-bundle/issues/1023)).
 
-The old bug is fixed (see [issue 987](https://github.com/crazy-goat/workerman-bundle/issues/987)):
-a running request is no longer cut in the middle by the signal.
-A request that takes longer than the active timeout is still cut:
-`stop_timeout` for a fast stop, `graceful_stop_timeout` for a graceful stop
-(`-g` or `graceful_sigterm`).
+The stop signal does not cut a running request at once.
+An old bug did this (see [issue 987](https://github.com/crazy-goat/workerman-bundle/issues/987)).
+The master still cuts a request that takes longer than the active timeout.
+That is `stop_timeout` for a fast stop.
+It is `graceful_stop_timeout` for a graceful stop (`-g` or `graceful_sigterm`).
 Set the active timeout higher than your longest request.
 `workerman:server reload` also gives a running request `stop_timeout` seconds to end.
 But the master sends the reload signal to a worker at once, also in the foreground.
 We did not test how a PHP `sleep()` or `usleep()` in a request acts on a stop or reload.
-Set the stop time of the platform to at least `stop_timeout` plus 3 seconds,
-or at least `graceful_stop_timeout` plus 3 seconds when the stop signal is
-`SIGQUIT` or `graceful_sigterm` is on:
+Set the stop time of the platform to at least `stop_timeout` plus 3 seconds.
+With `SIGQUIT` or `graceful_sigterm`, use `graceful_stop_timeout` plus 3 seconds instead:
 
 - Docker: `docker stop -t` or `stop_grace_period` in Compose.
 - Kubernetes: `terminationGracePeriodSeconds`.
 
 If the platform stops earlier, it sends `SIGKILL` and the requests are cut.
-A hung daemonize intermediate process after a direct signal is tracked in
-[issue 1156](https://github.com/crazy-goat/workerman-bundle/issues/1156).
+[Issue 1156](https://github.com/crazy-goat/workerman-bundle/issues/1156) tracks a hung daemon start process after a direct signal.
+
+### Connections at a graceful stop or reload
+
+A graceful stop or reload (`stop -g`, `restart -g`, `reload -g`, `graceful_sigterm` or `restart -d --zero-downtime`) does not wait for an idle HTTP connection:
+
+- The server closes an idle keep-alive connection within 0.1 seconds.
+- A new connection with no data is closed 1 second after the stop starts. This is not 1 second after the connection opened.
+  At a plain reload of a worker with [queued connections](http-server.md#reuse_port), it is 0.5 seconds.
+- A request that arrives after the close gets no answer, not a `503`.
+- A TLS connection with a handshake that did not end is not idle. After the handshake, it gets the same 1 second.
+- A running request, a streamed response, a file download and an upload that is in progress finish first.
+- A response that the worker makes while it stops has `Connection: close`. So a busy client moves to another worker.
+
+A client can send a request at the moment when the server closes its idle connection. It gets no answer.
+This is a normal risk of keep-alive. Clients and proxies send such a request again when it is safe.
+
+A `reload -g` replaces one worker at a time, and it has no time limit.
+`graceful_stop_timeout` does not limit it, so a long request is not cut.
+The reload waits for each worker until its requests and responses end.
+So the total time is the number of workers of all servers, multiplied by the time of one worker.
+With no running request, one worker needs about:
+
+| Connections of the worker | Time of one worker |
+|---|---|
+| none | less than 0.1 seconds |
+| idle keep-alive | up to 0.6 seconds |
+| new, with no data | 1.1 seconds |
+
+In a test with 16 workers and 10 such connections for each worker, the reload took 16 seconds.
+With 10 idle keep-alive connections for each worker, it took 10 seconds.
+An idle client that closes its side at once makes its worker end sooner.
+
+Some clients delay the reload longer:
+
+- A client that sends a request slowly. `connection_timeout` closes it, counted from the start of the request (default 120 seconds).
+  Data that arrives later does not restart this time. With `connection_timeout: 0`, nothing ends the reload.
+- A client that reads a response slowly but steadily. The reload waits until it has the whole response.
+- A client that stops reading. `keepalive_timeout` closes it, after up to about two times this value.
+- A TLS connection that does not end its handshake. `connection_timeout` closes it.
+
+A `stop -g` has a limit for all of them: `graceful_stop_timeout`.
+
+These rules apply to the HTTP servers of the bundle.
+For supervised processes, see [Supervisor](supervisor.md#stop-and-reload).
+
+A plain `stop` and `reload` do not wait in this way.
 
 ## Kubernetes
 
@@ -456,13 +660,14 @@ spec:
 ```
 
 - Kubernetes sends `SIGTERM` and waits `terminationGracePeriodSeconds`.
-  Keep it at least 3 seconds larger than `stop_timeout`,
-  or larger than `graceful_stop_timeout` when the stop signal is `SIGQUIT`
-  or `graceful_sigterm` is on (here 35 and the default `graceful_stop_timeout` of 30).
-- The `/health` route is yours: the bundle has no health route.
+  Keep it at least 3 seconds larger than `stop_timeout`.
+  When the stop signal is `SIGQUIT` or `graceful_sigterm` is on, keep it larger than `graceful_stop_timeout`.
+  The example has a larger value (here 35 and the default `graceful_stop_timeout` of 30).
+- The `/health` route is yours. The bundle also has a built-in [health check](health-check.md) that does not run your app.
   Make it cheap, and do not call a database in the liveness probe.
 - The readiness probe keeps a pod out of the service until the server answers.
-- The number of workers: if you leave `processes` empty, the server uses the CPU **limit** of the container (cgroup v2 or v1), times 2, not the CPUs of the node (see [Configuration](configuration.md#servers)).
+- The number of workers: if you leave `processes` empty, the server uses 2 times the CPU **limit** of the container.
+  It reads the limit from cgroup v2 or v1. It does not use the CPUs of the node (see [Configuration](configuration.md#servers)).
   Here the limit is 2 CPUs, so the server starts 4 workers.
   Set `processes` yourself if you want a fixed number.
 - A memory limit kills a pod that grows too much.

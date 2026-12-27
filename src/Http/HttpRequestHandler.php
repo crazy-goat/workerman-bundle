@@ -5,11 +5,16 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Http;
 
 use CrazyGoat\WorkermanBundle\Exception\ClientInputExceptionInterface;
+use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\FileCleanupState;
+use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
+use CrazyGoat\WorkermanBundle\Integration\SentryRequestScope;
+use CrazyGoat\WorkermanBundle\Middleware\DoctrineConnectionMiddleware;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
 use CrazyGoat\WorkermanBundle\Middleware\SymfonyController;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\RebootStrategyInterface;
+use CrazyGoat\WorkermanBundle\Reboot\Strategy\StackRebootStrategy;
 use CrazyGoat\WorkermanBundle\Utils;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -27,10 +32,14 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
     private ?\Closure $pipeline = null;
 
+    private ?AccessLog $accessLog = null;
+
     public function __construct(
         private readonly SymfonyController         $controller,
-        private readonly RebootStrategyInterface   $rebootStrategy,
+        private RebootStrategyInterface            $rebootStrategy,
         private readonly ?LoggerInterface          $logger = null,
+        private readonly ?DoctrineConnectionMiddleware $doctrine = null,
+        private readonly ?SentryRequestScope       $sentry = null,
     ) {
     }
 
@@ -54,6 +63,25 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         return $this;
     }
 
+    /**
+     * @internal
+     */
+    public function withAccessLog(AccessLog $accessLog): void
+    {
+        $this->accessLog = $accessLog;
+    }
+
+    /**
+     * @internal
+     */
+    public function overrideRebootStrategy(string $id, RebootStrategyInterface $strategy): void
+    {
+        $stack = $this->rebootStrategy instanceof StackRebootStrategy
+            ? $this->rebootStrategy
+            : new StackRebootStrategy([$this->rebootStrategy]);
+        $this->rebootStrategy = $stack->with($id, $strategy);
+    }
+
     public function withStaticFileConfig(array $staticFileConfig): self
     {
         $this->staticFileConfig = $staticFileConfig;
@@ -69,6 +97,9 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         $middlewares = $this->middlewares;
         if ($this->staticFilesMiddleware instanceof StaticFilesMiddleware) {
             $middlewares[] = $this->staticFilesMiddleware;
+        }
+        if ($this->doctrine instanceof DoctrineConnectionMiddleware) {
+            array_unshift($middlewares, $this->doctrine);
         }
 
         $this->pipeline = fn(Request $request, callable $controller): Http\Response
@@ -87,18 +118,58 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
             return;
         }
 
+        $response = $this->withoutBodyForHead($this->withoutContentForStatus(clone $response), $request);
         $response->withProtocolVersion($request->protocolVersion());
         if ($this->shouldCloseConnection($request)) {
             $response->header('Connection', 'close');
         }
 
         $connection->send(Http::encode($response, $connection), true);
+        FileStream::track($connection, $response);
+        $this->accessLog?->record($response);
 
         if ($connection->context instanceof \stdClass
             && ($connection->context->pendingCleanup ?? null) instanceof FileCleanupState
         ) {
             $connection->context->pendingCleanup->release($connection, $this->logger ?? new NullLogger());
         }
+    }
+
+    private function withoutContentForStatus(WorkermanResponse $response): WorkermanResponse
+    {
+        $status = $response->getStatusCode();
+        if ($status !== 204 && $status !== 304) {
+            return $response;
+        }
+
+        $headers = $response->getHeaders();
+        if ($status === 204) {
+            $headers = array_filter(
+                $headers,
+                static fn(int|string $name): bool => strcasecmp((string) $name, 'Content-Length') !== 0,
+                \ARRAY_FILTER_USE_KEY,
+            );
+        }
+        $length = $status === 304 && $response instanceof HeadResponse ? $response->contentLength : 0;
+
+        return (new HeadResponse($status, $headers, $length))->withStatus($status, $response->getReasonPhrase());
+    }
+
+    private function withoutBodyForHead(WorkermanResponse $response, Request $request): WorkermanResponse
+    {
+        if ($request->method() !== 'HEAD' || ($response->file === null && $response->rawBody() === '')) {
+            return $response;
+        }
+
+        $file = $response->file;
+        $length = match (true) {
+            $file === null => \strlen($response->rawBody()),
+            $file['length'] > 0 => $file['length'],
+            default => max(0, (int) @filesize($file['file']) - $file['offset']),
+        };
+
+        return (new HeadResponse($response->getStatusCode(), $response->getHeaders(), $length))
+            ->withStatus($response->getStatusCode(), $response->getReasonPhrase());
     }
 
     private function doTerminate(string $errorPrefix = 'Kernel termination failed'): void
@@ -171,6 +242,27 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
     public function __invoke(TcpConnection $connection, Request $request): void
     {
+        $this->sentry?->begin();
+
+        try {
+            $this->handle($connection, $request);
+        } finally {
+            $this->sentry?->end();
+        }
+
+        if ($this->shouldCloseConnection($request)) {
+            FileStream::closeAfter($connection);
+        }
+
+        if (!Handover::isDraining() && $this->rebootStrategy->shouldReboot()) {
+            Utils::reload();
+        }
+    }
+
+    private function handle(TcpConnection $connection, Request $request): void
+    {
+        $this->accessLog?->begin($connection);
+        $connection->headers = [];
         $controllerCall = fn(Request $input): Http\Response => ($this->controller)($input, $connection);
         $pipeline = $this->getPipeline();
 
@@ -193,14 +285,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
             }
         }
 
+        $this->accessLog?->write($connection, $request);
         $this->doTerminate();
-
-        if ($this->shouldCloseConnection($request)) {
-            $connection->close();
-        }
-
-        if ($this->rebootStrategy->shouldReboot()) {
-            Utils::reload();
-        }
     }
 }

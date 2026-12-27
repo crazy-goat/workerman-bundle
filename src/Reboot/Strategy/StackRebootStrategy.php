@@ -13,6 +13,14 @@ final readonly class StackRebootStrategy implements RebootStrategyInterface
     {
     }
 
+    /**
+     * @internal
+     */
+    public function with(string $id, RebootStrategyInterface $strategy): self
+    {
+        return new self([...$this->strategies, $id => $strategy]);
+    }
+
     public function shouldReboot(): bool
     {
         foreach ($this->strategies as $strategy) {

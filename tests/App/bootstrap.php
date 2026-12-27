@@ -50,10 +50,11 @@ function harden_test_var_tree(): void
         $items = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
             \RecursiveIteratorIterator::SELF_FIRST,
+            \RecursiveIteratorIterator::CATCH_GET_CHILD,
         );
 
         foreach ($items as $item) {
-            $perms = \fileperms($item->getPathname());
+            $perms = @\fileperms($item->getPathname());
             if ($perms === false) {
                 continue;
             }

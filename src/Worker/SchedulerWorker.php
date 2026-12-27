@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
+use CrazyGoat\WorkermanBundle\Integration\OpenTelemetryFlusher;
 use CrazyGoat\WorkermanBundle\KernelFactory;
+use CrazyGoat\WorkermanBundle\Scheduler\SharedTaskLocks;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\JitterTrigger;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\PeriodicalTrigger;
@@ -12,11 +14,17 @@ use CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerFactory;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerInterface;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
 use CrazyGoat\WorkermanBundle\Util\ServiceMethod;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\LockInterface;
 use Workerman\Worker;
 
 final class SchedulerWorker
 {
     private const PROCESS_TITLE = '[Scheduler]';
+
+    private const PID_FILE_ATTEMPTS = 3;
+
+    private const SHARED_LOCK_MARGIN_SECONDS = 0.1;
 
     private readonly Worker $worker;
 
@@ -26,29 +34,135 @@ final class SchedulerWorker
     /** @var array<string, \DateTimeImmutable> */
     private array $nextRunDates = [];
 
+    /** @var array<string, true> */
+    private array $immediateTasks = [];
+
+    /** @var array<string, true> */
+    private array $sharedTasks = [];
+
+    private ?SharedTaskLocks $sharedLocks = null;
+
+    private ?OpenTelemetryFlusher $spans = null;
+
+    private ?string $runtimeDir = null;
+
+    /** @var array<string, true> */
+    private array $heldAtPreviousPath = [];
+
     /**
      * @param mixed[] $schedulerConfig
      */
     public function __construct(KernelFactory $kernelFactory, ?string $user, ?string $group, array $schedulerConfig)
     {
-        $this->worker = new Worker();
+        $this->worker = new MasterWorker();
         $this->worker->name = self::PROCESS_TITLE;
         $this->worker->user = $user ?? '';
         $this->worker->group = $group ?? '';
         $this->worker->count = 1;
         $this->worker->reloadable = true;
         $this->worker->onWorkerStart = function () use ($kernelFactory, $schedulerConfig): void {
+            WorkerAccount::assertApplied($this->worker);
             $this->worker->log($this->worker->name . ' started');
 
             $this->installSigchldHandler();
 
-            $kernel = $kernelFactory->createKernel();
-            $kernel->boot();
+            $kernel = $kernelFactory->bootKernel();
             $handler = $kernel->getContainer()->get('workerman.task_handler');
             assert($handler instanceof TaskHandler);
+            $this->spans = OpenTelemetryFlusher::fromContainer($kernel->getContainer());
+
+            $this->sharedLocks = new SharedTaskLocks(
+                static function () use ($kernel): LockFactory {
+                    $lockKernel = clone $kernel;
+                    $lockKernel->boot();
+                    $factory = $lockKernel->getContainer()->get('workerman.scheduler_lock_factory');
+                    assert($factory instanceof LockFactory);
+
+                    return $factory;
+                },
+                $this->worker::$globalEvent,
+                fn(string $message) => $this->worker->log($this->worker->name . ' ' . $message),
+            );
 
             $this->scheduleTasks($schedulerConfig, $handler);
         };
+        $this->worker->onWorkerStop = function (): void {
+            $this->spans?->shutdown();
+        };
+        $this->worker->onWorkerReload = function (): void {
+            self::forgetImmediateRuns($this->runtimeDir());
+        };
+    }
+
+    /**
+     * @internal
+     */
+    public static function prepareRuntimeDirectory(string $runtimeDir, ?string $user, ?string $group): ?string
+    {
+        if ($runtimeDir === '' || !\function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+            return null;
+        }
+
+        return RootStateDirectory::prepareForScheduler(rtrim($runtimeDir, '/'), (string) $user, (string) $group);
+    }
+
+    /**
+     * @internal
+     */
+    public static function forgetImmediateRuns(string $runtimeDir): void
+    {
+        if ($runtimeDir === '') {
+            return;
+        }
+
+        $delete = static function (string $path): void {
+            foreach (glob(dirname($path) . '/workerman.task.*.immediate') ?: [] as $file) {
+                @unlink($file);
+            }
+        };
+        RootFile::access(rtrim($runtimeDir, '/') . '/workerman.task', $delete);
+
+        if (\function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            RootStateDirectory::runForScheduler(rtrim($runtimeDir, '/'), static fn() => $delete('./workerman.task'));
+        }
+    }
+
+    private function runtimeDir(): string
+    {
+        if ($this->runtimeDir === null) {
+            $pidDir = dirname(Worker::$pidFile);
+            $own = $pidDir . '/' . RootStateDirectory::SCHEDULER;
+            clearstatcache(true);
+            $this->runtimeDir = !is_writable($pidDir) && !is_link($own) && is_dir($own) && is_writable($own) ? $own : $pidDir;
+        }
+
+        return $this->runtimeDir;
+    }
+
+    private function runsUnderPreviousPath(ServiceMethod $service, string $taskName): bool
+    {
+        if ($this->runtimeDir() === dirname(Worker::$pidFile)) {
+            return false;
+        }
+
+        $path = $this->taskPidPathIn(dirname(Worker::$pidFile), $service);
+        clearstatcache(true, $path);
+        $handle = !is_link($path) && is_file($path) ? @fopen($path, 'rn') : false;
+        if ($handle === false) {
+            return false;
+        }
+
+        $free = flock($handle, LOCK_SH | LOCK_NB);
+        fclose($handle);
+        $key = $service->toString();
+        if ($free) {
+            unset($this->heldAtPreviousPath[$key]);
+        } elseif (!isset($this->heldAtPreviousPath[$key])) {
+            $this->heldAtPreviousPath[$key] = true;
+            $this->worker->log(sprintf('%s [warning] Task "%s" does not start: a process of an earlier start still holds %s', $this->worker->name, $taskName, $path));
+        }
+
+        return !$free;
     }
 
     /**
@@ -91,6 +205,12 @@ final class SchedulerWorker
         $method = empty($serviceConfig['method']) ? '__invoke' : $serviceConfig['method'];
         $service = new ServiceMethod($serviceId, $method);
         $this->deleteTaskPidSymlink($service);
+        if (($serviceConfig['immediate'] ?? false) === true) {
+            $this->immediateTasks[$service->toString()] = true;
+        }
+        if (($serviceConfig['lock'] ?? null) === 'shared') {
+            $this->sharedTasks[$service->toString()] = true;
+        }
         $this->scheduleCallback($trigger, $service, $taskName, $handler);
     }
 
@@ -102,6 +222,8 @@ final class SchedulerWorker
     private function handleSigchld(): void
     {
         while (($pid = pcntl_waitpid(-1, $status, WNOHANG)) > 0) {
+            $this->sharedLocks?->finished($pid);
+
             if (pcntl_wifexited($status)) {
                 $exitCode = pcntl_wexitstatus($status);
                 if ($exitCode !== 0) {
@@ -114,11 +236,23 @@ final class SchedulerWorker
                 if ($signal === \SIGKILL && self::sigkillIsNormalCompletion()) {
                     continue;
                 }
+                if ($signal === \SIGALRM && @unlink($this->spansMarker($pid))) {
+                    $this->worker->log(
+                        sprintf('%s [warning] Child process %d: sending the OpenTelemetry spans took longer than stop_timeout, so the process was stopped', $this->worker->name, $pid),
+                    );
+
+                    continue;
+                }
                 $this->worker->log(
                     sprintf('%s [warning] Child process %d was killed by signal %d', $this->worker->name, $pid, $signal),
                 );
             }
         }
+    }
+
+    private function spansMarker(int $pid): string
+    {
+        return sprintf('%s/workerman.task.spans.%d', $this->runtimeDir(), $pid);
     }
 
     protected static function sigkillIsNormalCompletion(): bool
@@ -151,9 +285,13 @@ final class SchedulerWorker
         }
 
         if ($scheduleTrigger instanceof PeriodicalTrigger) {
-            $nextRunDate = $scheduleTrigger->getNextRunDate($this->nextRunDates[$key] ?? $currentDate);
-            while ($nextRunDate instanceof \DateTimeImmutable && $nextRunDate <= $currentDate) {
-                $nextRunDate = $scheduleTrigger->getNextRunDate($nextRunDate);
+            if (!isset($this->nextRunDates[$key]) && isset($this->immediateTasks[$key])) {
+                $nextRunDate = $this->firstImmediateRunDate($scheduleTrigger, $service, $currentDate);
+            } else {
+                $nextRunDate = $scheduleTrigger->getNextRunDate($this->nextRunDates[$key] ?? $currentDate);
+                while ($nextRunDate instanceof \DateTimeImmutable && $nextRunDate <= $currentDate) {
+                    $nextRunDate = $scheduleTrigger->getNextRunDate($nextRunDate);
+                }
             }
             if (!($nextRunDate instanceof \DateTimeImmutable)) {
                 return;
@@ -176,7 +314,35 @@ final class SchedulerWorker
                 [$trigger, $service, $taskName, $handler],
             ];
         }
-        $this->worker::$globalEvent?->delay($interval, $tickCallbacks[$key][0], $tickCallbacks[$key][1]);
+        $this->worker::$globalEvent?->delay(max(0.001, $interval), $tickCallbacks[$key][0], $tickCallbacks[$key][1]);
+    }
+
+    private function firstImmediateRunDate(PeriodicalTrigger $trigger, ServiceMethod $service, \DateTimeImmutable $now): \DateTimeImmutable
+    {
+        $path = $this->getImmediateRunPath($service);
+        $recorded = is_file($path) && !is_link($path) ? @file_get_contents($path) : false;
+        $lastRun = $recorded === false ? false : \DateTimeImmutable::createFromFormat('U.u', $recorded);
+        if ($lastRun === false) {
+            return $now;
+        }
+
+        $due = $trigger->getNextRunDate(min($lastRun, $now));
+
+        return $due instanceof \DateTimeImmutable && $due > $now ? $due : $now;
+    }
+
+    private function recordImmediateRun(ServiceMethod $service): void
+    {
+        $path = $this->getImmediateRunPath($service);
+        $temporary = sprintf('%s.%s.tmp', $path, bin2hex(random_bytes(6)));
+        if (@file_put_contents($temporary, (new \DateTimeImmutable())->format('U.u')) === false || !@rename($temporary, $path)) {
+            @unlink($temporary);
+        }
+    }
+
+    private function getImmediateRunPath(ServiceMethod $service): string
+    {
+        return sprintf('%s/workerman.task.%s.immediate', $this->runtimeDir(), hash('xxh64', $service->toString()));
     }
 
     private function onTickTimer(TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler): void
@@ -198,14 +364,81 @@ final class SchedulerWorker
             return;
         }
 
+        $this->releaseLock($fp);
+
+        if ($this->runsUnderPreviousPath($service, $taskName)) {
+            $this->scheduleCallback($trigger, $service, $taskName, $handler);
+
+            return;
+        }
+
+        $key = $service->toString();
+        $lock = null;
+        $holdUntil = null;
+        if (isset($this->sharedTasks[$key])) {
+            $holdUntil = $this->holdSharedLockUntil($trigger, $key);
+            $lock = $this->acquireSharedLock($service, $taskName);
+            if (!$lock instanceof LockInterface) {
+                $this->scheduleCallback($trigger, $service, $taskName, $handler);
+
+                return;
+            }
+        }
+
+        if (isset($this->immediateTasks[$key])) {
+            $this->recordImmediateRun($service);
+        }
+
         $pid = \pcntl_fork();
         if ($pid === -1) {
-            $this->handleForkError($fp, $trigger, $service, $taskName, $handler);
+            if ($lock instanceof LockInterface) {
+                $this->sharedLocks?->release($lock, $taskName);
+            }
+            $this->handleForkError($trigger, $service, $taskName, $handler);
         } elseif ($pid > 0) {
-            $this->handleParent($fp, $trigger, $service, $taskName, $handler);
+            if ($lock instanceof LockInterface) {
+                $this->sharedLocks?->watch($pid, $lock, $holdUntil, $taskName);
+            }
+            $this->handleParent($trigger, $service, $taskName, $handler);
         } else {
             $this->handleChild($pidFile, $service, $taskName, $handler);
         }
+    }
+
+    private function acquireSharedLock(ServiceMethod $service, string $taskName): ?LockInterface
+    {
+        assert($this->sharedLocks instanceof SharedTaskLocks);
+
+        try {
+            $lock = $this->sharedLocks->acquire('workerman.task.' . hash('xxh64', $service->toString()));
+        } catch (\Throwable $e) {
+            $this->worker->log(sprintf('%s Task "%s" skipped. Shared lock is not available: %s', $this->worker->name, $taskName, $e->getMessage()));
+
+            return null;
+        }
+
+        if (!$lock instanceof LockInterface) {
+            $this->worker->log(sprintf('%s Task "%s" skipped. Another scheduler holds its shared lock', $this->worker->name, $taskName));
+        }
+
+        return $lock;
+    }
+
+    private function holdSharedLockUntil(TriggerInterface $trigger, string $key): ?float
+    {
+        while ($trigger instanceof JitterTrigger) {
+            $trigger = $trigger->innerTrigger();
+        }
+
+        $now = new \DateTimeImmutable();
+        $next = $trigger instanceof PeriodicalTrigger
+            ? $trigger->getNextRunDate($this->nextRunDates[$key] ?? $now)
+            : $trigger->getNextRunDate($now->modify('+1 second'));
+        if (!$next instanceof \DateTimeImmutable) {
+            return null;
+        }
+
+        return (float) $next->format('U.u') - self::SHARED_LOCK_MARGIN_SECONDS;
     }
 
     /**
@@ -262,6 +495,7 @@ final class SchedulerWorker
 
     private function isPidFileInodeMismatch(mixed $fp, string $pidFile): bool
     {
+        clearstatcache(true, $pidFile);
         $statFd = @fstat($fp);
         $statPath = @lstat($pidFile);
         if ($statFd === false || $statPath === false) {
@@ -291,16 +525,14 @@ final class SchedulerWorker
         fclose($fp);
     }
 
-    private function handleForkError(mixed $fp, TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler): void
+    private function handleForkError(TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler): void
     {
-        $this->releaseLock($fp);
         $this->worker->log(sprintf('%s Task "%s" call error!', $this->worker->name, $taskName));
         $this->scheduleCallback($trigger, $service, $taskName, $handler);
     }
 
-    private function handleParent(mixed $fp, TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler): void
+    private function handleParent(TriggerInterface $trigger, ServiceMethod $service, string $taskName, TaskHandler $handler): void
     {
-        $this->releaseLock($fp);
         $this->worker->log(sprintf('%s Task "%s" called', $this->worker->name, $taskName));
         $this->scheduleCallback($trigger, $service, $taskName, $handler);
     }
@@ -370,17 +602,21 @@ final class SchedulerWorker
             }
         }
 
-        if (function_exists('pcntl_exec') && DIRECTORY_SEPARATOR === '/') {
-            if (is_resource(Worker::$outputStream)) {
-                @fflush(Worker::$outputStream);
-            }
-            if (defined('STDOUT') && is_resource(STDOUT)) {
-                @fflush(STDOUT);
-            }
-            if (defined('STDERR') && is_resource(STDERR)) {
-                @fflush(STDERR);
-            }
+        if (is_resource(Worker::$outputStream)) {
+            @fflush(Worker::$outputStream);
+        }
+        if (defined('STDOUT') && is_resource(STDOUT)) {
+            @fflush(STDOUT);
+        }
+        if (defined('STDERR') && is_resource(STDERR)) {
+            @fflush(STDERR);
+        }
 
+        $spans = $this->spans;
+        $this->spans = null;
+        $spans?->shutdown($this->spansMarker(posix_getpid()));
+
+        if (function_exists('pcntl_exec') && DIRECTORY_SEPARATOR === '/') {
             @pcntl_exec(PHP_BINARY, ['-n', '-r', sprintf('exit(%d);', $childExitCode)]);
             $error = error_get_last();
             $this->worker->log(sprintf(
@@ -398,31 +634,39 @@ final class SchedulerWorker
      */
     private function openChildPidFile(string $pidFile): mixed
     {
-        if ($this->isPidFileSymlink($pidFile)) {
-            return null;
-        }
+        for ($attempt = 0; $attempt < self::PID_FILE_ATTEMPTS; ++$attempt) {
+            if ($this->isPidFileSymlink($pidFile)) {
+                return null;
+            }
 
-        $fp = @fopen($pidFile, 'c');
-        if ($fp === false) {
-            return null;
-        }
+            $fp = @fopen($pidFile, 'c');
+            if ($fp === false) {
+                return null;
+            }
 
-        if ($this->isPidFileInodeMismatch($fp, $pidFile)) {
+            if (!flock($fp, LOCK_EX | LOCK_NB)) {
+                fclose($fp);
+                return null;
+            }
+
+            if (!$this->isPidFileInodeMismatch($fp, $pidFile)) {
+                return $fp;
+            }
+
             fclose($fp);
-            return null;
         }
 
-        if (!flock($fp, LOCK_EX | LOCK_NB)) {
-            fclose($fp);
-            return null;
-        }
-
-        return $fp;
+        return null;
     }
 
     private function getTaskPidPath(ServiceMethod $service): string
     {
-        return sprintf('%s/workerman.task.%s.pid', dirname(Worker::$pidFile), hash('xxh64', $service->toString()));
+        return $this->taskPidPathIn($this->runtimeDir(), $service);
+    }
+
+    private function taskPidPathIn(string $directory, ServiceMethod $service): string
+    {
+        return sprintf('%s/workerman.task.%s.pid', $directory, hash('xxh64', $service->toString()));
     }
 
     private function deleteTaskPid(ServiceMethod $service): void

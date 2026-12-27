@@ -6,7 +6,9 @@ const CHANGELOG_ROOT_ENV = 'CHANGELOG_CHECK_ROOT';
 
 const CHANGELOG_FILE = 'CHANGELOG.md';
 
-const KEEP_A_CHANGELOG_SUBHEADINGS = ['Added', 'Changed', 'Deprecated', 'Removed', 'Fixed', 'Security'];
+const INTERNAL_SUBHEADING = 'Internal';
+
+const KNOWN_SUBHEADINGS = ['Added', 'Changed', 'Deprecated', 'Removed', 'Fixed', 'Security', INTERNAL_SUBHEADING];
 
 const LEGACY_ENTRIES_WITHOUT_A_REFERENCE = [
     '- New developer helper `bin/gh-branch`: creates or switches to the',
@@ -93,6 +95,7 @@ function validateChangelogLines(array $lines): array
         ...unreleasedHeadingViolations($headings),
         ...releasedHeadingViolations($headings),
         ...duplicateSubheadingViolations($lines),
+        ...internalSubheadingPositionViolations($lines),
         ...missingReferenceViolations($lines),
     ];
 }
@@ -203,18 +206,41 @@ function duplicateSubheadingViolations(array $lines): array
     foreach (versionBlocks($lines) as $block) {
         $known = array_filter(
             $block['subheadings'],
-            static fn(string $subheading): bool => \in_array($subheading, KEEP_A_CHANGELOG_SUBHEADINGS, true),
+            static fn(string $subheading): bool => \in_array($subheading, KNOWN_SUBHEADINGS, true),
         );
 
         foreach (array_count_values($known) as $subheading => $count) {
             if ($count > 1) {
                 $violations[] = sprintf(
-                    '"%s" has %d "### %s" subheadings — a Keep a Changelog subheading must appear at most once per version block',
+                    '"%s" has %d "### %s" subheadings — this subheading must appear at most once per version block',
                     $block['heading'],
                     $count,
                     $subheading,
                 );
             }
+        }
+    }
+
+    return $violations;
+}
+
+/**
+ * @param list<string> $lines
+ * @return list<string>
+ */
+function internalSubheadingPositionViolations(array $lines): array
+{
+    $violations = [];
+
+    foreach (versionBlocks($lines) as $block) {
+        $position = array_search(INTERNAL_SUBHEADING, $block['subheadings'], true);
+
+        if ($position !== false && $position !== array_key_last($block['subheadings'])) {
+            $violations[] = sprintf(
+                '"%s" has a subheading after "### %s" — it must be the last one of a version block',
+                $block['heading'],
+                INTERNAL_SUBHEADING,
+            );
         }
     }
 

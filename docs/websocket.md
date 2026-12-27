@@ -50,10 +50,8 @@ the largest open design risk.
 ### Kernel state
 
 There is no request cycle per message. Long-lived connections must not keep a
-request-scoped container, Doctrine entity manager or session open. A future
-handler would need an explicit per-message context (for example a fresh
-container scope) or a documented rule that handlers only use stateless
-services.
+request-scoped container, Doctrine entity manager or session open. A future handler needs a context for each message, for example a fresh container scope.
+The other choice is a written rule that handlers use only stateless services.
 
 ### Limits
 
@@ -84,8 +82,8 @@ message, close, and a graceful stop with an open connection. Without it,
 
 ## What stays in `0.32`
 
-`ListenScheme` accepts only `http://` and `https://`. A `ws://` or `wss://`
-listen address fails at startup with
+`ListenScheme` accepts only `http://`, `https://` and `http+unix://`.
+A `ws://` or `wss://` listen address fails at start with
 `WebSocket listeners (ws://, wss://) are not supported yet in "<listen>". Use http:// or https://.`
 The README, [security](security.md) and [HTTP server](http-server.md) docs say
 the same.
