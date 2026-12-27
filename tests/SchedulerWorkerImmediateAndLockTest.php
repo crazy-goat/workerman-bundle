@@ -321,6 +321,83 @@ final class SchedulerWorkerImmediateAndLockTest extends TestCase
         }
     }
 
+    public function testAnIntervalTaskWaitsOneIntervalAfterTheClockIsSetBack(): void
+    {
+        [$delays, $removed] = $this->rearmAfter(new PeriodicalTrigger(60), '-1 hour');
+
+        $this->assertSame([60.0, 60.0], $delays);
+        $this->assertSame([1], $removed);
+    }
+
+    public function testAnImmediateTaskWaitsOneIntervalAfterTheClockIsSetBack(): void
+    {
+        $this->writeLastRun('test.cron', 'now');
+        [$delays] = $this->rearmAfter(new PeriodicalTrigger(60), '-1 hour', immediate: true);
+
+        $this->assertEqualsWithDelta(60.0, $delays[1], 2.0);
+    }
+
+    /**
+     * @return iterable<string, array{TriggerInterface, string}>
+     */
+    public static function timersThatStay(): iterable
+    {
+        yield 'cron' => [new CronExpressionTrigger('* * * * *'), '-1 hour'];
+        yield 'date' => [new DateTimeTrigger('2030-01-01T00:00:00+00:00'), '-1 hour'];
+        yield 'interval, clock set forward' => [new PeriodicalTrigger(60), '+1 hour'];
+        yield 'interval, clock unchanged' => [new PeriodicalTrigger(60), '+0 seconds'];
+        yield 'interval, small correction' => [new PeriodicalTrigger(60), '-4 seconds'];
+    }
+
+    #[DataProvider('timersThatStay')]
+    public function testAClockCheckKeepsTheTimer(TriggerInterface $trigger, string $jump): void
+    {
+        [$delays, $removed] = $this->rearmAfter($trigger, $jump);
+
+        $this->assertCount(1, $delays);
+        $this->assertSame([], $removed);
+    }
+
+    public function testAnIntervalTimerThatFiresAfterTheClockIsSetBackCountsFromNow(): void
+    {
+        $delays = $this->scheduleAgain(new PeriodicalTrigger(60), '2030-05-01 12:00:00', '2030-05-01 11:00:00', true);
+
+        $this->assertSame([60.0, 60.0], $delays);
+    }
+
+    /**
+     * @return array{list<float>, list<int>}
+     */
+    private function rearmAfter(TriggerInterface $trigger, string $jump, bool $immediate = false): array
+    {
+        $delays = $removed = [];
+        $loop = $this->createMock(EventInterface::class);
+        $loop->method('delay')->willReturnCallback(static function (float $delay) use (&$delays): int {
+            $delays[] = $delay;
+
+            return count($delays);
+        });
+        $loop->method('offDelay')->willReturnCallback(static function (int $id) use (&$removed): bool {
+            $removed[] = $id;
+
+            return true;
+        });
+        Worker::$globalEvent = $loop;
+        $worker = $this->worker();
+        $service = new ServiceMethod('test.cron', '__invoke');
+        $now = new \DateTimeImmutable('2029-05-01 12:00:30');
+        if ($immediate) {
+            $now = new \DateTimeImmutable();
+            (new \ReflectionProperty($worker, 'immediateTasks'))->setValue($worker, [$service->toString() => true]);
+        }
+
+        $this->invoke($worker, 'scheduleCallback', $trigger, $service, 'task', $this->handler(static fn(): null => null), $now);
+        $this->invoke($worker, 'rearmOvertakenIntervals', $now->modify($jump));
+        $this->invoke($worker, 'rearmOvertakenIntervals', $now->modify($jump));
+
+        return [$delays, $removed];
+    }
+
     private function nextFullMinute(): \DateTimeImmutable
     {
         while (time() % 60 >= 55 || time() % 60 === 0) {
