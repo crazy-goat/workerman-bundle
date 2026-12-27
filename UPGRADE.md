@@ -122,6 +122,17 @@ Before, unread input could reset the connection.
 A client that does not close its side keeps the connection open for this second.
 The connection counts for `max_connections` during this time.
 
+### With `reuse_port`, the workers of a server reload in turns
+
+This applies to a server with `reuse_port: true` and more than one worker.
+The `max_requests`, `ttl` and `idle_ttl` strategies now reload one worker at a time.
+
+- A worker can reload later than before. It waits at most 30 seconds for each worker before it.
+- It serves requests during the wait. No request limit ends the wait, so it can serve many more than `max_requests.requests` requests.
+- Its memory can grow during the wait. The `memory` strategy does not wait.
+
+See [One worker at a time with reuse_port](docs/reload-strategies.md#one-worker-at-a-time-with-reuse_port).
+
 ---
 
 ## Upgrading to 0.37
