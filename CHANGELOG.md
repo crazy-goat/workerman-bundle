@@ -25,13 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The server now starts when `APP_CACHE_DIR` is set and your kernel does not use it. `start` reads the config cache from the cache directory of the kernel (#1347)
 - The `ext-grpc` start warning now ignores a `GRPC_ENABLE_FORK_SUPPORT` from `.env`, sees `grpc.enable_fork_support` in `php.ini`, and has its own text for `0` (#1350)
 
-### Internal
-
-- `bin/check-upgrade-exceptions.php` no longer reads type names from the exception hierarchy tree (#1235)
-
 ### Security
 
 - **Breaking**: an empty static files root, or `/`, is now refused. An empty root served the files of the working directory. See [UPGRADE.md](UPGRADE.md#an-empty-static-files-root-or-is-refused) (#1242)
+
+### Internal
+
+- `bin/check-upgrade-exceptions.php` no longer reads type names from the exception hierarchy tree (#1235)
 
 ## [0.37.0] - 2026-12-27
 
