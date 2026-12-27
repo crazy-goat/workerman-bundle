@@ -41,6 +41,14 @@ final class WorkerAccount
         }
     }
 
+    public static function canWrite(mixed $user, mixed $group, string $directory): bool
+    {
+        $ids = self::resolve(self::name($user), self::name($group));
+
+        return $ids === null || $ids['uid'] === 0
+            || self::probe($ids, static fn(): bool => posix_access($directory, \POSIX_W_OK | \POSIX_X_OK));
+    }
+
     public static function assertApplied(Worker $worker): void
     {
         if (self::isApplied($worker->user, $worker->group)) {
@@ -128,14 +136,24 @@ final class WorkerAccount
             return true;
         }
 
+        return self::probe($ids, static fn(): bool => true);
+    }
+
+    /**
+     * @param array{name: string, uid: int, gid: int} $ids
+     * @param \Closure(): bool $action
+     * @throws \InvalidArgumentException
+     */
+    private static function probe(array $ids, \Closure $action): bool
+    {
         $pid = pcntl_fork();
         if ($pid === -1) {
             throw new \InvalidArgumentException('Cannot check that the workers can switch to the configured account: the process cannot fork.');
         }
         if ($pid === 0) {
-            $switched = self::apply($ids);
+            $succeeded = self::apply($ids) && $action();
             pcntl_signal(\SIGTERM, \SIG_DFL);
-            posix_kill(posix_getpid(), $switched ? \SIGKILL : \SIGTERM);
+            posix_kill(posix_getpid(), $succeeded ? \SIGKILL : \SIGTERM);
             exit(1);
         }
 

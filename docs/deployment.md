@@ -223,6 +223,9 @@ The unit above starts the server as `www-data`, so no process runs as `root`.
 If you start the server as `root`, read [Root start and runtime files](security.md#root-start-and-runtime-files) first.
 That section also says what the `user` needs to write `log_file`.
 In that case, do not give `var/cache` to the runtime user.
+Warm up the full cache as `root` with `cache:warmup` before the start.
+The start of the server does not make the route cache, and the `user` cannot add it later.
+In that state each request would get status 500, so `start` and `restart` stop with an error that names the cache directory.
 
 ## Restart without downtime
 

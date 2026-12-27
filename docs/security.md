@@ -770,6 +770,7 @@ In all other layouts, the task files stay next to `pid_file`.
 The same rule for mode `0700` applies to the `restart/` directory of the restart delay.
 
 For a root start, keep `var/cache` owned by `root`, and warm up the cache as `root`.
+When the route cache is missing and the `user` cannot write its directory, `start` and `restart` stop with an error.
 Give the `user` only the directories that the application writes, for example `var/log` and `var/run`.
 If the application writes its own cache files, give them a directory outside the compiled container.
 Where you can, do not start as `root`: use a port of 1024 or higher behind a reverse proxy.
