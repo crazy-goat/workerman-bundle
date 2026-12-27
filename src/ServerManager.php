@@ -31,6 +31,7 @@ use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
 use CrazyGoat\WorkermanBundle\Worker\WorkerAccount;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Workerman\Worker;
@@ -50,7 +51,7 @@ final readonly class ServerManager
      * @throws ServerAlreadyRunningException
      * @throws InvalidRunOverrideException
      */
-    public function start(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null): int
+    public function start(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null, ?Application $console = null): int
     {
         $this->assertNoSwitchRuns();
         if ($this->isRunning()) {
@@ -62,9 +63,8 @@ final readonly class ServerManager
         }
 
         $this->writeMasterFingerprint($daemon);
-        $this->prepareWorkerStart(ServerAction::START, $daemon, $graceful);
 
-        return (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger, $overrides))->run();
+        return $this->runServer(ServerAction::START, $daemon, $graceful, $overrides, true, $console);
     }
 
     /**
@@ -101,7 +101,7 @@ final readonly class ServerManager
      * @throws InvalidEventLoopException
      * @throws InvalidMiddlewareException
      */
-    public function restart(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null): int
+    public function restart(bool $daemon = false, bool $graceful = false, ?RunOverrides $overrides = null, ?Application $console = null): int
     {
         $this->assertNoSwitchRuns();
         if ($overrides instanceof RunOverrides) {
@@ -131,9 +131,8 @@ final readonly class ServerManager
         }
 
         $this->writeMasterFingerprint($daemon);
-        $this->prepareWorkerStart(ServerAction::RESTART, $daemon, $graceful);
 
-        return $this->createRunner($overrides, !$middlewaresChecked)->run();
+        return $this->runServer(ServerAction::RESTART, $daemon, $graceful, $overrides, !$middlewaresChecked, $console);
     }
 
     /**
@@ -148,9 +147,13 @@ final readonly class ServerManager
             $warn('net.ipv4.tcp_migrate_req is not 1: a connection that arrives at the moment an old worker closes its port can be reset. See docs/deployment.md.');
         }
 
+        if ($this->needsCleanProcess()) {
+            $this->warnAboutInheritedState('"--zero-downtime" starts the new server from the console process');
+        }
+
         $restart->run(function () use ($overrides): void {
-            $this->prepareWorkerStart(ServerAction::START, true, false);
-            (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger, $overrides))->run();
+            self::prepareWorkerStart(ServerAction::START, true, false);
+            $this->createRunner($overrides, true)->run();
         });
     }
 
@@ -386,7 +389,10 @@ final readonly class ServerManager
         return $this->processInspector->isMasterRunning($masterPid, $fingerprint);
     }
 
-    private function prepareWorkerStart(ServerAction $action, bool $daemon, bool $graceful): void
+    /**
+     * @internal
+     */
+    public static function prepareWorkerStart(ServerAction $action, bool $daemon, bool $graceful): void
     {
         Worker::$daemonize = $daemon;
 
@@ -404,6 +410,45 @@ final readonly class ServerManager
         foreach ($signals as $signal) {
             pcntl_signal($signal, \SIG_DFL);
         }
+    }
+
+    private function runServer(ServerAction $action, bool $daemon, bool $graceful, ?RunOverrides $overrides, bool $checksMiddlewares, ?Application $console): int
+    {
+        if ($this->needsCleanProcess()) {
+            $this->warnAboutInheritedState(CleanStart::replaceProcess($console, $this->kernel, [
+                'action' => $action->value,
+                'daemon' => $daemon,
+                'graceful' => $graceful,
+                'overrides' => $overrides instanceof RunOverrides ? get_object_vars($overrides) : null,
+                'checksMiddlewares' => $checksMiddlewares,
+                'cacheWarmupTimeout' => $this->resolveCacheWarmupTimeout(),
+            ]));
+        }
+
+        self::prepareWorkerStart($action, $daemon, $graceful);
+
+        return $this->createRunner($overrides, $checksMiddlewares)->run();
+    }
+
+    private function needsCleanProcess(): bool
+    {
+        return $this->kernel->isDebug() && !PharHelper::isPhar();
+    }
+
+    private function warnAboutInheritedState(string $reason): void
+    {
+        $config = $this->configLoader->getWorkermanConfig();
+        $logFile = \is_string($config['log_file'] ?? null) ? $config['log_file'] : '';
+        if ($logFile === '') {
+            return;
+        }
+
+        $line = \sprintf("[%s] [WARN] The master keeps the code of the console command, so a reload can keep old code, configuration and env values: %s. Restart the server after a change.\n", \date('Y-m-d H:i:s'), $reason);
+        $this->configureRootFiles();
+        if (!is_dir(\dirname($logFile))) {
+            @mkdir(\dirname($logFile), 0700, true);
+        }
+        RootFile::access($logFile, static fn(string $path): int|false => @\file_put_contents($path, $line, \FILE_APPEND | \LOCK_EX));
     }
 
     /**
