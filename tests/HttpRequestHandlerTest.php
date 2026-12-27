@@ -1771,7 +1771,7 @@ final class HttpRequestHandlerTest extends TestCase
     {
         $kernel = new HttpHandlerTestKernel(new SymfonyResponse('ok', \Symfony\Component\HttpFoundation\Response::HTTP_OK, ['Date' => 'Wed, 01 Jan 2025 00:00:00 GMT']));
         $controller = new SymfonyController($kernel, new ResponseConverter([new DefaultResponseStrategy()]));
-        $handler = new HttpRequestHandler($controller, new KernelRebootStrategy(), new NullLogger());
+        $handler = new HttpRequestHandler($controller, $this->rebootStrategy, new NullLogger());
         $connection = new MockTcpConnection();
         $handler($connection, new Request(self::HTTP11));
         $sent = $connection->sentData[0];
