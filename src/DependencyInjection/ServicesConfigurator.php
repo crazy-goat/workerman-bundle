@@ -17,6 +17,7 @@ use CrazyGoat\WorkermanBundle\Http\Response\Strategy\BinaryFileResponseStrategy;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\DefaultResponseStrategy;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\StreamedResponseStrategy;
 use CrazyGoat\WorkermanBundle\Http\XSendfile;
+use CrazyGoat\WorkermanBundle\Integration\RequestIdLogProcessor;
 use CrazyGoat\WorkermanBundle\Phar\BinaryComposer;
 use CrazyGoat\WorkermanBundle\Phar\PharBuilder;
 use CrazyGoat\WorkermanBundle\Phar\PharCapabilities;
@@ -55,6 +56,7 @@ final readonly class ServicesConfigurator
         $this->configureBuildCommands($container);
         $this->configureResponseStrategies($container);
         $this->configureXSendfile($config, $container);
+        $this->configureRequestId($config, $container);
     }
 
     /**
@@ -89,6 +91,18 @@ final readonly class ServicesConfigurator
         ;
 
         $container->setAlias(ConfigLoader::class, 'workerman.config_loader');
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    private function configureRequestId(array $config, ContainerBuilder $container): void
+    {
+        if (array_filter(array_column($config['servers'] ?? [], 'request_id')) !== []) {
+            $container
+                ->register('workerman.request_id_processor', RequestIdLogProcessor::class)
+                ->addTag('monolog.processor');
+        }
     }
 
     private function configureErrorListeners(ContainerBuilder $container): void

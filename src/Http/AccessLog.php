@@ -96,8 +96,9 @@ final class AccessLog
     {
         $context = $connection->context instanceof \stdClass ? $connection->context : null;
 
+        $id = RequestId::current();
         $line = sprintf(
-            "%s %s \"%s %s\" %d %d %.3f\n",
+            "%s %s \"%s %s\" %d %d %.3f%s\n",
             date(\DATE_ATOM),
             $this->escape($this->clientAddress($connection, $request)),
             $this->escape($request->method()),
@@ -105,6 +106,7 @@ final class AccessLog
             $context->directStatus ?? $this->status,
             $context->directBytes ?? $this->bytes,
             ((int) hrtime(true) - $this->startedAt) / 1_000_000,
+            $id === null ? '' : ' ' . $id,
         );
 
         $umask = umask(0027);

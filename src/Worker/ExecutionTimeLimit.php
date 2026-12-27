@@ -8,6 +8,7 @@ use CrazyGoat\WorkermanBundle\Http\DateHeader;
 use CrazyGoat\WorkermanBundle\Http\FileStream;
 use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\Request;
+use CrazyGoat\WorkermanBundle\Http\RequestId;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
 use Workerman\Connection\TcpConnection;
 use Workerman\Protocols\Http\Response;
@@ -197,6 +198,7 @@ final class ExecutionTimeLimit
         );
         $response->withProtocolVersion($request->protocolVersion());
         DateHeader::addTo($response);
+        RequestId::addTo($response);
         $connection->send($response);
         FileStream::closeInStages($connection);
     }

@@ -53,6 +53,7 @@ final readonly class HealthCheck
             : new Response($status, $headers, $body);
         $response->withProtocolVersion($request->protocolVersion());
         DateHeader::addTo($response);
+        RequestId::addTo($response);
 
         $connection->headers = [];
         $connection->send(Http::encode($response, $connection), true);

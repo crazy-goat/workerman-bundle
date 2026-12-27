@@ -147,6 +147,7 @@ workerman:
 | `servers[].health_check` | string or null | `null` | A path such as `/_health`. `GET` and `HEAD` on it get 200, or 503 while the worker stops, without your app. See [health-check.md](health-check.md). |
 | `servers[].access_log.path` | string or null | `null` | The file of the [access log](access-log.md). `php://stdout` and `php://stderr` work in the foreground. `null` turns the log off. `access_log: /path` is the short form. |
 | `servers[].access_log.health_checks` | bool | `true` | Logs the requests that `health_check` answers. |
+| `servers[].request_id` | bool | `false` | Gives each request an ID in the `X-Request-Id` header, the access log and the Monolog records. See [request-id.md](request-id.md). |
 | `servers[].early_hints` | bool | `false` | Sends `103 Early Hints` when a controller calls `sendEarlyHints()`. Check your proxy first. See [http-server.md](http-server.md#early-hints-103). |
 | `servers[].max_execution_time` | int, seconds, minimum 0 | `0` | The longest time for one request. `0` means no limit. See [Max execution time](#max-execution-time). |
 | `servers[].middlewares` | list of service IDs | `[]` | The middlewares of this server. The first one is the outermost. See [middlewares.md](middlewares.md). |

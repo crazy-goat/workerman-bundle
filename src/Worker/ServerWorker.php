@@ -15,6 +15,7 @@ use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
 use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\Request;
+use CrazyGoat\WorkermanBundle\Http\RequestId;
 use CrazyGoat\WorkermanBundle\Http\StaticFileHandlerInterface;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
@@ -51,6 +52,7 @@ use Workerman\Worker;
  *     early_hints?: bool,
  *     health_check?: string|null,
  *     access_log?: array{path?: string|null, health_checks?: bool},
+ *     request_id?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
  *     serve_files?: bool,
  *     // @deprecated since 0.9.3, removed in 1.0 — use StaticFilesMiddleware instead
@@ -262,7 +264,8 @@ final readonly class ServerWorker
         $handler = $this->executionTimeLimit?->wrap($handler, $worker) ?? $handler;
         $handler = TimedReload::attach($kernel->getContainer(), $worker, $handler);
 
-        $worker->onMessage = $this->messageHandler(HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null, $accessLog));
+        $handler = HealthCheck::decorate($handler, $serverConfig['health_check'] ?? null, $accessLog);
+        $worker->onMessage = $this->messageHandler(RequestId::decorate($handler, $serverConfig['request_id'] ?? false));
         OutputCapture::debug($kernel->isDebug());
         WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
         WorkerDrain::attach($worker);
