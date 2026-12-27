@@ -76,7 +76,7 @@ final class HandoverWorker extends MasterWorker
             try {
                 $this->listen();
             } catch (\Throwable $e) {
-                Handover::report(sprintf('fail %s', $e->getMessage()));
+                Handover::report('fail ' . StartReport::describe($e));
 
                 throw $e;
             }

@@ -122,7 +122,7 @@ final class WorkermanCommand extends Command
                 ServerAction::CONNECTIONS => $this->handleOutput($io, $this->serverManager->getConnections(), 'No connection data available.'),
             };
         } catch (ServerNotRunningException | ServerAlreadyRunningException | ServerStopFailedException | InvalidEventLoopException | InvalidMiddlewareException | ZeroDowntimeRestartException $e) {
-            $io->error($e->getMessage());
+            ($startsWorkers ? $io->getErrorStyle() : $io)->error($e->getMessage());
 
             return Command::FAILURE;
         } catch (InvalidConfigurationException | WorkermanExceptionInterface | \InvalidArgumentException $e) {
@@ -130,7 +130,7 @@ final class WorkermanCommand extends Command
                 throw $e;
             }
 
-            $io->error($e->getMessage());
+            ($startsWorkers ? $io->getErrorStyle() : $io)->error($e->getMessage());
 
             return Command::FAILURE;
         }

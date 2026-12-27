@@ -118,8 +118,7 @@ What the important lines do:
   But a `bin/console workerman:server stop` that you run by hand does: use `systemctl stop` instead.
 
 A [start that fails](commands.md#a-start-that-fails) exits with a code other than 0.
-So `Restart=on-failure` also tries again, for example when a database starts a few seconds later.
-The same applies to the Docker policy `on-failure`.
+`Restart=always` of this unit also starts the server again after such a failure.
 
 The signal `SIGQUIT` (a graceful stop) is not used here.
 A graceful stop now ends after `graceful_stop_timeout` (see [Stop time and graceful stop](#stop-time-and-graceful-stop)).
@@ -130,6 +129,25 @@ Enable and start it:
 systemctl daemon-reload
 systemctl enable --now myapp
 ```
+
+### A dependency that starts later
+
+A [middleware](middlewares.md#the-check-of-the-middlewares) that connects to a service in its constructor stops `start` when the service is down.
+Connect at the first request, or let the supervisor start the server again.
+
+For systemd, set a policy and a pause. `StartLimitIntervalSec=0` removes the limit of five starts in 10 seconds:
+
+```ini
+[Service]
+Restart=on-failure
+RestartSec=5
+
+[Unit]
+StartLimitIntervalSec=0
+```
+
+For Docker, set the policy of the service in the Compose file, `restart: on-failure` or `restart: unless-stopped`.
+With `docker run`, use `--restart on-failure`.
 
 ## Deploy script
 

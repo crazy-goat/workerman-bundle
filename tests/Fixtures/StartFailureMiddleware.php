@@ -13,6 +13,10 @@ final readonly class StartFailureMiddleware implements MiddlewareInterface
     public function __construct(string $runtimeDir)
     {
         clearstatcache();
+        if (is_file($runtimeDir . '/slow')) {
+            sleep(30);
+        }
+        file_put_contents($runtimeDir . '/created', '.', FILE_APPEND);
         if (is_file($runtimeDir . '/broken')) {
             throw new \RuntimeException('Cannot connect to redis://app:topsecret@cache:6379');
         }

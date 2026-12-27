@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `start` and `restart` print the reason on STDERR when the server cannot listen, also with `-d`. `restart` no longer prints `Workerman restarted.` after a failure (#1258)
 - The port check before the start now also checks `https://` servers (#1258)
+- `restart --zero-downtime` through `public/index.php` no longer stops the server without `-d`, and no longer starts one when no server runs (#1258)
+- The messages about a failed start of a worker hide passwords (#1254)
 - An HTTP worker that cannot start now waits longer before each new try, also with `restart.delay: 0`. It recovers when the cause is gone (#1254)
 - A service in `middlewares` that does not implement `MiddlewareInterface` now fails the build of the container (#1254)
 - The scheduler log names a wrong cron expression or a missing `dragonmantank/cron-expression`, not `Invalid interval` (#1332)

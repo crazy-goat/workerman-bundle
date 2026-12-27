@@ -148,9 +148,19 @@ The reason goes to STDERR and to `log_file`.
 
 An invalid configuration also gives a code other than 0.
 
+The `public/index.php` runtime has no restart without downtime.
+It refuses `restart --zero-downtime` without `-d`, and also when no server runs.
+With `-d` and a server that runs, it does a normal restart.
+
 With `-d`, the command waits until the master process has started the workers. Then it exits.
 After 30 seconds it stops to wait, and prints this message.
 It does not stop the server, so the server can still start. Run `status` and read `log_file`.
+A service manager that starts it again then gets `already running` and code 1.
+This limit of 30 seconds is fixed.
+
+The check of the middlewares has another limit: `cache_warmup_timeout`, 30 seconds by default.
+The environment variable `WORKERMAN_CACHE_WARMUP_TIMEOUT` replaces it.
+When a warm-up of the config cache runs, the warm-up and the check share this time.
 
 Code 0 means that the master runs and has started the workers.
 It does not mean that each worker is ready.

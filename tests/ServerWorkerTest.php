@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
+use CrazyGoat\WorkermanBundle\Exception\WorkerStartException;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
 use CrazyGoat\WorkermanBundle\Http\OutputCapture;
@@ -594,16 +595,16 @@ final class ServerWorkerTest extends TestCase
         try {
             $callable($worker);
             $this->fail('The kernel boot exception must escape the worker start callback');
-        } catch (\RuntimeException $e) {
-            $this->assertSame('boot failed', $e->getMessage());
+        } catch (WorkerStartException $e) {
+            $this->assertStringStartsWith('RuntimeException: boot failed in ', $e->getMessage());
         }
 
         $start = microtime(true);
         try {
             $callable($worker);
             $this->fail('The kernel boot exception must escape the second start too');
-        } catch (\RuntimeException $e) {
-            $this->assertSame('boot failed', $e->getMessage());
+        } catch (WorkerStartException $e) {
+            $this->assertStringStartsWith('RuntimeException: boot failed in ', $e->getMessage());
         }
         $elapsed = microtime(true) - $start;
         $this->assertGreaterThan(0.8, $elapsed, 'The second start must wait before booting the kernel');
@@ -941,7 +942,7 @@ final class ServerWorkerTest extends TestCase
 
     public function testOnWorkerStartThrowsForInvalidMiddleware(): void
     {
-        $this->expectException(InvalidMiddlewareException::class);
+        $this->expectException(WorkerStartException::class);
         $this->expectExceptionMessage('Service "app.middleware.invalid" must implement');
 
         $handler = $this->getMockBuilder(StaticFileHandlerInterface::class)

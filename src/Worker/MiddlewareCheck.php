@@ -18,17 +18,116 @@ final class MiddlewareCheck
 {
     private const PASSED = 'passed';
 
+    private const WARMED = "warmed\n";
+
+    private const REPORT_BYTES = 4000;
+
+    private ?string $result = null;
+
     /**
      * @param mixed[] $config
      * @throws InvalidMiddlewareException
      */
-    public static function assertCreatable(KernelFactory $kernelFactory, #[\SensitiveParameter] array $config, int $timeout): void
+    public function assertCreatable(KernelFactory $kernelFactory, #[\SensitiveParameter] array $config, int $timeout): void
     {
-        $middlewares = self::middlewares($config);
-        if ($middlewares === []) {
+        if (self::middlewares($config) === []) {
             return;
         }
 
+        $result = $this->result ?? $this->checkInOwnChild($kernelFactory, $config, $timeout);
+        if ($result !== self::PASSED) {
+            throw new InvalidMiddlewareException($result !== '' ? $result : 'The process that checks the middlewares ended without an answer. See the output above.');
+        }
+    }
+
+    /**
+     * @param resource $channel
+     * @param mixed[] $config
+     */
+    public static function reportAfterWarmup(mixed $channel, KernelFactory $kernelFactory, #[\SensitiveParameter] array $config): void
+    {
+        fwrite($channel, self::WARMED);
+        fwrite($channel, self::createAll($kernelFactory, $config) . "\n");
+    }
+
+    /**
+     * @return array{resource|null, resource|null}
+     */
+    public static function openChannel(): array
+    {
+        $pair = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, 0);
+
+        return $pair === false ? [null, null] : [$pair[0], $pair[1]];
+    }
+
+    /**
+     * @param resource|null $report
+     */
+    public function collect(mixed $report, bool $completed, int $timeout): bool
+    {
+        if ($report === null) {
+            return false;
+        }
+
+        stream_set_blocking($report, false);
+        $received = (string) stream_get_contents($report);
+        if (!str_starts_with($received, self::WARMED)) {
+            return false;
+        }
+
+        $this->result = $completed ? explode("\n", $received)[1] ?? '' : $this->timeoutReason($timeout);
+
+        return true;
+    }
+
+    private function timeoutReason(int $timeout): string
+    {
+        return sprintf('The check of the middlewares did not end within %d seconds.', $timeout);
+    }
+
+    /**
+     * @param mixed[] $config
+     */
+    private static function createAll(KernelFactory $kernelFactory, #[\SensitiveParameter] array $config): string
+    {
+        $middlewares = self::middlewares($config);
+        if ($middlewares === []) {
+            return self::PASSED;
+        }
+
+        $subject = 'The check of the middlewares failed';
+        try {
+            $user = \is_string($config['user'] ?? null) ? $config['user'] : '';
+            $group = \is_string($config['group'] ?? null) ? $config['group'] : '';
+            if (($user !== '' || $group !== '') && !WorkerAccount::isApplied($user, $group) && !WorkerAccount::switchTo($user, $group)) {
+                throw new \RuntimeException('cannot switch to the user of the workers');
+            }
+
+            $loop = Worker::$eventLoopClass ?: Select::class;
+            $event = new $loop();
+            Worker::$globalEvent = $event;
+            Timer::init($event);
+
+            $container = $kernelFactory->bootKernel('web=1&worker=1')->getContainer();
+            foreach ($middlewares as $id => $server) {
+                $subject = sprintf('The middleware "%s" of the server "%s" cannot be created', $id, $server);
+                if (!$container->get($id) instanceof MiddlewareInterface) {
+                    throw new InvalidMiddlewareException(sprintf('Service "%s" must implement "%s"', $id, MiddlewareInterface::class));
+                }
+            }
+
+            return self::PASSED;
+        } catch (\Throwable $e) {
+            return substr(sprintf('%s. %s', $subject, StartReport::describe($e)), 0, self::REPORT_BYTES);
+        }
+    }
+
+    /**
+     * @param mixed[] $config
+     * @throws InvalidMiddlewareException
+     */
+    private function checkInOwnChild(KernelFactory $kernelFactory, #[\SensitiveParameter] array $config, int $timeout): string
+    {
         $pair = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, 0);
         $pid = $pair === false ? -1 : pcntl_fork();
         if ($pair === false || $pid === -1) {
@@ -38,7 +137,9 @@ final class MiddlewareCheck
 
         if ($pid === 0) {
             fclose($report);
-            self::createInChild($kernelFactory, $config, $middlewares, $channel);
+            fwrite($channel, self::createAll($kernelFactory, $config) . "\n");
+            posix_kill(posix_getpid(), \SIGKILL);
+            exit(1);
         }
 
         fclose($channel);
@@ -49,13 +150,7 @@ final class MiddlewareCheck
         }
         pcntl_waitpid($pid, $status);
 
-        if ($result !== self::PASSED) {
-            throw new InvalidMiddlewareException(match ($result) {
-                null => sprintf('The check of the middlewares did not end within %d seconds.', $timeout),
-                '' => 'The process that checks the middlewares ended without an answer. See the output above.',
-                default => $result,
-            });
-        }
+        return $result ?? $this->timeoutReason($timeout);
     }
 
     /**
@@ -78,42 +173,5 @@ final class MiddlewareCheck
         }
 
         return $middlewares;
-    }
-
-    /**
-     * @param mixed[] $config
-     * @param array<string, string> $middlewares
-     * @param resource $channel
-     */
-    private static function createInChild(KernelFactory $kernelFactory, #[\SensitiveParameter] array $config, array $middlewares, mixed $channel): never
-    {
-        $subject = 'The check of the middlewares failed';
-        try {
-            $user = \is_string($config['user'] ?? null) ? $config['user'] : '';
-            $group = \is_string($config['group'] ?? null) ? $config['group'] : '';
-            if (!WorkerAccount::isApplied($user, $group) && ($user !== '' || $group !== '') && !WorkerAccount::switchTo($user, $group)) {
-                throw new \RuntimeException('cannot switch to the user of the workers');
-            }
-
-            $loop = Worker::$eventLoopClass ?: Select::class;
-            $event = new $loop();
-            Worker::$globalEvent = $event;
-            Timer::init($event);
-
-            $container = $kernelFactory->bootKernel('web=1&worker=1')->getContainer();
-            foreach ($middlewares as $id => $server) {
-                $subject = sprintf('The middleware "%s" of the server "%s" cannot be created', $id, $server);
-                if (!$container->get($id) instanceof MiddlewareInterface) {
-                    throw new InvalidMiddlewareException(sprintf('Service "%s" must implement "%s"', $id, MiddlewareInterface::class));
-                }
-            }
-
-            fwrite($channel, self::PASSED . "\n");
-        } catch (\Throwable $e) {
-            fwrite($channel, sprintf("%s. %s\n", $subject, StartReport::describe($e)));
-        }
-
-        posix_kill(posix_getpid(), \SIGKILL);
-        exit(1);
     }
 }

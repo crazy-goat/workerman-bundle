@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
+use CrazyGoat\WorkermanBundle\Exception\WorkerStartException;
+
 /**
  * @internal
  */
@@ -15,14 +17,48 @@ final class StartReport
 
     public static function describe(\Throwable $failure): string
     {
-        $reason = sprintf('%s: %s', $failure::class, $failure->getMessage());
-        $reason = (string) preg_replace(
-            ['#(://)[^/\s"\']*@#', '#\b(password|passwd|pwd)=[^\s;&"\']+#i'],
-            ['$1***@', '$1=***'],
-            $reason,
+        if ($failure instanceof WorkerStartException) {
+            return $failure->getMessage();
+        }
+
+        return sprintf(
+            '%s: %s in %s:%d',
+            $failure::class,
+            self::hidePasswords($failure->getMessage()),
+            $failure->getFile(),
+            $failure->getLine(),
+        );
+    }
+
+    public static function hidePasswords(string $text): string
+    {
+        $text = (string) preg_replace(
+            [
+                '#(://)(?:[^\s/"\'@:]*:[^\s"\']*|[^\s/"\'@]*)@#',
+                '#(?<![\w./-])(?![a-z][a-z0-9+.-]*://)[\w.%+-]+:(?!//)[^\s"\']+@(?=[\w\[])#i',
+                '#(authorization\\\\?["\']?\s*[:=]\s*\\\\?["\']?(?:(?:bearer|basic|token)\s+)?)[^\s"\'\\\\,]+#i',
+                '#\b(bearer\s+)[\w.~+/=-]{8,}#i',
+                '#((?:passw(?:or)?d|pwd|(?<![a-z])pass(?![a-z])|secret|token|api[_-]?key|access[_-]?key)(?:[_-][a-z]+)*\\\\?["\']?\s*(?:=>|=|:(?!:))\s*)(?:(\\\\?["\'])(.*?)\2|[^\s;&,"\'\\\\}]+)#i',
+            ],
+            ['$1***@', '***@', '$1***', '$1***', '$1$2***$2'],
+            $text,
         );
 
-        return trim((string) preg_replace('/\s+/', ' ', $reason));
+        return trim((string) preg_replace('/\s+/', ' ', $text));
+    }
+
+    /**
+     * @param resource $channel
+     */
+    public static function send(mixed $channel, string $report): void
+    {
+        $previous = pcntl_signal_get_handler(\SIGPIPE);
+        pcntl_signal(\SIGPIPE, \SIG_IGN);
+        try {
+            @fwrite($channel, $report . "\n");
+        } finally {
+            pcntl_signal(\SIGPIPE, $previous);
+        }
     }
 
     /**

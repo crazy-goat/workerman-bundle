@@ -16,7 +16,7 @@ final class StartFailureKernel extends Kernel
 
     public function __construct(private readonly string $runtimeDir, private readonly string $listen)
     {
-        parent::__construct('test', false);
+        parent::__construct('test', (bool) getenv('WMB_START_DEBUG'));
     }
 
     public function registerBundles(): iterable

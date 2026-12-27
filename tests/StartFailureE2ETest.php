@@ -191,7 +191,8 @@ final class StartFailureE2ETest extends TestCase
             $all = (string) \preg_replace('/\s+/', ' ', $output . $errors);
 
             self::assertNotSame(0, $code, $case);
-            self::assertStringContainsString('StartFailureMiddleware" of the server "main" cannot be created', $all, $case);
+            self::assertStringContainsString('StartFailureMiddleware" of the server "main" cannot be created', (string) \preg_replace('/\s+/', ' ', $errors), $case);
+            self::assertStringNotContainsString('cannot be created', $script === self::CONSOLE ? $output : '', $case);
             self::assertStringContainsString('redis://***@cache:6379', $all, $case);
             self::assertStringNotContainsString('topsecret', $all . $this->log(), $case);
             self::assertStringNotContainsString('started', $this->log(), $case);
@@ -214,6 +215,105 @@ final class StartFailureE2ETest extends TestCase
         }
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function debugModes(): iterable
+    {
+        yield 'debug off' => [''];
+        yield 'debug on' => ['1'];
+    }
+
+    #[DataProvider('debugModes')]
+    public function testOneStartAndOneRestartCheckTheMiddlewaresOnce(string $debug): void
+    {
+        $this->env['WMB_START_DEBUG'] = $debug;
+
+        foreach ([[self::CONSOLE, ['workerman:server', 'start', '-d']], [self::CONSOLE, ['workerman:server', 'restart', '-d']], [self::APP, ['restart', '-d']]] as [$script, $arguments]) {
+            @\unlink($this->dir . '/created');
+
+            [$code, $output, $errors] = $this->runScript($script, $arguments);
+
+            self::assertSame(0, $code, $output . $errors);
+            self::assertTrue(Wait::until(fn(): bool => $this->request() !== null, 10), $output . $errors);
+            self::assertSame(2, \strlen((string) \file_get_contents($this->dir . '/created')), 'one check and one worker: ' . \implode(' ', $arguments));
+        }
+    }
+
+    public function testInDebugModeAMiddlewareThatCannotBeCreatedStopsTheStart(): void
+    {
+        $this->env['WMB_START_DEBUG'] = '1';
+        \touch($this->dir . '/broken');
+
+        [$code, $output, $errors] = $this->runScript(self::CONSOLE, ['workerman:server', 'start', '-d']);
+        $all = (string) \preg_replace('/\s+/', ' ', $output . $errors);
+
+        self::assertNotSame(0, $code, $all);
+        self::assertStringContainsString('cannot be created', $all);
+        self::assertStringNotContainsString('topsecret', $all . $this->log());
+        $this->assertNoServerProcess();
+    }
+
+    public function testACheckThatDoesNotEndStopsTheStart(): void
+    {
+        $this->env['WORKERMAN_CACHE_WARMUP_TIMEOUT'] = '30';
+        [$code, , $errors] = $this->runScript(self::APP, ['start', '-d']);
+        self::assertSame(0, $code, $errors);
+        self::assertSame(0, $this->runScript(self::APP, ['stop'])[0]);
+
+        \touch($this->dir . '/slow');
+        $this->env['WORKERMAN_CACHE_WARMUP_TIMEOUT'] = '2';
+        [$code, $output, $errors] = $this->runScript(self::CONSOLE, ['workerman:server', 'start', '-d']);
+
+        self::assertSame(1, $code, $output . $errors);
+        self::assertStringContainsString('did not end within 2', (string) \preg_replace('/\s+/', ' ', $errors));
+        $this->assertNoServerProcess();
+    }
+
+    public function testZeroDowntimeThroughTheFrontControllerChangesNothingWhenItCannotWork(): void
+    {
+        [$code, , $errors] = $this->runScript(self::APP, ['restart', '-d', '--zero-downtime']);
+        self::assertSame(1, $code, $errors);
+        self::assertStringContainsString('needs a running server', $errors);
+        $this->assertNoServerProcess();
+
+        $this->startDaemon();
+        $first = $this->request();
+
+        [$code, , $errors] = $this->runScript(self::APP, ['restart', '--zero-downtime']);
+
+        self::assertSame(1, $code, $errors);
+        self::assertStringContainsString('needs "-d"', $errors);
+        self::assertSame($first, $this->request());
+    }
+
+    public function testWorkersWithoutARestartStateStillWait(): void
+    {
+        if (\posix_geteuid() === 0) {
+            self::markTestSkipped('root can write into every directory.');
+        }
+
+        $this->startDaemon();
+        $first = $this->request();
+        \touch($this->dir . '/broken');
+        \chmod($this->dir . '/restart', 0500);
+
+        try {
+            $this->runScript(self::CONSOLE, ['workerman:server', 'reload']);
+
+            self::assertTrue(Wait::until(fn(): bool => \substr_count($this->log(), 'cannot start') >= 2, 30), $this->log());
+            $times = $this->failureTimes();
+            self::assertGreaterThanOrEqual(5, $times[1] - $times[0]);
+            self::assertStringContainsString('the wait is fixed at 5 seconds', $this->log());
+            self::assertStringNotContainsString('topsecret', $this->log());
+        } finally {
+            \chmod($this->dir . '/restart', 0700);
+        }
+
+        \unlink($this->dir . '/broken');
+        self::assertTrue(Wait::until(fn(): bool => !\in_array($this->request(), [null, $first], true), 30), $this->log());
+    }
+
     public function testWorkersThatCannotStartWaitLongerAndRecover(): void
     {
         $this->startDaemon();
@@ -225,9 +325,25 @@ final class StartFailureE2ETest extends TestCase
         self::assertTrue(Wait::until(fn(): bool => \substr_count($this->log(), 'cannot start') >= 3, 20), $this->log());
         $times = $this->failureTimes();
         self::assertGreaterThanOrEqual(2, $times[2] - $times[1], 'The wait must grow');
+        self::assertStringContainsString('StartFailureMiddleware.php:', $this->log());
+        self::assertStringNotContainsString('topsecret', $this->log());
 
         \unlink($this->dir . '/broken');
         self::assertTrue(Wait::until(fn(): bool => !\in_array($this->request(), [null, $first], true), 30), $this->log());
+    }
+
+    public function testAReloadEndsTheWaitOfAWorkerThatCannotStart(): void
+    {
+        $this->startDaemon();
+        $first = $this->request();
+        \touch($this->dir . '/broken');
+        $this->runScript(self::CONSOLE, ['workerman:server', 'reload']);
+        self::assertTrue(Wait::until(fn(): bool => \substr_count($this->log(), 'cannot start') >= 4, 30), $this->log());
+        \unlink($this->dir . '/broken');
+
+        $this->runScript(self::CONSOLE, ['workerman:server', 'reload']);
+
+        self::assertTrue(Wait::until(fn(): bool => !\in_array($this->request(), [null, $first], true), 6), $this->log());
     }
 
     /**

@@ -115,6 +115,12 @@ See [Scheduler](scheduler.md).
 | `InvalidTriggerException` | The schedule is not a valid interval or date. | Fix the schedule. |
 | `InvalidCronExpressionException` | The schedule has five or six fields and is not a valid cron expression (`Invalid cron expression "<schedule>"`), or `dragonmantank/cron-expression` is not installed (`Cannot use the cron expression "<schedule>": ...`). Also when you create `CronExpressionTrigger` with a wrong expression. | Fix the expression, or run `composer require dragonmantank/cron-expression`. |
 
+## Worker start errors
+
+| Type | When | What to do |
+|---|---|---|
+| `WorkerStartException` | An HTTP worker cannot boot the application or create a middleware. It extends `ServerException`. The message holds the class, the reason, the file and the line of the first error, and hides passwords. | Fix the first error. The worker tries again. |
+
 ## Other types
 
 | Type | When | What to do |

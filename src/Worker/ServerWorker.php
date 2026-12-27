@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Worker;
 
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
+use CrazyGoat\WorkermanBundle\Exception\WorkerStartException;
 use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Handover\HandoverWorker;
 use CrazyGoat\WorkermanBundle\Http\AccessLog;
@@ -222,22 +223,22 @@ final readonly class ServerWorker
             $serveFiles = $serverConfig['serve_files'] ?? false;
             $rootDir = $serveFiles ? $serverConfig['root_dir'] ?? null : null;
 
-            $this->restartBackoff->beforeStart(
+            $saved = $this->restartBackoff->beforeStart(
                 $this->restartBackoffKey($serverConfig, $worker),
                 'HTTP server',
                 $serverConfig['name'],
                 static fn(string $message) => $worker->log($message),
             );
 
-            $worker->log(sprintf('%s "%s" started', $worker->name, $serverConfig['name']));
             try {
                 $this->boot($worker, $kernelFactory, $serverConfig, $rootDir);
             } catch (\Throwable $e) {
-                $worker->log(sprintf('[ERROR] HTTP server "%s" cannot start, the worker tries again later. %s', $serverConfig['name'], StartReport::describe($e)));
+                OutputCapture::ready();
 
-                throw $e;
+                throw $this->startFailure($worker, $serverConfig['name'], $e, $saved);
             }
 
+            $worker->log(sprintf('%s "%s" started', $worker->name, $serverConfig['name']));
             if ($this->delaysFailedStartsOnly) {
                 $this->restartBackoff->forget($this->restartBackoffKey($serverConfig, $worker));
             }
@@ -266,6 +267,22 @@ final readonly class ServerWorker
         OutputCapture::debug($kernel->isDebug());
         WorkerLifecycle::start($worker, $kernel, $serverConfig['name']);
         OutputCapture::ready();
+    }
+
+    private function startFailure(Worker $worker, string $serverName, \Throwable $failure, bool $saved): WorkerStartException
+    {
+        $reason = StartReport::describe($failure);
+        $worker->log(sprintf(
+            '[ERROR] HTTP server "%s" cannot start, the worker tries again later%s. %s',
+            $serverName,
+            $saved ? '' : sprintf(' (the restart state cannot be saved, so the wait is fixed at %d seconds)', RestartBackoff::UNSAVED_WAIT),
+            $reason,
+        ));
+        if (!$saved) {
+            $this->restartBackoff->waitWithoutState();
+        }
+
+        return new WorkerStartException($reason);
     }
 
     /**

@@ -93,22 +93,27 @@ It runs as the `user` and `group` of the workers.
 
 `restart --zero-downtime` does not run this check. The new workers report the error, and the old server continues.
 
-The check boots the application one more time, two times for `bin/console` `restart`.
-It has the time limit of `cache_warmup_timeout`.
+The check boots the application, one time for each `start` or `restart`.
+When a warm-up of the config cache runs, one process does both.
+The check has the time limit of `cache_warmup_timeout` (30 seconds by default).
+`WORKERMAN_CACHE_WARMUP_TIMEOUT` replaces it. A slow boot of the application needs a higher value.
 
 A middleware that connects to a service in its constructor stops `start` when that service is down.
-Let your service manager start the server again, for example with `Restart=on-failure`.
-Or connect on the first request, not in the constructor.
+Do one of these:
+
+- Connect at the first request, not in the constructor. This is the better choice.
+- Let your service manager start the server again. See [A dependency that starts later](deployment.md#a-dependency-that-starts-later).
 
 `reload` does not run the check.
-A worker that cannot create a middleware writes the reason to `log_file` and tries again.
+A worker that cannot create a middleware writes the class, the reason, the file and the line to `log_file`.
+Then it tries again.
 The wait is 1 second, then 2, 4 and so on, up to `restart.max_delay`.
 The wait starts at `restart.delay` when you set it.
 The workers recover without a restart when the cause is gone.
+If the worker cannot save its restart state in the directory of `pid_file`, each wait is 5 seconds.
 
-The message of the check hides a password in a URL or after `password=`.
-A worker that fails later writes the full exception to `log_file`.
-Do not put secrets into the message of an exception.
+The messages hide passwords: in a URL, and after names such as `password`, `secret`, `token` or `api_key`.
+This cannot find every form. Do not put secrets into the message of an exception.
 
 ## Order of middlewares
 

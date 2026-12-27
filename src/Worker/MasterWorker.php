@@ -182,6 +182,8 @@ class MasterWorker extends Worker
             return;
         }
 
+        self::refuseRestartWithoutDowntime();
+
         if (self::isStartCommand()) {
             \register_shutdown_function(static function (): void {
                 if (self::$parsingStartCommand) {
@@ -200,13 +202,38 @@ class MasterWorker extends Worker
 
     private static function isStartCommand(): bool
     {
+        return \in_array(self::commandWord(), ['start', 'restart'], true);
+    }
+
+    private static function commandWord(): string
+    {
         foreach (static::getArgv() as $value) {
             if (\in_array($value, ['start', 'restart', 'stop', 'reload', 'status', 'connections'], true)) {
-                return $value === 'start' || $value === 'restart';
+                return $value;
             }
         }
 
-        return false;
+        return '';
+    }
+
+    private static function refuseRestartWithoutDowntime(): void
+    {
+        $arguments = static::getArgv();
+        if (self::commandWord() !== 'restart' || !\in_array('--zero-downtime', $arguments, true)) {
+            return;
+        }
+
+        $pid = self::pidInFile();
+        $reason = match (true) {
+            !\in_array('-d', $arguments, true) => '"--zero-downtime" needs "-d": both the old and the new server must run as daemons. The running server was not changed.',
+            $pid <= 0 || !static::checkMasterIsAlive($pid) => '"--zero-downtime" needs a running server: use "start".',
+            default => null,
+        };
+
+        if ($reason !== null) {
+            \fwrite(\STDERR, $reason . "\n");
+            exit(1);
+        }
     }
 
     protected static function daemonize(): void
@@ -277,7 +304,7 @@ class MasterWorker extends Worker
         }
 
         if ($report !== null) {
-            @\fwrite(self::$startChannel, $report . "\n");
+            StartReport::send(self::$startChannel, $report);
         }
         \fclose(self::$startChannel);
         self::$startChannel = null;

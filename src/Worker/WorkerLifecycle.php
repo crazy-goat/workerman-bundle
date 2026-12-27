@@ -59,13 +59,10 @@ final class WorkerLifecycle
     private static function log(string $serverName, string $what, \Throwable $e): void
     {
         MasterWorker::log(sprintf(
-            '[ERROR] Server "%s": %s: %s: %s in %s:%d',
+            '[ERROR] Server "%s": %s: %s',
             $serverName,
             $what,
-            $e::class,
-            $e->getMessage(),
-            $e->getFile(),
-            $e->getLine(),
+            StartReport::describe($e),
         ));
     }
 }

@@ -25,7 +25,6 @@ use CrazyGoat\WorkermanBundle\Status\StatusReport;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
-use CrazyGoat\WorkermanBundle\Worker\MiddlewareCheck;
 use CrazyGoat\WorkermanBundle\Worker\RootFile;
 use CrazyGoat\WorkermanBundle\Worker\SslContext;
 use CrazyGoat\WorkermanBundle\Worker\UnixSocketWorker;
@@ -109,10 +108,12 @@ final readonly class ServerManager
             $this->assertValidOverrides($overrides);
         }
 
+        $middlewaresChecked = false;
         if ($this->isRunning()) {
             try {
-                $config = $this->assertCanStart($overrides);
-                MiddlewareCheck::assertCreatable($this->createKernelFactory(), $config, $this->resolveCacheWarmupTimeout());
+                $checker = $this->createRunner($overrides, true);
+                $checker->assertMiddlewares($this->assertCanStart($overrides, $checker));
+                $middlewaresChecked = true;
             } catch (InvalidEventLoopException $e) {
                 throw new InvalidEventLoopException($e->getMessage() . ' The running server was not stopped.', 0, $e);
             } catch (InvalidMiddlewareException $e) {
@@ -132,7 +133,7 @@ final readonly class ServerManager
         $this->writeMasterFingerprint($daemon);
         $this->prepareWorkerStart(ServerAction::RESTART, $daemon, $graceful);
 
-        return (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger, $overrides))->run();
+        return $this->createRunner($overrides, !$middlewaresChecked)->run();
     }
 
     /**
@@ -223,10 +224,10 @@ final readonly class ServerManager
      * @throws \InvalidArgumentException
      * @throws CacheWarmupException
      */
-    private function assertCanStart(?RunOverrides $overrides): array
+    private function assertCanStart(?RunOverrides $overrides, ?Runner $checker = null): array
     {
-        $configLoader = $this->configLoader->hasTrackedEnvChanged()
-            ? (new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger))->loadConfig()
+        $configLoader = $this->configLoader->hasTrackedEnvChanged() || ($checker instanceof Runner && $this->kernel->isDebug())
+            ? ($checker ?? $this->createRunner(null, false))->loadConfig()
             : $this->configLoader;
         $config = $configLoader->getWorkermanConfig();
         if ($overrides instanceof RunOverrides) {
@@ -460,6 +461,11 @@ final readonly class ServerManager
         $timeout = $config['graceful_stop_timeout'] ?? 30;
 
         return \is_int($timeout) && $timeout >= 1 ? $timeout : 30;
+    }
+
+    private function createRunner(?RunOverrides $overrides, bool $checksMiddlewares): Runner
+    {
+        return new Runner($this->createKernelFactory(), $this->resolveCacheWarmupTimeout(), $this->logger, $overrides, $checksMiddlewares);
     }
 
     private function createKernelFactory(): KernelFactory

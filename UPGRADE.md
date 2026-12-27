@@ -48,6 +48,13 @@ A constructor that throws stops the command. Before, the workers started again a
 A service that does not implement `MiddlewareInterface` now fails the build of the container.
 See [The check of the middlewares](docs/middlewares.md#the-check-of-the-middlewares).
 
+A middleware that connects to a service in its constructor now stops `start` when that service is down.
+Connect at the first request, or let the supervisor start the server again, for example with `Restart=on-failure` and `RestartSec=` in systemd, or `restart: on-failure` in Docker.
+See [A dependency that starts later](docs/deployment.md#a-dependency-that-starts-later).
+
+A worker that cannot boot now throws `WorkerStartException`. Its message hides passwords.
+`restart --zero-downtime` through `public/index.php` now needs `-d` and a running server.
+
 ### `.env` files next to a PHAR or BIN file are read
 
 Before, the file ignored a `.env` file in its runtime directory.
@@ -897,7 +904,8 @@ WorkermanExceptionInterface
 │   │   ├── ServerStopFailedException
 │   │   ├── UnixSocketException
 │   │   ├── ProxyProtocolException
-│   │   └── ZeroDowntimeRestartException
+│   │   ├── ZeroDowntimeRestartException
+│   │   └── WorkerStartException
 │   ├── KernelException
 │   │   ├── KernelCreationException
 │   │   ├── InvalidCacheDirectoryException

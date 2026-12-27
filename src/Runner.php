@@ -30,6 +30,7 @@ use CrazyGoat\WorkermanBundle\Worker\RootFile;
 use CrazyGoat\WorkermanBundle\Worker\SchedulerWorker;
 use CrazyGoat\WorkermanBundle\Worker\ServerWorker;
 use CrazyGoat\WorkermanBundle\Worker\SocketContext;
+use CrazyGoat\WorkermanBundle\Worker\StartReport;
 use CrazyGoat\WorkermanBundle\Worker\SupervisorWorker;
 use CrazyGoat\WorkermanBundle\Worker\WorkerAccount;
 use Psr\Log\LoggerInterface;
@@ -41,12 +42,17 @@ readonly class Runner implements RunnerInterface
 {
     private int $cacheWarmupTimeout;
 
+    private MiddlewareCheck $middlewareCheck;
+
     public function __construct(
         private KernelFactory $kernelFactory,
         ?int $cacheWarmupTimeout = null,
         private ?LoggerInterface $logger = null,
         private ?RunOverrides $overrides = null,
+        private bool $checksMiddlewares = true,
     ) {
+        $this->middlewareCheck = new MiddlewareCheck();
+
         if ($cacheWarmupTimeout === null) {
             $cacheWarmupTimeout = CacheWarmupTimeoutConfig::resolve();
         }
@@ -93,7 +99,9 @@ readonly class Runner implements RunnerInterface
         $this->logUncheckedStaticRoots($config);
         $this->logIgnoredServerOptions($config);
         $this->logProxyProtocolWarnings($config);
-        $this->checkMiddlewares($config);
+        if ($this->wantsMiddlewareCheck()) {
+            $this->assertMiddlewares($config);
+        }
         $this->createWorkers($config, $schedulerConfig, $processConfig, $consumers);
         $this->configureMasterWorker($config);
         if (Handover::isSuccessor()) {
@@ -124,22 +132,24 @@ readonly class Runner implements RunnerInterface
     }
 
     /**
+     * @internal
      * @param mixed[] $config
      * @throws InvalidMiddlewareException
      */
-    private function checkMiddlewares(#[\SensitiveParameter] array $config): void
+    public function assertMiddlewares(#[\SensitiveParameter] array $config): void
     {
-        if (!$this->isStartOrRestart() || Handover::isSuccessor()) {
-            return;
-        }
-
         try {
-            MiddlewareCheck::assertCreatable($this->kernelFactory, $config, $this->cacheWarmupTimeout);
+            $this->middlewareCheck->assertCreatable($this->kernelFactory, $config, $this->cacheWarmupTimeout);
         } catch (InvalidMiddlewareException $e) {
             $this->logStartupWarning('[ERROR] ' . $e->getMessage());
 
             throw $e;
         }
+    }
+
+    private function wantsMiddlewareCheck(): bool
+    {
+        return $this->checksMiddlewares && $this->isStartOrRestart() && !Handover::isSuccessor();
     }
 
     /**
@@ -268,53 +278,44 @@ readonly class Runner implements RunnerInterface
             return;
         }
 
+        [$report, $channel] = $this->wantsMiddlewareCheck() ? MiddlewareCheck::openChannel() : [null, null];
+
         $pid = $this->fork();
         if ($pid === -1) {
             throw new CacheWarmupException('Failed to fork process for cache warmup');
         }
 
         if ($pid === 0) {
-            $this->warmUpInChild();
+            $this->warmUpInChild($channel);
         }
 
         $timeout = $this->getCacheWarmupTimeout();
         $status = 0;
-        $waitFailed = false;
-
-        $completed = Wait::until(
-            function () use ($pid, &$status, &$waitFailed): bool {
-                $result = \pcntl_waitpid($pid, $status, \WNOHANG);
-
-                if ($result === $pid) {
-                    return true;
-                }
-
-                if ($result === -1) {
-                    $waitFailed = true;
-
-                    return true;
-                }
-
-                return false;
-            },
-            $timeout,
-        );
-
-        if ($waitFailed) {
+        $completed = Wait::forChild($pid, $status, $timeout);
+        if ($completed === null) {
             throw new CacheWarmupException('Failed to wait for cache warmup process');
         }
 
         if (!$completed) {
             \posix_kill($pid, \SIGKILL);
             \pcntl_waitpid($pid, $status, 0);
+        }
 
+        if ($this->middlewareCheck->collect($report, $completed, $timeout)) {
+            return;
+        }
+
+        if (!$completed) {
             throw new CacheWarmupException(\sprintf('Cache warmup timed out after %d seconds', $timeout));
         }
 
         $this->checkWarmupStatus($status);
     }
 
-    private function warmUpInChild(): void
+    /**
+     * @param resource|null $channel
+     */
+    private function warmUpInChild(mixed $channel = null): void
     {
         $success = false;
         try {
@@ -326,10 +327,13 @@ readonly class Runner implements RunnerInterface
                 : null;
             if ($warmer instanceof ConfigLoader) {
                 $warmer->warmUp($kernel->getCacheDir());
+                if ($channel !== null) {
+                    MiddlewareCheck::reportAfterWarmup($channel, $this->kernelFactory, $warmer->getWorkermanConfig());
+                }
             }
             $success = true;
         } catch (\Throwable $e) {
-            fwrite(STDERR, $e->getMessage() . PHP_EOL);
+            fwrite(STDERR, StartReport::describe($e) . PHP_EOL);
         }
 
         \posix_kill(\posix_getpid(), $success ? \SIGKILL : \SIGTERM);
