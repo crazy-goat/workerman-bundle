@@ -60,7 +60,7 @@ final readonly class HealthCheck
         $this->accessLog?->write($connection, $request);
 
         if ($close) {
-            $connection->close();
+            FileStream::closeAfter($connection);
         }
     }
 }
