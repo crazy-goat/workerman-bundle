@@ -188,6 +188,7 @@ final class RootDirectoryTest extends TestCase
         symlink($this->dir . '/release', $this->dir . '/public');
 
         file_put_contents($this->dir . '/release/other.txt', 'other');
+        clearstatcache(true);
         self::assertSame('other', $this->get($middleware, '/other.txt'));
     }
 
