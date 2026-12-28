@@ -302,7 +302,10 @@ The child uses SIGKILL only when `pcntl_exec` is missing or fails.
   The bundle ends them with SIGKILL, on each host, so they cannot hang in `grpc_shutdown()`.
   They run no shutdown functions and no destructors.
   An older version could leave such a process, also with a zombie master under it.
-  Stop it by hand if you find one.
+  The old hung process and the running master have the same title, and both can have parent PID 1.
+  The PID file holds the PID of the running master. Do not stop that process.
+  The old hung process has no `WorkerMan: worker process` child.
+  Stop it by hand only when both checks agree.
 
 ## Big StreamedResponse Bodies Are Cut
 

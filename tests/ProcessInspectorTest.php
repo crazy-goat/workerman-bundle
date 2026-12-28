@@ -795,6 +795,32 @@ PHP;
         }
     }
 
+    #[RequiresPhpExtension('posix')]
+    public function testKillOrphanedIntermediateForkSaysNothingAboutADaemonWithParentPidOne(): void
+    {
+        if (!posix_kill(1, 0)) {
+            self::markTestSkipped('This user cannot signal PID 1.');
+        }
+
+        $logger = new class extends \Psr\Log\AbstractLogger {
+            /** @var list<string> */
+            public array $messages = [];
+
+            /**
+             * @param mixed[] $context
+             */
+            public function log(mixed $level, string|\Stringable $message, array $context = []): void
+            {
+                $this->messages[] = (string) $message;
+            }
+        };
+        $fingerprint = new \CrazyGoat\WorkermanBundle\MasterFingerprint(pid: 999_999_999, startTime: 0, uid: \posix_getuid());
+
+        (new ProcessInspector($logger))->killOrphanedIntermediateFork(1, $fingerprint, 1);
+
+        self::assertSame([], $logger->messages);
+    }
+
     #[RequiresPhpExtension('pcntl')]
     #[RequiresPhpExtension('posix')]
     public function testKillOrphanedIntermediateForkRefusesWhenPreKillProofMismatches(): void
