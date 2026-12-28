@@ -739,7 +739,16 @@ Keep these limits in mind:
 - In a sticky directory (mode `1777`), an account cannot replace a file of another user. Do not put the files of the server there.
 - The server treats the group `root` like the user `root`. Do not put the `user` from the config into the group `root`.
 - When the workers run as `root` (no `user`), do not give another user the `var/` directory or one of its parents. Set `user` and `group`.
-- This protection covers only the files of the server. It does not cover the code that `root` loads. In a root start, the PHP files in `var/cache` run as `root`. If the `user` can write to `var/cache`, that user can run code as `root`.
+- This protection covers only the files of the server. For the PHP files in the cache, see [Root Start and the Cache](#root-start-and-the-cache).
+
+When another user can change the directory of `pid_file`, `root` does not trust the PID in that file alone.
+On Linux, `stop`, `reload`, `status` and the other commands then also look at the process.
+It must have the title of a Workerman master, or it must be PHP with the argument `start` or `restart`.
+If not, the command says that it cannot verify the master, and sends no signal.
+This check does not tell two Workerman servers on one host apart: a changed PID file can still name another server.
+The best protection is a directory for `pid_file` that only `root` can change, for example `/run/my-app/`.
+
+`root` creates a missing runtime directory with the rights of the account that can change its parent directory.
 
 `restart -d --zero-downtime` sends signals to processes that it learns from the files next to `pid_file`.
 So the command refuses when `root` runs the server and another user can change that directory.
@@ -775,6 +784,26 @@ With debug on, an out-of-date route cache also stops them.
 Give the `user` only the directories that the application writes, for example `var/log` and `var/run`.
 If the application writes its own cache files, give them a directory outside the compiled container.
 Where you can, do not start as `root`: use a port of 1024 or higher behind a reverse proxy.
+
+## Root Start and the Cache
+
+The compiled container and the config cache are PHP files. When `root` runs the server or a command, these files run as `root`.
+So when `root` runs the server, only `root` may be able to change the cache directory, the container files in it and each directory above it.
+
+- With debug off, `start` and `restart` stop with an error when another user can change one of these. A front controller such as `index.php`, a PHAR and a binary do this for each command.
+- With debug on, they only write a `[WARN]` line.
+- `bin/console workerman:server` does not check the cache for `stop`, `reload` and `status`, so you can always stop a server.
+- The check covers the cache directory and the build directory of the kernel. A PHAR and a binary also check `APP_CACHE_DIR`, `APP_BUILD_DIR` and their directory of the environment before they load the container.
+- A console command loads the container of the application before the bundle can check it. So the check finds a wrong setup, but it cannot replace correct permissions.
+
+To fix the error, do one of these:
+
+1. Start the server as the user that owns the files. This is the best option. Use a port of 1024 or higher.
+2. Make `root` the owner of the project and of the cache, and warm up the cache as `root`. For an old cache, use `chown -R`. Give the `user` only the directories that the application writes, for example `var/log` and `var/run`.
+3. For a PHAR in a directory of another user, set `APP_CACHE_DIR` to a directory that only `root` can change.
+
+If you trust each user that can change the directory, set `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE=1`.
+The server then writes a `[WARN]` line and starts. See [Guard downgrade](#guard-downgrade-explicit-opt-out).
 
 ## Config Cache File Protection
 
@@ -914,7 +943,7 @@ Without the variable, or with any other value, the checks stay strict.
 Examples are an empty value, `0`, `false`, `no`, `off` or the typo `ture`.
 So a typing mistake never turns the protection off.
 
-**With the opt-out**, the four refusal checks do not stop the start.
+**With the opt-out**, the check of [Root Start and the Cache](#root-start-and-the-cache) and the four refusal checks do not stop the start.
 They are: everybody can write the directory, a foreign group can write it, another user owns the file, or everybody can write the file.
 Each check writes a warning instead, with the user ID or the permission problem.
 It uses the PSR-3 logger, or `error_log()` without a logger. Then the server loads the file.

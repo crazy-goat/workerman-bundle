@@ -96,13 +96,8 @@ final class WorkerLogFile
      */
     private static function createDirectory(string $directory, string $pidDir, array $account): void
     {
-        clearstatcache(true);
-        $missing = [];
-        for ($path = $directory; !file_exists($path) && !is_link($path) && $path !== \dirname($path); $path = \dirname($path)) {
-            array_unshift($missing, $path);
-        }
-
-        if ($missing === [] || !@mkdir($directory, 0700, true)) {
+        $missing = RootFile::missingDirectories($directory);
+        if ($missing === [] || !RootFile::createDirectory($directory)) {
             return;
         }
 
@@ -126,7 +121,8 @@ final class WorkerLogFile
             clearstatcache(true);
             $held = stat('.');
             $walk = DirectoryTrust::walk(str_starts_with($directory, '/') ? $directory : $previous . '/' . $directory);
-            if ($held === false || $held['uid'] !== 0 || $walk['foreignLink'] !== null || $walk['path'] !== getcwd()) {
+            $parent = stat('..');
+            if ($held === false || $parent === false || !\in_array($held['uid'], [0, $parent['uid']], true) || $walk['foreignLink'] !== null || $walk['path'] !== getcwd()) {
                 return;
             }
 

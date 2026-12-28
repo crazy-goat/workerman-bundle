@@ -106,7 +106,7 @@ abstract class WorkerTimeTestCase extends TestCase
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', $output, 'w'], 2 => ['file', $output, 'a']],
             $pipes,
             null,
-            [...\getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_TIME_DIR' => $this->dir, 'WMB_TEST_ONE_SECOND' => '1'],
+            [...\getenv(), 'WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE' => '1', 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_TIME_DIR' => $this->dir, 'WMB_TEST_ONE_SECOND' => '1'],
         );
         self::assertIsResource($process);
         self::assertTrue(Wait::until(static fn(): bool => !\proc_get_status($process)['running'], 20), 'The command did not finish');

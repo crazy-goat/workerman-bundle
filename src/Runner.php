@@ -165,6 +165,7 @@ readonly class Runner implements RunnerInterface
     public function loadConfig(): ConfigLoader
     {
         $configLoader = $this->createConfigLoader();
+        $configLoader->assertCacheIsSafeForRoot($this->kernelFactory->createKernel()->getBuildDir());
 
         try {
             $this->warmUpCache($configLoader, $this->kernelFactory->isDebug() && $this->isStartOrRestart());
@@ -521,7 +522,7 @@ readonly class Runner implements RunnerInterface
 
         $pidDir = dirname($pidFile);
         $logWarning = $this->isStartOrRestart() ? WorkerLogFile::prepare($logFile, $pidDir) : null;
-        if (!is_dir($pidDir) && !mkdir(directory: $pidDir, permissions: 0700, recursive: true) && !is_dir($pidDir)) {
+        if (!RootFile::createDirectory($pidDir)) {
             throw new InvalidCacheDirectoryException(\sprintf('Unable to create directory "%s".', $pidDir));
         }
 
@@ -529,7 +530,7 @@ readonly class Runner implements RunnerInterface
             dirname($logFile),
             dirname($stdoutFile),
         ] as $runtimeDir) {
-            if (!is_dir($runtimeDir) && !@mkdir(directory: $runtimeDir, permissions: 0700, recursive: true) && !is_dir($runtimeDir) && $this->isStartOrRestart()) {
+            if (!RootFile::createDirectory($runtimeDir) && $this->isStartOrRestart()) {
                 throw new InvalidCacheDirectoryException(\sprintf('Unable to create directory "%s".', $runtimeDir));
             }
         }

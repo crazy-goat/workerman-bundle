@@ -61,16 +61,30 @@ foreach ($pharRuntimeDefaults as $pharEnvName => $pharEnvDefault) {
     putenv($pharEnvName . '=' . $pharEnvValue);
 }
 
+$env = $_SERVER['APP_ENV'] ?? '__APP_ENV__';
+$debug = filter_var($_SERVER['APP_DEBUG'] ?? false, FILTER_VALIDATE_BOOL);
+
+$pharCacheRefusal = CrazyGoat\WorkermanBundle\RootCacheGuard::refusal(
+    $debug,
+    static function (string $message): void {
+        fwrite(STDERR, $message . PHP_EOL);
+    },
+    $_SERVER['APP_CACHE_DIR'],
+    $_SERVER['APP_CACHE_DIR'] . '/' . $env,
+    ...(($_SERVER['APP_BUILD_DIR'] ?? '') === '' ? [] : [$_SERVER['APP_BUILD_DIR'], $_SERVER['APP_BUILD_DIR'] . '/' . $env]),
+);
+if ($pharCacheRefusal !== null) {
+    fwrite(STDERR, $pharCacheRefusal . PHP_EOL);
+    exit(1);
+}
+
 foreach (['/var/cache', '/var/log', '/var/run'] as $sub) {
     $dir = $runtimeDir . $sub;
-    if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) {
+    if (!CrazyGoat\WorkermanBundle\Worker\RootFile::createDirectory($dir)) {
         fwrite(STDERR, sprintf('Unable to create runtime directory "%s". Set WORKERMAN_RUNTIME_DIR to a writable path.' . PHP_EOL, $dir));
         exit(1);
     }
 }
-
-$env = $_SERVER['APP_ENV'] ?? '__APP_ENV__';
-$debug = filter_var($_SERVER['APP_DEBUG'] ?? false, FILTER_VALIDATE_BOOL);
 
 $kernel = new __KERNEL_CLASS__($env, $debug);
 $application = new Symfony\Bundle\FrameworkBundle\Console\Application($kernel);
