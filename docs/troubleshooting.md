@@ -298,14 +298,11 @@ The child uses SIGKILL only when `pcntl_exec` is missing or fails.
   A graceful stop is `SIGQUIT`, or `SIGTERM` with `graceful_sigterm`.
   It ends after `graceful_stop_timeout` (default 30 seconds) at the latest, with SIGKILL.
   On grpc hosts it can wait that long for children that hang in `grpc_shutdown`.
-- **Zombie master after a hung daemon start:** `start -d` uses a short intermediate process.
-  If it hangs in `grpc_shutdown()`, it never collects the stopped master.
-  The master then stays a zombie.
-  On macOS and BSD, the bundle reads the process state with `ps -o stat=`.
-  A zombie has the state `Z`.
-  So `workerman:server stop` does not wait the full `stop_timeout`. It reports success as soon as the master is dead.
-  Outside Linux, the bundle does not kill the hung intermediate process.
-  Stop it by hand if you find more of them.
+- **Daemon start:** `start -d` uses short processes that only fork the master.
+  The bundle ends them with SIGKILL, on each host, so they cannot hang in `grpc_shutdown()`.
+  They run no shutdown functions and no destructors.
+  An older version could leave such a process, also with a zombie master under it.
+  Stop it by hand if you find one.
 
 ## Big StreamedResponse Bodies Are Cut
 

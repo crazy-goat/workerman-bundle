@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `start -d` and a zero-downtime restart no longer leave a hung `WorkerMan: master process`, for example with the `grpc` extension. A direct `SIGTERM` or `SIGQUIT` to the master then left this process and a zombie master (#1156)
+
+## [0.40.0] - 2026-12-28
+
 ### Added
 
 - At `start` and `restart`, the server now writes a warning when `max_connections` of a server does not fit the file descriptor limits (#1268)
