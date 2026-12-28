@@ -34,7 +34,7 @@ final class StaticRoots
     public static function hasEmptyRoot(array $roots): bool
     {
         foreach ($roots as $root) {
-            if (\trim($root, " \n\r\t\v\0/") === '') {
+            if (\trim($root, " \n\r\t\v\0/") === '' || (!\str_contains($root, "\0") && \realpath($root) === \DIRECTORY_SEPARATOR)) {
                 return true;
             }
         }

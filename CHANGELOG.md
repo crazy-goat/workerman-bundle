@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking**: a missing static files root no longer cancels a reload or stops a new worker. The server keeps running, static file requests go to the application, and the files are served again when the directory is back. Before, workers restarted again and again, or a reload kept the old workers. A root that leads to `/` is now refused, and `lazy` middlewares are created at start. See [UPGRADE.md](UPGRADE.md#a-missing-static-files-root-no-longer-cancels-a-reload) (#1243)
+
 ### Internal
 
 - `composer test` runs the tests in parallel and needs less than 5 minutes, not about 30. `composer test:serial` runs them one after the other. Four CI matrix legs run the end-to-end tests on pull requests and pushes, and the weekly run still uses all tests in every leg (#1394)

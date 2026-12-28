@@ -35,7 +35,6 @@ final class StaticRootsCompilerPass implements CompilerPassInterface
     private function addStaticRoots(ContainerBuilder $container, array $config): array
     {
         $roots = [];
-        $unchecked = [];
 
         foreach ($this->middlewareIds($config) as $id) {
             $root = $this->rootArgument($container, $id);
@@ -46,15 +45,12 @@ final class StaticRootsCompilerPass implements CompilerPassInterface
             $usedEnvs = [];
             $container->resolveEnvPlaceholders($root, null, $usedEnvs);
 
-            if ($usedEnvs !== []) {
-                $unchecked[] = $id;
-            } elseif (!str_starts_with($root, 'phar://')) {
+            if ($usedEnvs === [] && !str_starts_with($root, 'phar://')) {
                 $roots[] = $root;
             }
         }
 
         $config['static_roots'] = array_values(array_unique($roots));
-        $config['unchecked_static_roots'] = array_values(array_unique($unchecked));
 
         return $config;
     }
