@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-28
+
 ### Changed
 
 - **Breaking**: Workerman 5.2.3 or newer is required. With 5.2.0 to 5.2.2 a worker could end with an `Error`. See [UPGRADE.md](UPGRADE.md#workerman-523-or-newer-is-required) (#1307)
