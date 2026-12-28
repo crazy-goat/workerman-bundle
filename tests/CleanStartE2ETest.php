@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -161,7 +162,7 @@ final class CleanStartE2ETest extends TestCase
 
     public function testAPortInUseIsReportedByTheCleanProcess(): void
     {
-        $server = \stream_socket_server('tcp://127.0.0.1:0');
+        $server = \stream_socket_server(TestPorts::freeAddress());
         self::assertIsResource($server);
         $listen = 'http://' . \stream_socket_get_name($server, false);
 

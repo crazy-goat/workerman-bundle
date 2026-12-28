@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -43,7 +44,7 @@ final class TlsOptionsE2ETest extends TestCase
         \mkdir($this->dir, 0700);
         TlsTestCertificates::create($this->dir, self::PASSPHRASE);
 
-        $socket = \stream_socket_server('tcp://127.0.0.1:0');
+        $socket = \stream_socket_server(TestPorts::freeAddress());
         self::assertIsResource($socket);
         $this->address = (string) \stream_socket_get_name($socket, false);
         \fclose($socket);

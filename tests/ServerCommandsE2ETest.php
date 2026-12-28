@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test;
 
 use Composer\InstalledVersions;
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -579,7 +580,7 @@ final class ServerCommandsE2ETest extends TestCase
 
     private function freePort(): int
     {
-        $server = \stream_socket_server('tcp://127.0.0.1:0');
+        $server = \stream_socket_server(TestPorts::freeAddress());
         self::assertIsResource($server);
         $port = (int) \substr((string) \strrchr((string) \stream_socket_get_name($server, false), ':'), 1);
         \fclose($server);

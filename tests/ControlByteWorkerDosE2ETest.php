@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -357,7 +358,7 @@ final class ControlByteWorkerDosE2ETest extends TestCase
 
     private function allocatePort(): int
     {
-        $socket = \stream_socket_server('tcp://127.0.0.1:0');
+        $socket = \stream_socket_server(TestPorts::freeAddress());
         if ($socket === false) {
             $this->fail('Cannot allocate free port');
         }

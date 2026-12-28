@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -35,7 +36,7 @@ final class LogFileMaxSizeE2ETest extends TestCase
         \mkdir($this->dir, 0700, true);
         \file_put_contents($this->dir . '/workerman.log', self::OLDEST . \str_repeat(\str_repeat('x', 1023) . "\n", 11 * 1024));
 
-        $probe = \stream_socket_server('tcp://127.0.0.1:0');
+        $probe = \stream_socket_server(TestPorts::freeAddress());
         self::assertIsResource($probe);
         $name = (string) \stream_socket_get_name($probe, false);
         $this->port = (int) \substr($name, (int) \strrpos($name, ':') + 1);

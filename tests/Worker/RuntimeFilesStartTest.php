@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Worker;
 
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Test\CleansUpOnSignal;
 use CrazyGoat\WorkermanBundle\Test\Fixtures\RuntimeFilesTask;
 use CrazyGoat\WorkermanBundle\Util\Wait;
@@ -63,7 +64,7 @@ final class RuntimeFilesStartTest extends TestCase
         $this->logs = '';
         $this->listen = '';
 
-        $probe = stream_socket_server('tcp://127.0.0.1:0');
+        $probe = stream_socket_server(TestPorts::freeAddress());
         self::assertIsResource($probe);
         $this->port = (int) substr((string) strrchr((string) stream_socket_get_name($probe, false), ':'), 1);
         fclose($probe);

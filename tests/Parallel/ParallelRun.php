@@ -13,6 +13,12 @@ final class ParallelRun
 
     private const FIRST_PORT = 21000;
 
+    private const FIRST_FREE_PORT = 11000;
+
+    private const FREE_PORTS_PER_SLOT = 1000;
+
+    private const FREE_PORT_SLOTS = 10;
+
     private const PORT_RANGES = 100;
 
     private const PORTS_PER_RANGE = 100;
@@ -151,6 +157,7 @@ final class ParallelRun
             TestPorts::ENV_HTTP => (string) $port,
             TestPorts::ENV_SECOND => (string) ($port + 1),
             TestPorts::ENV_THIRD => (string) ($port + 2),
+            TestPorts::ENV_FREE => (string) (self::FIRST_FREE_PORT + self::FREE_PORTS_PER_SLOT * ($slot % self::FREE_PORT_SLOTS)),
             DaemonOwner::ENV => (string) getmypid(),
             'TMPDIR' => $this->temporaryDirectory($slot),
         ];

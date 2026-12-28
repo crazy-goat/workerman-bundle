@@ -213,7 +213,7 @@ final class BinDirectoryTest extends TestCase
     private function unusedPort(): int
     {
         for ($attempt = 0; $attempt < 10; $attempt++) {
-            $socket = stream_socket_server('tcp://127.0.0.1:0', $errorCode, $errorMessage);
+            $socket = stream_socket_server(TestPorts::freeAddress(), $errorCode, $errorMessage);
             if ($socket === false) {
                 self::fail(sprintf('Cannot allocate a test port: %s (%d)', $errorMessage, $errorCode));
             }

@@ -10,6 +10,10 @@ final class TestPorts
     public const ENV_SECOND = 'WMB_PORT_SECOND';
     public const ENV_THIRD = 'WMB_PORT_THIRD';
 
+    public const ENV_FREE = 'WMB_FREE_PORTS_FROM';
+
+    private const FREE_PORTS = 1000;
+
     public const DEFAULT_HTTP = 8888;
     public const DEFAULT_SECOND = 9999;
     public const DEFAULT_THIRD = 9991;
@@ -31,6 +35,22 @@ final class TestPorts
     public static function third(): int
     {
         return self::resolve(self::ENV_THIRD, self::DEFAULT_THIRD);
+    }
+
+    public static function freeAddress(): string
+    {
+        $first = \getenv(self::ENV_FREE);
+        if ($first === false || $first === '') {
+            return 'tcp://127.0.0.1:0';
+        }
+
+        do {
+            $address = 'tcp://127.0.0.1:' . \random_int((int) $first, (int) $first + self::FREE_PORTS - 1);
+            $probe = @\stream_socket_server($address);
+        } while ($probe === false);
+        \fclose($probe);
+
+        return $address;
     }
 
     /**

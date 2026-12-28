@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
 use CrazyGoat\WorkermanBundle\Runtime;
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Test\Fixtures\ZeroDowntimeTask;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\Group;
@@ -43,7 +44,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         $this->dir = (\getenv('WMB_TEST_TMP') ?: \sys_get_temp_dir()) . '/wmb997-' . \bin2hex(\random_bytes(4));
         \mkdir($this->dir, 0700);
         $this->runDir = $this->dir;
-        $socket = \stream_socket_server('tcp://127.0.0.1:0');
+        $socket = \stream_socket_server(TestPorts::freeAddress());
         self::assertIsResource($socket);
         $name = (string) \stream_socket_get_name($socket, false);
         \fclose($socket);
@@ -221,7 +222,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
     public function testARestartWithMetricsAndTheHardLimit(): void
     {
         $this->requireLinux();
-        $socket = \stream_socket_server('tcp://127.0.0.1:0');
+        $socket = \stream_socket_server(TestPorts::freeAddress());
         self::assertIsResource($socket);
         $name = (string) \stream_socket_get_name($socket, false);
         \fclose($socket);
@@ -465,7 +466,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         $env = $this->startInADirectoryOfAnotherUser();
         $master = $this->masterPid();
         \mkdir($this->dir . '/other', 0755);
-        $socket = \stream_socket_server('tcp://127.0.0.1:0');
+        $socket = \stream_socket_server(TestPorts::freeAddress());
         self::assertIsResource($socket);
         $name = (string) \stream_socket_get_name($socket, false);
         \fclose($socket);

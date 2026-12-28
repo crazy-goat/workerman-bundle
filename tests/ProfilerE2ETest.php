@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\Group;
@@ -225,7 +226,7 @@ final class ProfilerE2ETest extends TestCase
 
     private function allocatePort(): int
     {
-        $socket = \stream_socket_server('tcp://127.0.0.1:0');
+        $socket = \stream_socket_server(TestPorts::freeAddress());
         self::assertIsResource($socket);
         $name = (string) \stream_socket_get_name($socket, false);
         \fclose($socket);
