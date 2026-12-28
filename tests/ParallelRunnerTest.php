@@ -58,6 +58,20 @@ final class ParallelRunnerTest extends TestCase
         self::assertSame($expected, $methods);
     }
 
+    public function testTestsThatRunAloneAreTheLastChunks(): void
+    {
+        $chunks = (new TestPlan(__DIR__, false))->chunks();
+        $alone = array_values(array_filter($chunks, static fn(Chunk $chunk): bool => $chunk->alone));
+        $marked = 0;
+        foreach (glob(__DIR__ . '/*Test.php') ?: [] as $file) {
+            $marked += substr_count((string) file_get_contents($file), "\n    #[Group('alone')]\n");
+        }
+
+        self::assertNotSame([], $alone);
+        self::assertSame($alone, \array_slice($chunks, -\count($alone)));
+        self::assertCount($marked, array_merge(...array_map(static fn(Chunk $chunk): array => $chunk->methods, $alone)));
+    }
+
     public function testTheShardsHoldEveryChunkOnce(): void
     {
         $plan = new TestPlan(__DIR__, false);

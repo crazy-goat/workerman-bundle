@@ -49,7 +49,7 @@ final readonly class TestPlan
         foreach (array_chunk($small, self::SMALL_FILES_PER_CHUNK) as $files) {
             $chunks[] = new Chunk($files, 5);
         }
-        usort($chunks, static fn(Chunk $a, Chunk $b): int => $b->seconds <=> $a->seconds);
+        usort($chunks, static fn(Chunk $a, Chunk $b): int => [$a->alone, $b->seconds] <=> [$b->alone, $a->seconds]);
 
         return $chunks;
     }
@@ -60,20 +60,25 @@ final readonly class TestPlan
     private function split(string $file, string $source, int $seconds): array
     {
         preg_match_all('/^    public function (test\w+)\(/m', $source, $matches);
-        $parts = min(\count($matches[1]), (int) ceil($seconds / self::SECONDS_PER_CHUNK));
-        if ($parts < 2) {
+        preg_match_all('/^    #\[Group\(\'alone\'\)\]\n(?:    #\[.*\n)*    public function (test\w+)\(/m', $source, $alone);
+        $together = array_values(array_diff($matches[1], $alone[1]));
+        $parts = min(\count($together), (int) ceil($seconds / self::SECONDS_PER_CHUNK));
+        if ($parts < 2 && $alone[1] === []) {
             return [new Chunk([$file], $seconds)];
         }
 
+        $parts = max(1, $parts);
         $methods = array_fill(0, $parts, []);
-        foreach ($matches[1] as $index => $method) {
+        foreach ($together as $index => $method) {
             $methods[$index % $parts][] = $method;
         }
 
-        return array_map(
+        $chunks = array_map(
             static fn(array $names): Chunk => new Chunk([$file], intdiv($seconds, $parts), $names),
-            $methods,
+            array_values(array_filter($methods)),
         );
+
+        return $alone[1] === [] ? $chunks : [...$chunks, new Chunk([$file], 0, $alone[1], true)];
     }
 
     /**
