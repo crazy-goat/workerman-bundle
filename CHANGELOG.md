@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Internal
 
 - `SentryRequestScopeTest` runs alone, the trusted proxy test restores the proxies when it fails, `WMB_TEST_TMP` sets the directory of two end-to-end tests, and `MarkdownLinkTest` skips in a copy without `.git` (#1386)
+- `AGENTS.md` names the PHAR E2E job, the Docker test image job and the lowest Workerman leg, and [docs/supervisor.md](docs/supervisor.md) says that a signal can end `sleep()` early (#1387)
 
 ## [0.40.0] - 2026-12-28
 
