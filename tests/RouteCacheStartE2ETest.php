@@ -35,6 +35,11 @@ final class RouteCacheStartE2ETest extends TestCase
 
             [$code, $output] = $this->console($dir, $env, 'cache:warmup');
             self::assertSame(0, $code, $output);
+            \chmod($dir . '/cache/test', 0777);
+            [$code, $output] = $this->console($dir, $env, 'workerman:server', 'start', '-d');
+            self::assertSame(1, $code, $output);
+            self::assertStringContainsString('isnotsafeforastartasroot', (string) \preg_replace('/\s+/', '', $output));
+            \chmod($dir . '/cache/test', 0755);
             [$code, $output] = $this->console($dir, $env, 'workerman:server', 'start', '-d');
             self::assertSame(0, $code, $output);
 

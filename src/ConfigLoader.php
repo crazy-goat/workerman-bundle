@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle;
 
 use CrazyGoat\WorkermanBundle\Exception\ConfigurationNotLoadedException;
+use CrazyGoat\WorkermanBundle\Exception\InvalidCacheDirectoryException;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Config\ConfigCache;
 use Symfony\Component\Config\Resource\FileResource;
@@ -29,8 +30,8 @@ final class ConfigLoader implements CacheWarmerInterface
 
     public function __construct(
         private readonly string $projectDir,
-        string $cacheDir,
-        bool $isDebug,
+        private readonly string $cacheDir,
+        private readonly bool $isDebug,
         private readonly ?LoggerInterface $logger = null,
     ) {
         $this->yamlConfigFilePath = sprintf('%s/config/packages/workerman.yaml', $this->projectDir);
@@ -76,6 +77,21 @@ final class ConfigLoader implements CacheWarmerInterface
     public function isCached(): bool
     {
         return is_file($this->cache->getPath());
+    }
+
+    /**
+     * @internal
+     * @throws InvalidCacheDirectoryException
+     */
+    public function assertCacheIsSafeForRoot(string ...$directories): void
+    {
+        $warn = function (string $message): void {
+            $this->logger instanceof LoggerInterface ? $this->logger->warning($message) : error_log($message);
+        };
+        $refusal = RootCacheGuard::refusal($this->isDebug, $warn, $this->cacheDir, ...$directories);
+        if ($refusal !== null) {
+            throw new InvalidCacheDirectoryException($refusal);
+        }
     }
 
     public function isOptional(): bool
@@ -150,6 +166,7 @@ final class ConfigLoader implements CacheWarmerInterface
             return null;
         }
 
+        $this->assertCacheIsSafeForRoot();
         $this->validateCacheFilePermissions($cachePath);
 
         /** @var array<string, mixed> $cached */

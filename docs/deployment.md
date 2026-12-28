@@ -38,7 +38,9 @@ There are two ways to do this:
    Each worker changes its user and group after it is forked.
    The master process stays `root`.
    Then the master reads the config cache as `root`, so `root` must own the cache file.
-   The workers must still be able to write to the Symfony cache and log directories.
+   Only `root` may be able to change the cache directory and the directories above it. See [Root start and the cache](security.md#root-start-and-the-cache).
+   The workers must still be able to write to the log directory.
+   If the application writes cache files, give the workers a separate directory for them, not the directory with the container.
 
 The default of both keys is `null`: the current user and group.
 

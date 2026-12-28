@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Test\Fixtures\phar_app\src\Kernel;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Dotenv\Dotenv;
 
@@ -204,6 +205,23 @@ final class PharRuntimeE2ETest extends TestCase
         chown($this->dir . '/run', 'nobody');
 
         $this->assertRefuses($this->dir . '/run/.env');
+    }
+
+    #[TestWith(['/run/var/cache'])]
+    #[TestWith(['/run/own/prod', '/run/own'])]
+    public function testRootRefusesACacheThatAnotherUserCanChange(string $directory, ?string $cacheDir = null): void
+    {
+        $this->requireRoot();
+        $this->build();
+        mkdir($this->dir . $directory, 0755, true);
+        chown($this->dir . $directory, 'nobody');
+
+        [$code, $output] = $this->phar(['app:probe'], $cacheDir === null ? [] : ['APP_CACHE_DIR' => $this->dir . $cacheDir]);
+
+        self::assertSame(1, $code, $output);
+        self::assertStringContainsString('is not safe for a start as root', $output);
+        self::assertStringNotContainsString('PROBE_A', $output);
+        self::assertSame(['.', '..'], scandir($this->dir . $directory));
     }
 
     public function testRootRefusesDotenvLinkToFileOfAnotherUser(): void

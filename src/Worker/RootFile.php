@@ -96,6 +96,33 @@ final class RootFile
         }
     }
 
+    public static function createDirectory(string $directory): bool
+    {
+        foreach (self::missingDirectories($directory) as $path) {
+            $make = static fn(string $path): bool => @mkdir($path, 0700);
+            $parent = \dirname($path);
+            $walk = DirectoryTrust::walk(str_starts_with($parent, '/') ? $parent : getcwd() . '/' . $parent);
+            $walk['changeable'] === null && $walk['foreignLink'] === null ? $make($path) : self::access($path, $make);
+        }
+        clearstatcache(true);
+
+        return is_dir($directory);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function missingDirectories(string $directory): array
+    {
+        clearstatcache(true);
+        $missing = [];
+        for ($path = $directory; !file_exists($path) && !is_link($path) && $path !== \dirname($path); $path = \dirname($path)) {
+            array_unshift($missing, $path);
+        }
+
+        return $missing;
+    }
+
     /**
      * @throws UnusableRuntimePathException
      */
