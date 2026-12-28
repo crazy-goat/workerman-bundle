@@ -19,6 +19,10 @@ final class MarkdownLinkTest extends TestCase
     public static function trackedMarkdownFileProvider(): array
     {
         $projectDir = self::rootDir();
+        if (!file_exists($projectDir . '/.git')) {
+            return ['not a git work tree' => ['']];
+        }
+
         $files = self::trackedMarkdownFiles($projectDir);
 
         $cases = [];
@@ -32,6 +36,8 @@ final class MarkdownLinkTest extends TestCase
     #[DataProvider('trackedMarkdownFileProvider')]
     public function testFencesAreBalanced(string $relativePath): void
     {
+        $this->requireTrackedFile($relativePath);
+
         $lines = explode("\n", $this->rawContents($relativePath));
         $fenceLines = 0;
 
@@ -51,6 +57,8 @@ final class MarkdownLinkTest extends TestCase
     #[DataProvider('trackedMarkdownFileProvider')]
     public function testInternalLinksResolve(string $relativePath): void
     {
+        $this->requireTrackedFile($relativePath);
+
         $root = self::rootDir();
         $prose = $this->stripFencedBlocks($this->rawContents($relativePath));
 
@@ -248,6 +256,13 @@ final class MarkdownLinkTest extends TestCase
         $text = trim($text);
 
         return (string) preg_replace('/\s+/', '-', $text);
+    }
+
+    private function requireTrackedFile(string $relativePath): void
+    {
+        if ($relativePath === '') {
+            self::markTestSkipped('The project root has no .git, so the tracked Markdown files are not known.');
+        }
     }
 
     /**

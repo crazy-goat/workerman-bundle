@@ -15,7 +15,7 @@ abstract class WorkerTimeTestCase extends TestCase
 
     protected function setUp(): void
     {
-        $this->dir = \sys_get_temp_dir() . '/wmbt-' . \bin2hex(\random_bytes(4));
+        $this->dir = (\getenv('WMB_TEST_TMP') ?: \sys_get_temp_dir()) . '/wmbt-' . \bin2hex(\random_bytes(4));
         \mkdir($this->dir, 0700);
     }
 

@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `PharBuilder::build()` now throws the `RuntimeException` for an alias with a null byte on PHP 8.6, and not a `ValueError`. An alias that is not valid is now refused before the build directory is created or an old archive is deleted (#1388)
 - The PHAR stub now uses a user value of `APP_CACHE_DIR` or `APP_LOG_DIR` from `$_ENV` or `getenv()` when `$_SERVER` holds an empty string. Before, it used the default directory (#1389)
 
+### Internal
+
+- `SentryRequestScopeTest` runs alone, the trusted proxy test restores the proxies when it fails, `WMB_TEST_TMP` sets the directory of two end-to-end tests, and `MarkdownLinkTest` skips in a copy without `.git` (#1386)
+
 ## [0.40.0] - 2026-12-28
 
 ### Added
