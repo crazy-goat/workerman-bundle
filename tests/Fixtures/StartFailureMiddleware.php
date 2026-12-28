@@ -24,6 +24,10 @@ final readonly class StartFailureMiddleware implements MiddlewareInterface
 
     public function __invoke(Request $request, callable $next): Response
     {
+        if (str_ends_with($request->path(), '.txt')) {
+            return $next($request);
+        }
+
         return new Response(200, [], (string) getmypid());
     }
 }

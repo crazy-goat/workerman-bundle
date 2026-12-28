@@ -13,7 +13,7 @@ use CrazyGoat\WorkermanBundle\Http\Response\Strategy\NotModifiedResponse;
 use CrazyGoat\WorkermanBundle\Util\PathHash;
 use Workerman\Protocols\Http\Response;
 
-final readonly class StaticFilesMiddleware implements MiddlewareInterface
+final class StaticFilesMiddleware implements MiddlewareInterface
 {
     private const LEAK_EXTENSIONS = [
         'php',
@@ -66,18 +66,19 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
     private const CACHE_NEGATIVE_TTL = 5;
     private const CACHE_KEY_MAX_BYTES = 512;
 
+    private readonly RootDirectory $root;
     private string $rootRealPath;
     /** @var string[] */
-    private array $allowedExtensions;
+    private readonly array $allowedExtensions;
     /** @var string[] */
-    private array $precompressed;
+    private readonly array $precompressed;
 
 
     /**
      * @param string[] $allowedExtensions
      * @param string[] $precompressed
      */
-    public function __construct(string $rootDirectory, array $allowedExtensions = [], private bool $followSymlinks = false, array $precompressed = [])
+    public function __construct(string $rootDirectory, array $allowedExtensions = [], private readonly bool $followSymlinks = false, array $precompressed = [])
     {
         if (rtrim(trim($rootDirectory), '/') === '') {
             throw new StaticFileMiddlewareException(
@@ -85,17 +86,8 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             );
         }
 
-        if ($this->isPharPath($rootDirectory)) {
-            $this->rootRealPath = rtrim($rootDirectory, '\\/');
-        } else {
-            $resolved = realpath($rootDirectory);
-            if ($resolved === false) {
-                throw new StaticFileMiddlewareException(
-                    sprintf('Root directory does not exist: %s', $rootDirectory),
-                );
-            }
-            $this->rootRealPath = $resolved;
-        }
+        $this->root = new RootDirectory($rootDirectory);
+        $this->rootRealPath = $this->root->path() ?? '';
         $this->allowedExtensions = array_map(strtolower(...), $allowedExtensions);
         $this->precompressed = array_values(array_intersect(
             array_unique(array_map(strtolower(...), $precompressed)),
@@ -114,6 +106,12 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
 
         $path = rawurldecode($request->path());
         clearstatcache();
+
+        $root = $this->root->path();
+        if ($root === null) {
+            return $next($request);
+        }
+        $this->rootRealPath = $root;
 
         if ($this->isAllowlistExtensionMismatch($path)) {
             $filePath = $this->getPublicPathFile($path);

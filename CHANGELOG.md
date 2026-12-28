@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking**: a missing static files root no longer cancels a reload or stops a new worker. The server keeps running, static file requests go to the application, and the files are served again when the directory is back. Before, workers restarted again and again, or a reload kept the old workers. See [UPGRADE.md](UPGRADE.md#a-missing-static-files-root-no-longer-cancels-a-reload) (#1243)
+
 ## [0.41.0] - 2026-12-28
 
 ### Fixed

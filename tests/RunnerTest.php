@@ -933,28 +933,6 @@ final class RunnerTest extends TestCase
         $this->checkStaticRootsOnStart(['static_roots' => ['/does/not/exist/public']]);
     }
 
-    public function testRootFromEnvVarIsLoggedAsNotChecked(): void
-    {
-        $command = Worker::$command;
-        $logFile = Worker::$logFile;
-        Worker::$command = 'start';
-        Worker::$logFile = $this->tempLogPath();
-        try {
-            $kernel = $this->createMock(KernelInterface::class);
-            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
-
-            $this->invokeRunnerMethod($runner, 'logUncheckedStaticRoots', ['unchecked_static_roots' => ['app.static_files']]);
-
-            $log = (string) file_get_contents(Worker::$logFile);
-            self::assertStringContainsString('"app.static_files"', $log);
-            self::assertStringContainsString('not checked', $log);
-        } finally {
-            @unlink(Worker::$logFile);
-            Worker::$command = $command;
-            Worker::$logFile = $logFile;
-        }
-    }
-
     /**
      * @param mixed[] $config
      */

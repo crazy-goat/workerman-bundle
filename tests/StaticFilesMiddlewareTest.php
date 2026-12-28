@@ -7,6 +7,7 @@ namespace CrazyGoat\WorkermanBundle\Test;
 use CrazyGoat\WorkermanBundle\Exception\StaticFileMiddlewareException;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
+use CrazyGoat\WorkermanBundle\Middleware\RootDirectory;
 use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
 use CrazyGoat\WorkermanBundle\Middleware\StaticFilesRealPathCache;
 use CrazyGoat\WorkermanBundle\Util\PathHash;
@@ -26,6 +27,7 @@ final class StaticFilesMiddlewareTest extends TestCase
         }
         file_put_contents($this->rootDirectory . '/test.txt', 'test file content');
         StaticFilesRealPathCache::resetCache();
+        RootDirectory::allowMissing(false);
     }
 
     protected function tearDown(): void

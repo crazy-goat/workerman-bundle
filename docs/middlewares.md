@@ -164,26 +164,35 @@ The constructor has four arguments:
 
 | Argument | Type | Default | What it does |
 |----------|------|---------|--------------|
-| `$rootDirectory` | string | required | The directory with the public files. It must exist. It must not be empty or `/`. Read [The check of the root directory](#the-check-of-the-root-directory). |
+| `$rootDirectory` | string | required | The directory with the public files. It must exist at start. It must not be empty or `/`. Read [The check of the root directory](#the-check-of-the-root-directory). |
 | `$allowedExtensions` | list of strings | `[]` | Only files with these extensions are served. An empty list allows all extensions, except the blocked files. |
 | `$followSymlinks` | bool | `false` | When `false`, a file that you reach through a symbolic link is not served. |
 | `$precompressed` | list of strings | `[]` | Pre-compressed encodings to serve when the client advertises them via `Accept-Encoding`, in preference order. Supported values are `br` and `gzip`; unknown values are ignored. An empty list serves the plain file for every request. |
 
 ### The check of the root directory
 
-The server does a check of the root directory before it starts or reloads the workers.
+The server does a check of the root directory before it starts.
 It does this check for this middleware and for the `root_dir` of a server with `serve_files`.
 
 - If a directory is empty or `/`, `start` and `restart` show one error message and stop with a non-zero exit code.
 - If a directory is missing, `start` and `restart` show one error message and stop with a non-zero exit code.
-- If a directory is missing, a reload does not replace the workers. The old workers continue, and the log shows why. This also applies to a reload from the file monitor.
-- If a factory builds the middleware, the server does not check its root directory.
-- If you moved the directory, restart the server. A reload uses the list of directories from the start.
-- If the path of a middleware uses an `%env()%` value, the server does not do the check. The log shows a warning at start.
+- A path with an `%env()%` value and a middleware from a factory get the same check. The server creates each middleware of the `middlewares` list before the workers start.
 - The server does not do the check for a `phar://` path.
 
-A worker that stops alone (for example from `max_requests` or a crash) is not a reload.
-If the directory is missing, its new worker cannot start. Create the directory again.
+### A root directory that disappears
+
+The server keeps running when a root directory disappears after the start.
+
+- A worker starts and reloads without the directory.
+- A static file request then goes to the next layer. Your application gives the 404 answer, and dynamic routes work as before.
+- Each worker writes one line to the log file when the directory is missing. It writes one more line when the directory is back.
+- When the directory is back, the worker serves the files again. A restart is not necessary.
+- If the root is a symbolic link, the worker reads the link again when the old target directory is gone. While the old target exists, the worker serves it until a reload.
+- If you changed the path in the configuration, restart the server.
+
+`restart --zero-downtime` keeps the old server when a root directory is missing.
+
+A middleware with `lazy: true`, or a middleware that another class creates during a request, is not in the check at start.
 
 ### Pre-compressed static files
 

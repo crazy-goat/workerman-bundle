@@ -7,6 +7,7 @@ namespace CrazyGoat\WorkermanBundle\Worker;
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
+use CrazyGoat\WorkermanBundle\Middleware\RootDirectory;
 use Workerman\Events\Select;
 use Workerman\Timer;
 use Workerman\Worker;
@@ -96,6 +97,7 @@ final class MiddlewareCheck
         }
 
         $subject = 'The check of the middlewares failed';
+        RootDirectory::allowMissing(false);
         try {
             $user = \is_string($config['user'] ?? null) ? $config['user'] : '';
             $group = \is_string($config['group'] ?? null) ? $config['group'] : '';

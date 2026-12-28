@@ -103,7 +103,7 @@ final class StaticRootsCompilerPassTest extends TestCase
         $this->assertSame(['/does/not/exist/bound'], $this->recorded('static_roots'));
     }
 
-    public function testRootDirectoryFromEnvVarIsListedAsUnchecked(): void
+    public function testRootDirectoryFromEnvVarOrPharIsNotRecorded(): void
     {
         $this->register('env_middleware')->setArguments(['%env(APP_DIR)%/public']);
         $this->register('phar_middleware')->setArguments(['phar:///app.phar/public']);
@@ -111,7 +111,6 @@ final class StaticRootsCompilerPassTest extends TestCase
         $this->compile(['env_middleware', 'phar_middleware']);
 
         $this->assertSame([], $this->recorded('static_roots'));
-        $this->assertSame(['env_middleware'], $this->recorded('unchecked_static_roots'));
     }
 
     public function testFactoryBuiltMiddlewareArgumentsAreIgnored(): void
@@ -124,7 +123,6 @@ final class StaticRootsCompilerPassTest extends TestCase
         $this->compile(['factory_middleware']);
 
         $this->assertSame([], $this->recorded('static_roots'));
-        $this->assertSame([], $this->recorded('unchecked_static_roots'));
     }
 
     private function register(string $id): Definition

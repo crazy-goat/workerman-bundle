@@ -253,7 +253,7 @@ final class WorkermanCommand extends Command
         $this->serverManager->reload($graceful);
         $missing = $this->serverManager->missingStaticRoot();
         if ($missing !== null) {
-            $io->warning(\sprintf('The static files root "%s" does not exist, so the server can cancel this reload. See the log file.', $missing));
+            $io->warning(\sprintf('The static files root "%s" does not exist. The new workers serve no static file from it until it exists again.', $missing));
         }
 
         $io->success(\sprintf('Workerman %s signal sent.', $graceful ? 'graceful reload' : 'reload'));

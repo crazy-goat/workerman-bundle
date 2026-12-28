@@ -21,6 +21,7 @@ use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Metrics\MetricsEndpoint;
 use CrazyGoat\WorkermanBundle\Metrics\WorkerMetrics;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
+use CrazyGoat\WorkermanBundle\Middleware\RootDirectory;
 use CrazyGoat\WorkermanBundle\PharHelper;
 use CrazyGoat\WorkermanBundle\Reboot\ReloadTurn;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\MaxJobsRebootStrategy;
@@ -239,6 +240,7 @@ final readonly class ServerWorker
                 'HTTP server',
                 $serverConfig['name'],
                 function () use ($worker, $kernelFactory, $serverConfig, $rootDir): void {
+                    RootDirectory::allowMissing(Handover::predecessor()?->isMasterAlive() !== true);
                     try {
                         $this->boot($worker, $kernelFactory, $serverConfig, $rootDir);
                     } catch (\Throwable $e) {
