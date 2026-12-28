@@ -74,6 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [changes, lint]
     if: needs.changes.outputs.code == 'true'
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -83,6 +84,7 @@ jobs:
           - php-version: '8.2'
             symfony-version: '6.4.*'
             e2e: true
+            coverage: true
 
           # The lowest Workerman version that composer.json allows.
           - php-version: '8.2'
@@ -154,8 +156,14 @@ jobs:
           WORKERMAN_REQUIRE_LIVE_SERVER: '1'
         run: composer test:no-e2e
 
+      - name: Run tests
+        if: (matrix.e2e || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !matrix.coverage
+        env:
+          WORKERMAN_REQUIRE_LIVE_SERVER: '1'
+        run: composer test
+
       - name: Run tests with coverage
-        if: matrix.e2e || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: matrix.coverage
         env:
           WORKERMAN_REQUIRE_LIVE_SERVER: '1'
         run: composer test:coverage

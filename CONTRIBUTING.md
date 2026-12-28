@@ -61,8 +61,12 @@ The installer asks git where the hooks folder is (`git rev-parse --git-path hook
    composer test
    ```
 
-   Note: `composer test` boots a real Workerman daemon binding ports **8888**, **9999**
-   and **9991** by default for end-to-end HTTP tests. Override them with
+   `composer test` runs the tests in parallel in 8 copies of the checkout (`var/parallel/`). Each
+   copy has its own ports and its own test daemon. See `test-parallel.php` in
+   [bin/README.md](bin/README.md). `composer test:serial` runs all tests one after the other.
+
+   Note: `composer test:serial` and a direct `vendor/bin/phpunit` run boot a real Workerman daemon
+   binding ports **8888**, **9999** and **9991** by default for end-to-end HTTP tests. Override them with
    `WMB_PORT_HTTP`, `WMB_PORT_SECOND` and `WMB_PORT_THIRD` (1..65535); the defaults
    and the resolution live in `tests/App/TestPorts.php`, which the kernel,
    bootstrap and every test client share. The listen **address** can be overridden
@@ -87,7 +91,7 @@ The installer asks git where the hooks folder is (`git rev-parse --git-path hook
    PHP 8.2 / Symfony 6.4 matrix leg, so the gate is reproducible locally.
    Fixture runners and the test daemon are separate processes: when a coverage
    run is active they write serialized coverage to `var/coverage-subprocess/`,
-   and `bin/merge-coverage.php` merges it into the same Clover report before the
+   and `bin/test-parallel.php` merges it into the same Clover report before the
    threshold check.
 
    > **Troubleshooting "Address already in use"**
@@ -234,12 +238,13 @@ negatives, `phar.readonly` when the run does not pass `-d phar.readonly=0`);
 
 There are two supported ways to run worktrees in parallel.
 
-**On the host**, give every worktree its own port set. The defaults stay
+**On the host**, `composer test` needs no settings: its ports depend on the path of the checkout.
+For `composer test:serial`, give every worktree its own port set. The defaults stay
 8888/9999/9991, so the first worktree needs no changes; start the second with
 all three overrides:
 
 ```bash
-WMB_PORT_HTTP=18888 WMB_PORT_SECOND=19999 WMB_PORT_THIRD=19991 composer test
+WMB_PORT_HTTP=18888 WMB_PORT_SECOND=19999 WMB_PORT_THIRD=19991 composer test:serial
 ```
 
 Each worktree has its own `var/` (daemon PID file, config cache), so only the

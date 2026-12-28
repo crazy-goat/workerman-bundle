@@ -13,6 +13,10 @@ final class ParallelRun
 
     private const FIRST_PORT = 21000;
 
+    private const PORT_RANGES = 100;
+
+    private const PORTS_PER_RANGE = 100;
+
     private readonly string $base;
 
     /** @var array<int, Job> */
@@ -88,6 +92,12 @@ final class ParallelRun
             );
         }
         $this->all($commands);
+        if ($this->coverage) {
+            $this->all(array_map(
+                fn(int $slot): string => $this->inSlot($slot, 'php vendor/bin/phpunit --warm-coverage-cache > var/warm.log 2>&1'),
+                array_keys($this->slots()),
+            ));
+        }
         $this->daemons('start -d');
         $this->all(array_map(
             fn(int $slot): string => $this->inSlot($slot, 'php bin/wait-for-test-ports.php'),
@@ -118,7 +128,7 @@ final class ParallelRun
      */
     private function environment(int $slot): array
     {
-        $port = self::FIRST_PORT + 10 * $slot;
+        $port = self::FIRST_PORT + crc32($this->projectDir) % self::PORT_RANGES * self::PORTS_PER_RANGE + 3 * $slot;
         $environment = [
             TestPorts::ENV_HTTP => (string) $port,
             TestPorts::ENV_SECOND => (string) ($port + 1),

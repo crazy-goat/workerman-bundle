@@ -21,772 +21,6 @@ use Symfony\Component\HttpKernel\TerminableInterface;
 use Symfony\Contracts\Service\ResetInterface;
 use Workerman\Connection\TcpConnection;
 
-final class TestTerminableKernel implements KernelInterface, TerminableInterface
-{
-    public bool $bootCalled = false;
-    public bool $terminateCalled = false;
-    public int $terminateCount = 0;
-
-    public function __construct(private readonly ?SymfonyResponse $responseToReturn = null)
-    {
-    }
-
-    public function terminate(\Symfony\Component\HttpFoundation\Request $request, \Symfony\Component\HttpFoundation\Response $response): void
-    {
-        $this->terminateCalled = true;
-        ++$this->terminateCount;
-    }
-
-    public function boot(): void
-    {
-        $this->bootCalled = true;
-    }
-
-    public function shutdown(): void
-    {
-    }
-
-    public function registerBundles(): iterable
-    {
-        return [];
-    }
-
-    public function registerContainerConfiguration(\Symfony\Component\Config\Loader\LoaderInterface $loader): void
-    {
-    }
-
-    public function handle(\Symfony\Component\HttpFoundation\Request $request, int $type = 1, bool $catch = true): \Symfony\Component\HttpFoundation\Response
-    {
-        return $this->responseToReturn ?? new SymfonyResponse();
-    }
-
-    public function getBundles(): array
-    {
-        return [];
-    }
-
-    public function getBundle(string $name): \Symfony\Component\HttpKernel\Bundle\BundleInterface
-    {
-        throw new \RuntimeException('Not implemented');
-    }
-
-    public function locateResource(string $name): string
-    {
-        return '';
-    }
-
-    public function getEnvironment(): string
-    {
-        return 'test';
-    }
-
-    public function isDebug(): bool
-    {
-        return true;
-    }
-
-    public function getProjectDir(): string
-    {
-        return '/tmp';
-    }
-
-    public function getCacheDir(): string
-    {
-        return '/tmp/cache';
-    }
-
-    public function getBuildDir(): string
-    {
-        return '/tmp/build';
-    }
-
-    public function getShareDir(): ?string
-    {
-        return null;
-    }
-
-    public function getLogDir(): string
-    {
-        return '/tmp/log';
-    }
-
-    public function getCharset(): string
-    {
-        return 'UTF-8';
-    }
-
-    public function getContainer(): \Symfony\Component\DependencyInjection\ContainerInterface
-    {
-        throw new \RuntimeException('Not implemented');
-    }
-
-    public function getStartTime(): float
-    {
-        return 0.0;
-    }
-}
-
-final class TestKernelWithServicesResetter implements KernelInterface, TerminableInterface
-{
-    public bool $bootCalled = false;
-    public bool $terminateCalled = false;
-    public bool $servicesResetCalled = false;
-
-    private readonly \Symfony\Component\DependencyInjection\ContainerInterface $container;
-
-    public function __construct(private readonly ?SymfonyResponse $responseToReturn = null)
-    {
-        $kernel = $this;
-        $this->container = new class ($kernel) implements \Symfony\Component\DependencyInjection\ContainerInterface {
-            /**
-             * @var array<string, object>
-             */
-            private array $services = [];
-
-            public function __construct(private readonly TestKernelWithServicesResetter $kernelRef)
-            {
-            }
-
-            public function get(string $id, int $invalidBehavior = \Symfony\Component\DependencyInjection\ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE): object
-            {
-                if ($id === 'services_resetter') {
-                    return new class ($this->kernelRef) implements ResetInterface {
-                        public function __construct(private readonly TestKernelWithServicesResetter $kernel)
-                        {
-                        }
-
-                        public function reset(): void
-                        {
-                            $this->kernel->servicesResetCalled = true;
-                        }
-                    };
-                }
-                throw new \RuntimeException("Service $id not found");
-            }
-
-            public function has(string $id): bool
-            {
-                return $id === 'services_resetter';
-            }
-
-            public function set(string $id, ?object $service): void
-            {
-                if ($service !== null) {
-                    $this->services[$id] = $service;
-                }
-            }
-
-            public function initialized(string $id): bool
-            {
-                return isset($this->services[$id]);
-            }
-
-            /**
-             * @return array<string, mixed>|bool|float|int|string|\UnitEnum|null
-             */
-            public function getParameter(string $name): array|bool|string|int|float|\UnitEnum|null
-            {
-                throw new \RuntimeException('Not implemented');
-            }
-
-            public function hasParameter(string $name): bool
-            {
-                return false;
-            }
-
-            public function setParameter(string $name, mixed $value): void
-            {
-                throw new \RuntimeException('Not implemented');
-            }
-
-            public function compile(): never
-            {
-                throw new \RuntimeException('Not implemented');
-            }
-
-            public function isCompiled(): bool
-            {
-                return true;
-            }
-
-            public function getParameterBag(): \Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface
-            {
-                throw new \RuntimeException('Not implemented');
-            }
-        };
-    }
-
-    public function terminate(\Symfony\Component\HttpFoundation\Request $request, \Symfony\Component\HttpFoundation\Response $response): void
-    {
-        $this->terminateCalled = true;
-    }
-
-    public function boot(): void
-    {
-        $this->bootCalled = true;
-    }
-
-    public function shutdown(): void
-    {
-    }
-
-    public function registerBundles(): iterable
-    {
-        return [];
-    }
-
-    public function registerContainerConfiguration(\Symfony\Component\Config\Loader\LoaderInterface $loader): void
-    {
-    }
-
-    public function handle(\Symfony\Component\HttpFoundation\Request $request, int $type = 1, bool $catch = true): \Symfony\Component\HttpFoundation\Response
-    {
-        return $this->responseToReturn ?? new SymfonyResponse();
-    }
-
-    public function getBundles(): array
-    {
-        return [];
-    }
-
-    public function getBundle(string $name): \Symfony\Component\HttpKernel\Bundle\BundleInterface
-    {
-        throw new \RuntimeException('Not implemented');
-    }
-
-    public function locateResource(string $name): string
-    {
-        return '';
-    }
-
-    public function getEnvironment(): string
-    {
-        return 'test';
-    }
-
-    public function isDebug(): bool
-    {
-        return true;
-    }
-
-    public function getProjectDir(): string
-    {
-        return '/tmp';
-    }
-
-    public function getCacheDir(): string
-    {
-        return '/tmp/cache';
-    }
-
-    public function getBuildDir(): string
-    {
-        return '/tmp/build';
-    }
-
-    public function getShareDir(): ?string
-    {
-        return null;
-    }
-
-    public function getLogDir(): string
-    {
-        return '/tmp/log';
-    }
-
-    public function getCharset(): string
-    {
-        return 'UTF-8';
-    }
-
-    public function getContainer(): \Symfony\Component\DependencyInjection\ContainerInterface
-    {
-        return $this->container;
-    }
-
-    public function getStartTime(): float
-    {
-        return 0.0;
-    }
-}
-
-final class TestKernelWithoutServicesResetter implements KernelInterface, TerminableInterface
-{
-    public bool $bootCalled = false;
-    public bool $terminateCalled = false;
-
-    private readonly \Symfony\Component\DependencyInjection\ContainerInterface $container;
-
-    public function __construct(private readonly ?SymfonyResponse $responseToReturn = null)
-    {
-        $this->container = new class implements \Symfony\Component\DependencyInjection\ContainerInterface {
-            /**
-             * @var array<string, object>
-             */
-            private array $services = [];
-
-            public function get(string $id, int $invalidBehavior = \Symfony\Component\DependencyInjection\ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE): object
-            {
-                throw new \RuntimeException("Service $id not found");
-            }
-
-            public function has(string $id): bool
-            {
-                return false;
-            }
-
-            public function set(string $id, ?object $service): void
-            {
-                if ($service !== null) {
-                    $this->services[$id] = $service;
-                }
-            }
-
-            public function initialized(string $id): bool
-            {
-                return isset($this->services[$id]);
-            }
-
-            /**
-             * @return array<string, mixed>|bool|float|int|string|\UnitEnum|null
-             */
-            public function getParameter(string $name): array|bool|string|int|float|\UnitEnum|null
-            {
-                throw new \RuntimeException('Not implemented');
-            }
-
-            public function hasParameter(string $name): bool
-            {
-                return false;
-            }
-
-            public function setParameter(string $name, mixed $value): void
-            {
-                throw new \RuntimeException('Not implemented');
-            }
-
-            public function compile(): never
-            {
-                throw new \RuntimeException('Not implemented');
-            }
-
-            public function isCompiled(): bool
-            {
-                return true;
-            }
-
-            public function getParameterBag(): \Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface
-            {
-                throw new \RuntimeException('Not implemented');
-            }
-        };
-    }
-
-    public function terminate(\Symfony\Component\HttpFoundation\Request $request, \Symfony\Component\HttpFoundation\Response $response): void
-    {
-        $this->terminateCalled = true;
-    }
-
-    public function boot(): void
-    {
-        $this->bootCalled = true;
-    }
-
-    public function shutdown(): void
-    {
-    }
-
-    public function registerBundles(): iterable
-    {
-        return [];
-    }
-
-    public function registerContainerConfiguration(\Symfony\Component\Config\Loader\LoaderInterface $loader): void
-    {
-    }
-
-    public function handle(\Symfony\Component\HttpFoundation\Request $request, int $type = 1, bool $catch = true): \Symfony\Component\HttpFoundation\Response
-    {
-        return $this->responseToReturn ?? new SymfonyResponse();
-    }
-
-    public function getBundles(): array
-    {
-        return [];
-    }
-
-    public function getBundle(string $name): \Symfony\Component\HttpKernel\Bundle\BundleInterface
-    {
-        throw new \RuntimeException('Not implemented');
-    }
-
-    public function locateResource(string $name): string
-    {
-        return '';
-    }
-
-    public function getEnvironment(): string
-    {
-        return 'test';
-    }
-
-    public function isDebug(): bool
-    {
-        return true;
-    }
-
-    public function getProjectDir(): string
-    {
-        return '/tmp';
-    }
-
-    public function getCacheDir(): string
-    {
-        return '/tmp/cache';
-    }
-
-    public function getBuildDir(): string
-    {
-        return '/tmp/build';
-    }
-
-    public function getShareDir(): ?string
-    {
-        return null;
-    }
-
-    public function getLogDir(): string
-    {
-        return '/tmp/log';
-    }
-
-    public function getCharset(): string
-    {
-        return 'UTF-8';
-    }
-
-    public function getContainer(): \Symfony\Component\DependencyInjection\ContainerInterface
-    {
-        return $this->container;
-    }
-
-    public function getStartTime(): float
-    {
-        return 0.0;
-    }
-}
-
-final class TestNonTerminableKernel implements KernelInterface
-{
-    public bool $bootCalled = false;
-
-    public function __construct(
-        private readonly ?SymfonyResponse $responseToReturn = null,
-        private readonly ?\Symfony\Component\DependencyInjection\ContainerInterface $container = null,
-    ) {
-    }
-
-    public function boot(): void
-    {
-        $this->bootCalled = true;
-    }
-
-    public function shutdown(): void
-    {
-    }
-
-    public function registerBundles(): iterable
-    {
-        return [];
-    }
-
-    public function registerContainerConfiguration(\Symfony\Component\Config\Loader\LoaderInterface $loader): void
-    {
-    }
-
-    public function handle(\Symfony\Component\HttpFoundation\Request $request, int $type = 1, bool $catch = true): \Symfony\Component\HttpFoundation\Response
-    {
-        return $this->responseToReturn ?? new SymfonyResponse();
-    }
-
-    public function getBundles(): array
-    {
-        return [];
-    }
-
-    public function getBundle(string $name): \Symfony\Component\HttpKernel\Bundle\BundleInterface
-    {
-        throw new \RuntimeException('Not implemented');
-    }
-
-    public function locateResource(string $name): string
-    {
-        return '';
-    }
-
-    public function getEnvironment(): string
-    {
-        return 'test';
-    }
-
-    public function isDebug(): bool
-    {
-        return true;
-    }
-
-    public function getProjectDir(): string
-    {
-        return '/tmp';
-    }
-
-    public function getCacheDir(): string
-    {
-        return '/tmp/cache';
-    }
-
-    public function getBuildDir(): string
-    {
-        return '/tmp/build';
-    }
-
-    public function getShareDir(): ?string
-    {
-        return null;
-    }
-
-    public function getLogDir(): string
-    {
-        return '/tmp/log';
-    }
-
-    public function getCharset(): string
-    {
-        return 'UTF-8';
-    }
-
-    public function getContainer(): \Symfony\Component\DependencyInjection\ContainerInterface
-    {
-        if (!$this->container instanceof \Symfony\Component\DependencyInjection\ContainerInterface) {
-            throw new \RuntimeException('Not implemented');
-        }
-
-        return $this->container;
-    }
-
-    public function getStartTime(): float
-    {
-        return 0.0;
-    }
-}
-
-final class TestRequestTrackingKernel implements KernelInterface
-{
-    public bool $bootCalled = false;
-    public ?\Symfony\Component\HttpFoundation\Request $receivedRequest = null;
-
-    public function __construct(private readonly ?SymfonyResponse $responseToReturn = null)
-    {
-    }
-
-    public function boot(): void
-    {
-        $this->bootCalled = true;
-    }
-
-    public function shutdown(): void
-    {
-    }
-
-    public function registerBundles(): iterable
-    {
-        return [];
-    }
-
-    public function registerContainerConfiguration(\Symfony\Component\Config\Loader\LoaderInterface $loader): void
-    {
-    }
-
-    public function handle(\Symfony\Component\HttpFoundation\Request $request, int $type = 1, bool $catch = true): \Symfony\Component\HttpFoundation\Response
-    {
-        $this->receivedRequest = $request;
-        return $this->responseToReturn ?? new SymfonyResponse();
-    }
-
-    public function getBundles(): array
-    {
-        return [];
-    }
-
-    public function getBundle(string $name): \Symfony\Component\HttpKernel\Bundle\BundleInterface
-    {
-        throw new \RuntimeException('Not implemented');
-    }
-
-    public function locateResource(string $name): string
-    {
-        return '';
-    }
-
-    public function getEnvironment(): string
-    {
-        return 'test';
-    }
-
-    public function isDebug(): bool
-    {
-        return true;
-    }
-
-    public function getProjectDir(): string
-    {
-        return '/tmp';
-    }
-
-    public function getCacheDir(): string
-    {
-        return '/tmp/cache';
-    }
-
-    public function getBuildDir(): string
-    {
-        return '/tmp/build';
-    }
-
-    public function getShareDir(): ?string
-    {
-        return null;
-    }
-
-    public function getLogDir(): string
-    {
-        return '/tmp/log';
-    }
-
-    public function getCharset(): string
-    {
-        return 'UTF-8';
-    }
-
-    public function getContainer(): \Symfony\Component\DependencyInjection\ContainerInterface
-    {
-        throw new \RuntimeException('Not implemented');
-    }
-
-    public function getStartTime(): float
-    {
-        return 0.0;
-    }
-}
-
-final class TestThrowingKernel implements KernelInterface, TerminableInterface
-{
-    public bool $bootCalled = false;
-    public bool $terminateCalled = false;
-
-    public function __construct(
-        private readonly \Throwable $exception,
-        private readonly ?\Symfony\Component\DependencyInjection\ContainerInterface $container = null,
-    ) {
-    }
-
-    public function terminate(\Symfony\Component\HttpFoundation\Request $request, \Symfony\Component\HttpFoundation\Response $response): void
-    {
-        $this->terminateCalled = true;
-    }
-
-    public function boot(): void
-    {
-        $this->bootCalled = true;
-    }
-
-    public function shutdown(): void
-    {
-    }
-
-    public function registerBundles(): iterable
-    {
-        return [];
-    }
-
-    public function registerContainerConfiguration(\Symfony\Component\Config\Loader\LoaderInterface $loader): void
-    {
-    }
-
-    public function handle(\Symfony\Component\HttpFoundation\Request $request, int $type = 1, bool $catch = true): \Symfony\Component\HttpFoundation\Response
-    {
-        throw $this->exception;
-    }
-
-    public function getBundles(): array
-    {
-        return [];
-    }
-
-    public function getBundle(string $name): \Symfony\Component\HttpKernel\Bundle\BundleInterface
-    {
-        throw new \RuntimeException('Not implemented');
-    }
-
-    public function locateResource(string $name): string
-    {
-        return '';
-    }
-
-    public function getEnvironment(): string
-    {
-        return 'test';
-    }
-
-    public function isDebug(): bool
-    {
-        return true;
-    }
-
-    public function getProjectDir(): string
-    {
-        return '/tmp';
-    }
-
-    public function getCacheDir(): string
-    {
-        return '/tmp/cache';
-    }
-
-    public function getBuildDir(): string
-    {
-        return '/tmp/build';
-    }
-
-    public function getShareDir(): ?string
-    {
-        return null;
-    }
-
-    public function getLogDir(): string
-    {
-        return '/tmp/log';
-    }
-
-    public function getCharset(): string
-    {
-        return 'UTF-8';
-    }
-
-    public function getContainer(): \Symfony\Component\DependencyInjection\ContainerInterface
-    {
-        if (!$this->container instanceof \Symfony\Component\DependencyInjection\ContainerInterface) {
-            throw new \RuntimeException('Not implemented');
-        }
-
-        return $this->container;
-    }
-
-    public function getStartTime(): float
-    {
-        return 0.0;
-    }
-}
-
 #[CoversClass(\CrazyGoat\WorkermanBundle\Middleware\SymfonyController::class)]
 final class SymfonyControllerTest extends TestCase
 {
@@ -1717,5 +951,771 @@ final class SymfonyControllerTest extends TestCase
         \assert(\is_array($value));
 
         return $value;
+    }
+}
+
+final class TestTerminableKernel implements KernelInterface, TerminableInterface
+{
+    public bool $bootCalled = false;
+    public bool $terminateCalled = false;
+    public int $terminateCount = 0;
+
+    public function __construct(private readonly ?SymfonyResponse $responseToReturn = null)
+    {
+    }
+
+    public function terminate(\Symfony\Component\HttpFoundation\Request $request, \Symfony\Component\HttpFoundation\Response $response): void
+    {
+        $this->terminateCalled = true;
+        ++$this->terminateCount;
+    }
+
+    public function boot(): void
+    {
+        $this->bootCalled = true;
+    }
+
+    public function shutdown(): void
+    {
+    }
+
+    public function registerBundles(): iterable
+    {
+        return [];
+    }
+
+    public function registerContainerConfiguration(\Symfony\Component\Config\Loader\LoaderInterface $loader): void
+    {
+    }
+
+    public function handle(\Symfony\Component\HttpFoundation\Request $request, int $type = 1, bool $catch = true): \Symfony\Component\HttpFoundation\Response
+    {
+        return $this->responseToReturn ?? new SymfonyResponse();
+    }
+
+    public function getBundles(): array
+    {
+        return [];
+    }
+
+    public function getBundle(string $name): \Symfony\Component\HttpKernel\Bundle\BundleInterface
+    {
+        throw new \RuntimeException('Not implemented');
+    }
+
+    public function locateResource(string $name): string
+    {
+        return '';
+    }
+
+    public function getEnvironment(): string
+    {
+        return 'test';
+    }
+
+    public function isDebug(): bool
+    {
+        return true;
+    }
+
+    public function getProjectDir(): string
+    {
+        return '/tmp';
+    }
+
+    public function getCacheDir(): string
+    {
+        return '/tmp/cache';
+    }
+
+    public function getBuildDir(): string
+    {
+        return '/tmp/build';
+    }
+
+    public function getShareDir(): ?string
+    {
+        return null;
+    }
+
+    public function getLogDir(): string
+    {
+        return '/tmp/log';
+    }
+
+    public function getCharset(): string
+    {
+        return 'UTF-8';
+    }
+
+    public function getContainer(): \Symfony\Component\DependencyInjection\ContainerInterface
+    {
+        throw new \RuntimeException('Not implemented');
+    }
+
+    public function getStartTime(): float
+    {
+        return 0.0;
+    }
+}
+
+final class TestKernelWithServicesResetter implements KernelInterface, TerminableInterface
+{
+    public bool $bootCalled = false;
+    public bool $terminateCalled = false;
+    public bool $servicesResetCalled = false;
+
+    private readonly \Symfony\Component\DependencyInjection\ContainerInterface $container;
+
+    public function __construct(private readonly ?SymfonyResponse $responseToReturn = null)
+    {
+        $kernel = $this;
+        $this->container = new class ($kernel) implements \Symfony\Component\DependencyInjection\ContainerInterface {
+            /**
+             * @var array<string, object>
+             */
+            private array $services = [];
+
+            public function __construct(private readonly TestKernelWithServicesResetter $kernelRef)
+            {
+            }
+
+            public function get(string $id, int $invalidBehavior = \Symfony\Component\DependencyInjection\ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE): object
+            {
+                if ($id === 'services_resetter') {
+                    return new class ($this->kernelRef) implements ResetInterface {
+                        public function __construct(private readonly TestKernelWithServicesResetter $kernel)
+                        {
+                        }
+
+                        public function reset(): void
+                        {
+                            $this->kernel->servicesResetCalled = true;
+                        }
+                    };
+                }
+                throw new \RuntimeException("Service $id not found");
+            }
+
+            public function has(string $id): bool
+            {
+                return $id === 'services_resetter';
+            }
+
+            public function set(string $id, ?object $service): void
+            {
+                if ($service !== null) {
+                    $this->services[$id] = $service;
+                }
+            }
+
+            public function initialized(string $id): bool
+            {
+                return isset($this->services[$id]);
+            }
+
+            /**
+             * @return array<string, mixed>|bool|float|int|string|\UnitEnum|null
+             */
+            public function getParameter(string $name): array|bool|string|int|float|\UnitEnum|null
+            {
+                throw new \RuntimeException('Not implemented');
+            }
+
+            public function hasParameter(string $name): bool
+            {
+                return false;
+            }
+
+            public function setParameter(string $name, mixed $value): void
+            {
+                throw new \RuntimeException('Not implemented');
+            }
+
+            public function compile(): never
+            {
+                throw new \RuntimeException('Not implemented');
+            }
+
+            public function isCompiled(): bool
+            {
+                return true;
+            }
+
+            public function getParameterBag(): \Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface
+            {
+                throw new \RuntimeException('Not implemented');
+            }
+        };
+    }
+
+    public function terminate(\Symfony\Component\HttpFoundation\Request $request, \Symfony\Component\HttpFoundation\Response $response): void
+    {
+        $this->terminateCalled = true;
+    }
+
+    public function boot(): void
+    {
+        $this->bootCalled = true;
+    }
+
+    public function shutdown(): void
+    {
+    }
+
+    public function registerBundles(): iterable
+    {
+        return [];
+    }
+
+    public function registerContainerConfiguration(\Symfony\Component\Config\Loader\LoaderInterface $loader): void
+    {
+    }
+
+    public function handle(\Symfony\Component\HttpFoundation\Request $request, int $type = 1, bool $catch = true): \Symfony\Component\HttpFoundation\Response
+    {
+        return $this->responseToReturn ?? new SymfonyResponse();
+    }
+
+    public function getBundles(): array
+    {
+        return [];
+    }
+
+    public function getBundle(string $name): \Symfony\Component\HttpKernel\Bundle\BundleInterface
+    {
+        throw new \RuntimeException('Not implemented');
+    }
+
+    public function locateResource(string $name): string
+    {
+        return '';
+    }
+
+    public function getEnvironment(): string
+    {
+        return 'test';
+    }
+
+    public function isDebug(): bool
+    {
+        return true;
+    }
+
+    public function getProjectDir(): string
+    {
+        return '/tmp';
+    }
+
+    public function getCacheDir(): string
+    {
+        return '/tmp/cache';
+    }
+
+    public function getBuildDir(): string
+    {
+        return '/tmp/build';
+    }
+
+    public function getShareDir(): ?string
+    {
+        return null;
+    }
+
+    public function getLogDir(): string
+    {
+        return '/tmp/log';
+    }
+
+    public function getCharset(): string
+    {
+        return 'UTF-8';
+    }
+
+    public function getContainer(): \Symfony\Component\DependencyInjection\ContainerInterface
+    {
+        return $this->container;
+    }
+
+    public function getStartTime(): float
+    {
+        return 0.0;
+    }
+}
+
+final class TestKernelWithoutServicesResetter implements KernelInterface, TerminableInterface
+{
+    public bool $bootCalled = false;
+    public bool $terminateCalled = false;
+
+    private readonly \Symfony\Component\DependencyInjection\ContainerInterface $container;
+
+    public function __construct(private readonly ?SymfonyResponse $responseToReturn = null)
+    {
+        $this->container = new class implements \Symfony\Component\DependencyInjection\ContainerInterface {
+            /**
+             * @var array<string, object>
+             */
+            private array $services = [];
+
+            public function get(string $id, int $invalidBehavior = \Symfony\Component\DependencyInjection\ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE): object
+            {
+                throw new \RuntimeException("Service $id not found");
+            }
+
+            public function has(string $id): bool
+            {
+                return false;
+            }
+
+            public function set(string $id, ?object $service): void
+            {
+                if ($service !== null) {
+                    $this->services[$id] = $service;
+                }
+            }
+
+            public function initialized(string $id): bool
+            {
+                return isset($this->services[$id]);
+            }
+
+            /**
+             * @return array<string, mixed>|bool|float|int|string|\UnitEnum|null
+             */
+            public function getParameter(string $name): array|bool|string|int|float|\UnitEnum|null
+            {
+                throw new \RuntimeException('Not implemented');
+            }
+
+            public function hasParameter(string $name): bool
+            {
+                return false;
+            }
+
+            public function setParameter(string $name, mixed $value): void
+            {
+                throw new \RuntimeException('Not implemented');
+            }
+
+            public function compile(): never
+            {
+                throw new \RuntimeException('Not implemented');
+            }
+
+            public function isCompiled(): bool
+            {
+                return true;
+            }
+
+            public function getParameterBag(): \Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface
+            {
+                throw new \RuntimeException('Not implemented');
+            }
+        };
+    }
+
+    public function terminate(\Symfony\Component\HttpFoundation\Request $request, \Symfony\Component\HttpFoundation\Response $response): void
+    {
+        $this->terminateCalled = true;
+    }
+
+    public function boot(): void
+    {
+        $this->bootCalled = true;
+    }
+
+    public function shutdown(): void
+    {
+    }
+
+    public function registerBundles(): iterable
+    {
+        return [];
+    }
+
+    public function registerContainerConfiguration(\Symfony\Component\Config\Loader\LoaderInterface $loader): void
+    {
+    }
+
+    public function handle(\Symfony\Component\HttpFoundation\Request $request, int $type = 1, bool $catch = true): \Symfony\Component\HttpFoundation\Response
+    {
+        return $this->responseToReturn ?? new SymfonyResponse();
+    }
+
+    public function getBundles(): array
+    {
+        return [];
+    }
+
+    public function getBundle(string $name): \Symfony\Component\HttpKernel\Bundle\BundleInterface
+    {
+        throw new \RuntimeException('Not implemented');
+    }
+
+    public function locateResource(string $name): string
+    {
+        return '';
+    }
+
+    public function getEnvironment(): string
+    {
+        return 'test';
+    }
+
+    public function isDebug(): bool
+    {
+        return true;
+    }
+
+    public function getProjectDir(): string
+    {
+        return '/tmp';
+    }
+
+    public function getCacheDir(): string
+    {
+        return '/tmp/cache';
+    }
+
+    public function getBuildDir(): string
+    {
+        return '/tmp/build';
+    }
+
+    public function getShareDir(): ?string
+    {
+        return null;
+    }
+
+    public function getLogDir(): string
+    {
+        return '/tmp/log';
+    }
+
+    public function getCharset(): string
+    {
+        return 'UTF-8';
+    }
+
+    public function getContainer(): \Symfony\Component\DependencyInjection\ContainerInterface
+    {
+        return $this->container;
+    }
+
+    public function getStartTime(): float
+    {
+        return 0.0;
+    }
+}
+
+final class TestNonTerminableKernel implements KernelInterface
+{
+    public bool $bootCalled = false;
+
+    public function __construct(
+        private readonly ?SymfonyResponse $responseToReturn = null,
+        private readonly ?\Symfony\Component\DependencyInjection\ContainerInterface $container = null,
+    ) {
+    }
+
+    public function boot(): void
+    {
+        $this->bootCalled = true;
+    }
+
+    public function shutdown(): void
+    {
+    }
+
+    public function registerBundles(): iterable
+    {
+        return [];
+    }
+
+    public function registerContainerConfiguration(\Symfony\Component\Config\Loader\LoaderInterface $loader): void
+    {
+    }
+
+    public function handle(\Symfony\Component\HttpFoundation\Request $request, int $type = 1, bool $catch = true): \Symfony\Component\HttpFoundation\Response
+    {
+        return $this->responseToReturn ?? new SymfonyResponse();
+    }
+
+    public function getBundles(): array
+    {
+        return [];
+    }
+
+    public function getBundle(string $name): \Symfony\Component\HttpKernel\Bundle\BundleInterface
+    {
+        throw new \RuntimeException('Not implemented');
+    }
+
+    public function locateResource(string $name): string
+    {
+        return '';
+    }
+
+    public function getEnvironment(): string
+    {
+        return 'test';
+    }
+
+    public function isDebug(): bool
+    {
+        return true;
+    }
+
+    public function getProjectDir(): string
+    {
+        return '/tmp';
+    }
+
+    public function getCacheDir(): string
+    {
+        return '/tmp/cache';
+    }
+
+    public function getBuildDir(): string
+    {
+        return '/tmp/build';
+    }
+
+    public function getShareDir(): ?string
+    {
+        return null;
+    }
+
+    public function getLogDir(): string
+    {
+        return '/tmp/log';
+    }
+
+    public function getCharset(): string
+    {
+        return 'UTF-8';
+    }
+
+    public function getContainer(): \Symfony\Component\DependencyInjection\ContainerInterface
+    {
+        if (!$this->container instanceof \Symfony\Component\DependencyInjection\ContainerInterface) {
+            throw new \RuntimeException('Not implemented');
+        }
+
+        return $this->container;
+    }
+
+    public function getStartTime(): float
+    {
+        return 0.0;
+    }
+}
+
+final class TestRequestTrackingKernel implements KernelInterface
+{
+    public bool $bootCalled = false;
+    public ?\Symfony\Component\HttpFoundation\Request $receivedRequest = null;
+
+    public function __construct(private readonly ?SymfonyResponse $responseToReturn = null)
+    {
+    }
+
+    public function boot(): void
+    {
+        $this->bootCalled = true;
+    }
+
+    public function shutdown(): void
+    {
+    }
+
+    public function registerBundles(): iterable
+    {
+        return [];
+    }
+
+    public function registerContainerConfiguration(\Symfony\Component\Config\Loader\LoaderInterface $loader): void
+    {
+    }
+
+    public function handle(\Symfony\Component\HttpFoundation\Request $request, int $type = 1, bool $catch = true): \Symfony\Component\HttpFoundation\Response
+    {
+        $this->receivedRequest = $request;
+        return $this->responseToReturn ?? new SymfonyResponse();
+    }
+
+    public function getBundles(): array
+    {
+        return [];
+    }
+
+    public function getBundle(string $name): \Symfony\Component\HttpKernel\Bundle\BundleInterface
+    {
+        throw new \RuntimeException('Not implemented');
+    }
+
+    public function locateResource(string $name): string
+    {
+        return '';
+    }
+
+    public function getEnvironment(): string
+    {
+        return 'test';
+    }
+
+    public function isDebug(): bool
+    {
+        return true;
+    }
+
+    public function getProjectDir(): string
+    {
+        return '/tmp';
+    }
+
+    public function getCacheDir(): string
+    {
+        return '/tmp/cache';
+    }
+
+    public function getBuildDir(): string
+    {
+        return '/tmp/build';
+    }
+
+    public function getShareDir(): ?string
+    {
+        return null;
+    }
+
+    public function getLogDir(): string
+    {
+        return '/tmp/log';
+    }
+
+    public function getCharset(): string
+    {
+        return 'UTF-8';
+    }
+
+    public function getContainer(): \Symfony\Component\DependencyInjection\ContainerInterface
+    {
+        throw new \RuntimeException('Not implemented');
+    }
+
+    public function getStartTime(): float
+    {
+        return 0.0;
+    }
+}
+
+final class TestThrowingKernel implements KernelInterface, TerminableInterface
+{
+    public bool $bootCalled = false;
+    public bool $terminateCalled = false;
+
+    public function __construct(
+        private readonly \Throwable $exception,
+        private readonly ?\Symfony\Component\DependencyInjection\ContainerInterface $container = null,
+    ) {
+    }
+
+    public function terminate(\Symfony\Component\HttpFoundation\Request $request, \Symfony\Component\HttpFoundation\Response $response): void
+    {
+        $this->terminateCalled = true;
+    }
+
+    public function boot(): void
+    {
+        $this->bootCalled = true;
+    }
+
+    public function shutdown(): void
+    {
+    }
+
+    public function registerBundles(): iterable
+    {
+        return [];
+    }
+
+    public function registerContainerConfiguration(\Symfony\Component\Config\Loader\LoaderInterface $loader): void
+    {
+    }
+
+    public function handle(\Symfony\Component\HttpFoundation\Request $request, int $type = 1, bool $catch = true): \Symfony\Component\HttpFoundation\Response
+    {
+        throw $this->exception;
+    }
+
+    public function getBundles(): array
+    {
+        return [];
+    }
+
+    public function getBundle(string $name): \Symfony\Component\HttpKernel\Bundle\BundleInterface
+    {
+        throw new \RuntimeException('Not implemented');
+    }
+
+    public function locateResource(string $name): string
+    {
+        return '';
+    }
+
+    public function getEnvironment(): string
+    {
+        return 'test';
+    }
+
+    public function isDebug(): bool
+    {
+        return true;
+    }
+
+    public function getProjectDir(): string
+    {
+        return '/tmp';
+    }
+
+    public function getCacheDir(): string
+    {
+        return '/tmp/cache';
+    }
+
+    public function getBuildDir(): string
+    {
+        return '/tmp/build';
+    }
+
+    public function getShareDir(): ?string
+    {
+        return null;
+    }
+
+    public function getLogDir(): string
+    {
+        return '/tmp/log';
+    }
+
+    public function getCharset(): string
+    {
+        return 'UTF-8';
+    }
+
+    public function getContainer(): \Symfony\Component\DependencyInjection\ContainerInterface
+    {
+        if (!$this->container instanceof \Symfony\Component\DependencyInjection\ContainerInterface) {
+            throw new \RuntimeException('Not implemented');
+        }
+
+        return $this->container;
+    }
+
+    public function getStartTime(): float
+    {
+        return 0.0;
     }
 }

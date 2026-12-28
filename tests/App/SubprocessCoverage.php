@@ -30,6 +30,10 @@ final class SubprocessCoverage
             $filter = new Filter();
             $filter->includeDirectory(\dirname(__DIR__, 2) . '/src');
             $coverage = new CodeCoverage((new Selector())->forLineCoverage($filter), $filter);
+            $cache = \dirname(__DIR__, 2) . '/var/code-coverage';
+            if (\is_dir($cache)) {
+                $coverage->cacheStaticAnalysis($cache);
+            }
         } catch (\Throwable) {
             return;
         }

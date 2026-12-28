@@ -277,7 +277,7 @@ final class GithubWorkflowsTest extends TestCase
     {
         $content = $this->jobContent('tests');
         preg_match_all(
-            "/- php-version: '([^']+)'\n            symfony-version: '([^']+)'\n(?:            workerman: (lowest)\n)?            e2e: true\n/",
+            "/- php-version: '([^']+)'\n            symfony-version: '([^']+)'\n(?:            workerman: (lowest)\n)?            e2e: true\n(?:            coverage: true\n)?/",
             $content,
             $legs,
             \PREG_SET_ORDER,
@@ -288,9 +288,12 @@ final class GithubWorkflowsTest extends TestCase
             array_map(static fn(array $leg): string => implode(' ', \array_slice($leg, 1)), $legs),
         );
         $all = "matrix.e2e || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'";
-        $this->assertStringContainsString("- name: Run tests with coverage\n        if: {$all}\n", $content);
         $this->assertStringContainsString("- name: Run tests without the end-to-end tests\n        if: \${{ !({$all}) }}\n", $content);
         $this->assertStringContainsString("run: composer test:no-e2e\n", $content);
+        $this->assertStringContainsString("- name: Run tests\n        if: ({$all}) && !matrix.coverage\n", $content);
+        $this->assertStringContainsString("- name: Run tests with coverage\n        if: matrix.coverage\n", $content);
+        $this->assertSame(1, substr_count($content, "e2e: true\n            coverage: true\n"));
+        $this->assertSame(3, substr_count($content, "WORKERMAN_REQUIRE_LIVE_SERVER: '1'"));
     }
 
     public function testEveryEndToEndTestIsInTheGroupThatSomeLegsSkip(): void

@@ -32,11 +32,15 @@ final class Job
             ...($coverage ? ['--coverage-php', $directory . '/var/main-' . $number . '.cov'] : ['--no-coverage']),
             ...$chunk->arguments(),
         ];
-        $log = ['file', $this->logFile(), 'w'];
-        $process = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => $log, 2 => ['redirect', 1]], $pipes, $directory, $environment + getenv());
+        $log = fopen($this->logFile(), 'w');
+        if ($log === false) {
+            throw new \RuntimeException('Cannot write ' . $this->logFile());
+        }
+        $process = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => $log, 2 => $log], $pipes, $directory, $environment + getenv());
         if ($process === false) {
             throw new \RuntimeException('Cannot start PHPUnit for ' . $chunk->label());
         }
+        fclose($log);
         $this->process = $process;
         $this->start = microtime(true);
     }

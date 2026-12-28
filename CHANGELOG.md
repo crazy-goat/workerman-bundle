@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
-- Four CI matrix legs run the end-to-end tests on pull requests and pushes. The other legs run `composer test:no-e2e`, and the weekly run still uses all tests in every leg (#1394)
+- `composer test` runs the tests in parallel and needs less than 5 minutes, not about 30. `composer test:serial` runs them one after the other. Four CI matrix legs run the end-to-end tests on pull requests and pushes, and the weekly run still uses all tests in every leg (#1394)
 
 ## [0.41.0] - 2026-12-28
 

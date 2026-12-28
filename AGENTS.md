@@ -32,8 +32,9 @@ composer install
 
 composer lint            # runs bin/lint.sh (check only)
 composer lint-fix        # runs bin/lint.sh --fix, then checks again
-composer test            # starts a Workerman daemon, runs PHPUnit, stops the daemon
+composer test            # runs PHPUnit in parallel (bin/test-parallel.php), 4 to 5 minutes
 composer test:no-e2e     # same as composer test, without the end-to-end tests (group e2e)
+composer test:serial     # runs all tests one after the other, about 30 minutes
 composer test:coverage   # same, with a Clover report in var/coverage.xml
 composer coverage:check  # line-coverage floor (80%, defined once in composer.json)
 composer bench           # PHPBench
@@ -59,15 +60,18 @@ or relaxing the PHPStan level to make a check pass is forbidden; report the conf
 
 ## Tests and ports
 
-- `composer test` boots a real Workerman daemon on ports **8888**, **9999** and **9991** by
-  default. `tests/App/TestPorts.php` is the single source for the kernel, the readiness
+- `composer test` runs 8 copies of the checkout in `var/parallel/`. Each copy has its own ports
+  (from 21000, by checkout path) and its own Workerman daemon, so two worktrees can run it at the
+  same time. Add a new slow test file (more than 6 seconds) to `tests/Parallel/slow-tests.txt`.
+- A direct `vendor/bin/phpunit` run and `composer test:serial` boot one daemon on ports **8888**,
+  **9999** and **9991** by default. `tests/App/TestPorts.php` is the single source for the kernel, the readiness
   checks, the wait script and every HTTP test client; override a port with `WMB_PORT_HTTP`,
   `WMB_PORT_SECOND` or `WMB_PORT_THIRD` (1..65535). The listen address is `WMB_LISTEN_ADDR`
   (default `127.0.0.1`). "Address already in use" means a stale daemon:
   `php tests/App/index.php stop`. On slow hosts raise `COMPOSER_PROCESS_TIMEOUT`.
-- Two worktrees can run `composer test` on the same host at the same time when each uses
+- Two worktrees can run `composer test:serial` on the same host at the same time when each uses
   its own port set, e.g. in the second worktree:
-  `WMB_PORT_HTTP=18888 WMB_PORT_SECOND=19999 WMB_PORT_THIRD=19991 composer test`.
+  `WMB_PORT_HTTP=18888 WMB_PORT_SECOND=19999 WMB_PORT_THIRD=19991 composer test:serial`.
   Override all three: a partial override can still collide with the first worktree.
   `bin/docker-test-worktree <path>` isolates parallel runs in containers and mounts the
   shared `.git` common dir read-only, so it works for a real linked worktree too;

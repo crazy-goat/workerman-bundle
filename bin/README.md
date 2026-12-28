@@ -44,15 +44,22 @@ is below a threshold. Usage: `php bin/check-coverage.php <clover.xml> <threshold
 The threshold is required (a number from 0 to 100); without it the script exits 2 and
 never passes. Used by `composer coverage:check`.
 
-### `merge-coverage.php`
+### `test-parallel.php`
 
-Merges PHPUnit's serialized coverage with the coverage written by fixture
-runners and the test daemon, then writes the Clover report that
-`check-coverage.php` reads. Usage:
-`php bin/merge-coverage.php <main.cov> <subprocess-dir> <clover.xml>`.
-`composer test:coverage` wires the three paths; the subprocess files are
-written only when `WMB_SUBPROCESS_COVERAGE_DIR` is set and a coverage driver
-is active.
+Runs the PHPUnit suite in parallel. `composer test`, `composer test:no-e2e` and
+`composer test:coverage` use it. Usage:
+`php bin/test-parallel.php [--workers=N] [--without-e2e] [--coverage]`.
+
+- It makes one copy of the checkout per worker in `var/parallel/`. Each copy has its own ports,
+  `var/` directory and test daemon.
+- The workers take test files from one queue. The slowest files start first.
+- `tests/Parallel/slow-tests.txt` lists the slow files with their time in seconds. The runner
+  splits a file of more than 40 seconds by test method.
+- The run fails if a chunk fails, or if the number of tests is not the number that PHPUnit lists.
+- `var/test-times.json` holds the time of each test class after a run. Use it to update the list.
+- `--coverage` merges the coverage of all copies into `var/coverage.xml`.
+
+The default is 8 workers. Set `WMB_TEST_WORKERS` to change it.
 
 ### `check-changelog.php`
 
