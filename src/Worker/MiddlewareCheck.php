@@ -7,6 +7,8 @@ namespace CrazyGoat\WorkermanBundle\Worker;
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
+use CrazyGoat\WorkermanBundle\Middleware\RootDirectory;
+use Symfony\Component\VarExporter\LazyObjectInterface;
 use Workerman\Events\Select;
 use Workerman\Timer;
 use Workerman\Worker;
@@ -37,6 +39,19 @@ final class MiddlewareCheck
         $result = $this->result ?? $this->checkInOwnChild($kernelFactory, $config, $timeout);
         if ($result !== self::PASSED) {
             throw new InvalidMiddlewareException($result !== '' ? $result : 'The process that checks the middlewares ended without an answer. See the output above.');
+        }
+    }
+
+    public static function initialize(object $middleware): void
+    {
+        if ($middleware instanceof LazyObjectInterface) {
+            $middleware->initializeLazyObject();
+
+            return;
+        }
+
+        if (\PHP_VERSION_ID >= 80400) {
+            (new \ReflectionMethod(\ReflectionClass::class, 'initializeLazyObject'))->invoke(new \ReflectionClass($middleware), $middleware);
         }
     }
 
@@ -96,6 +111,7 @@ final class MiddlewareCheck
         }
 
         $subject = 'The check of the middlewares failed';
+        RootDirectory::allowMissing(false);
         try {
             $user = \is_string($config['user'] ?? null) ? $config['user'] : '';
             $group = \is_string($config['group'] ?? null) ? $config['group'] : '';
@@ -111,9 +127,11 @@ final class MiddlewareCheck
             $container = $kernelFactory->bootKernel('web=1&worker=1')->getContainer();
             foreach ($middlewares as $id => $server) {
                 $subject = sprintf('The middleware "%s" of the server "%s" cannot be created', $id, $server);
-                if (!$container->get($id) instanceof MiddlewareInterface) {
+                $middleware = $container->get($id);
+                if (!$middleware instanceof MiddlewareInterface) {
                     throw new InvalidMiddlewareException(sprintf('Service "%s" must implement "%s"', $id, MiddlewareInterface::class));
                 }
+                self::initialize($middleware);
             }
 
             return self::PASSED;

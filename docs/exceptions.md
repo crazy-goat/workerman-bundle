@@ -103,7 +103,7 @@ See [Middlewares](middlewares.md).
 | Type | When | What to do |
 |---|---|---|
 | `InvalidMiddlewareException` | A service in `middlewares` does not implement `MiddlewareInterface`, or `start` or `restart` cannot create it. The build of the container, the start, or an HTTP worker finds this. | Read the reason in the message. Implement the interface, fix the constructor, or remove the service from the list. |
-| `StaticFileMiddlewareException` | The root directory of `StaticFilesMiddleware` does not exist when the object is created. | Create the directory or fix the path. |
+| `StaticFileMiddlewareException` | The root directory of `StaticFilesMiddleware` does not exist when the object is created. A running server does not throw it for a missing directory. | Create the directory or fix the path. |
 | `CompressionMiddlewareException` | `CompressionMiddleware` has a wrong argument, or `ext-zlib` is missing. | Fix the argument or install the extension. |
 
 ## Scheduler errors (`SchedulerException`)

@@ -42,9 +42,6 @@ class MasterWorker extends Worker
 
     private static int $gracefulStopTimeout = 30;
 
-    /** @var list<string> */
-    private static array $staticRoots = [];
-
     /** @var mixed[] */
     private static array $handoverConfig = [];
 
@@ -86,14 +83,6 @@ class MasterWorker extends Worker
     public static function stopTimeout(): float
     {
         return self::$stopTimeout;
-    }
-
-    /**
-     * @param list<string> $roots
-     */
-    public static function configureStaticRoots(array $roots): void
-    {
-        self::$staticRoots = $roots;
     }
 
     /**
@@ -162,7 +151,7 @@ class MasterWorker extends Worker
             return;
         }
 
-        if (self::isRepeatedStop($signal) || self::refusesReload($signal)) {
+        if (self::isRepeatedStop($signal)) {
             return;
         }
 
@@ -538,22 +527,6 @@ class MasterWorker extends Worker
             $signalledLate = $signal === \SIGINT && !self::$daemonize ? self::FOREGROUND_SIGINT_DELAY : 0;
             WorkerDrain::endBeforeKill(self::$stopTimeout - $signalledLate);
         }
-    }
-
-    private static function refusesReload(int $signal): bool
-    {
-        if (($signal !== \SIGUSR1 && $signal !== \SIGUSR2) || self::$masterPid !== \posix_getpid()) {
-            return false;
-        }
-
-        $missing = self::firstMissingPath(self::$staticRoots);
-        if ($missing === null) {
-            return false;
-        }
-
-        self::log(\sprintf('Reload cancelled, the old workers keep running: the root directory "%s" of the static files middleware does not exist. Create it and reload again, or restart the server if you changed the path.', $missing));
-
-        return true;
     }
 
     public static function resetStd(): void

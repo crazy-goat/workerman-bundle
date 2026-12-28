@@ -25,6 +25,31 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.42
+
+### A missing static files root no longer cancels a reload
+
+A reload with a missing static files root now replaces the workers.
+Before, the old workers kept running.
+
+The new workers send a static file request to your application until the directory is back.
+Your application then gives the 404 answer.
+The log file has the line `The root directory "..." of the static files middleware does not exist`.
+
+A missing directory still stops `start` and `restart`.
+
+If a deploy removes the directory for a short time, you get the new code at once.
+The static files return when the directory is back.
+
+`MasterWorker::configureStaticRoots()` was removed. The master does not use the roots any more.
+
+A static files root that is a symbolic link to `/` now stops `start`.
+
+The server now creates a lazy middleware of the `middlewares` list at start and in each worker.
+An error in its constructor now stops the start, not the first request.
+
+---
+
 ## Upgrading to 0.40
 
 ### Worker names of supervised processes

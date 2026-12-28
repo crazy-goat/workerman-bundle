@@ -113,7 +113,6 @@ readonly class Runner implements RunnerInterface
         }
         $this->warnAboutGrpcExtension();
         $this->warnAboutDisabledApcu($config);
-        $this->logUncheckedStaticRoots($config);
         $this->logIgnoredServerOptions($config);
         $this->logProxyProtocolWarnings($config);
         $this->logDescriptorLimit($config);
@@ -271,7 +270,6 @@ readonly class Runner implements RunnerInterface
         assert(is_int($gracefulStopTimeout));
 
         MasterWorker::configureGracefulSigterm($gracefulSigterm, $gracefulStopTimeout);
-        MasterWorker::configureStaticRoots(StaticRoots::fromConfig($config));
         MasterWorker::configureHandover($config);
     }
 
@@ -452,23 +450,6 @@ readonly class Runner implements RunnerInterface
                     $error,
                     $this->kernelFactory->isDebug() ? '' : ' If you changed the path, run "cache:clear".',
                 ));
-            }
-        }
-    }
-
-    /**
-     * @param mixed[] $config
-     */
-    private function logUncheckedStaticRoots(array $config): void
-    {
-        if (!$this->isStartOrRestart()) {
-            return;
-        }
-
-        $services = $config['unchecked_static_roots'] ?? [];
-        foreach (\is_array($services) ? $services : [] as $service) {
-            if (\is_string($service)) {
-                $this->logStartupWarning(\sprintf('[WARN] The root directory of the static files middleware "%s" uses an env var, so it is not checked before the workers start.', $service));
             }
         }
     }

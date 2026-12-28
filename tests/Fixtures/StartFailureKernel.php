@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Fixtures;
 
+use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
+use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
 use CrazyGoat\WorkermanBundle\WorkermanBundle;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
@@ -62,6 +64,18 @@ final class StartFailureKernel extends Kernel
         if (getenv('WMB_START_ROOT') !== false) {
             $options += ['serve_files' => true, 'root_dir' => getenv('WMB_START_ROOT')];
         }
+        if (getenv('WMB_START_REUSE_PORT') !== false) {
+            $options['reuse_port'] = true;
+        }
+        $middlewares = getenv('WMB_START_NO_MIDDLEWARE') ? [] : [StartFailureMiddleware::class];
+        if (getenv('WMB_START_STATIC') !== false) {
+            $static = $container->services()->set(StaticFilesMiddleware::class)->args([getenv('WMB_START_LITERAL') ? getenv('WMB_START_STATIC') : '%env(WMB_START_STATIC)%']);
+            $lazy = (string) getenv('WMB_START_LAZY');
+            if ($lazy !== '') {
+                $static->lazy($lazy === 'interface' ? MiddlewareInterface::class : true);
+            }
+            array_unshift($middlewares, StaticFilesMiddleware::class);
+        }
         $container->extension('workerman', [
             'user' => getenv('WMB_START_USER') ?: null,
             'pid_file' => $this->runtimeDir . '/workerman.pid',
@@ -73,7 +87,7 @@ final class StartFailureKernel extends Kernel
                     'name' => 'main',
                     'listen' => $this->listen,
                     'processes' => 1,
-                    'middlewares' => getenv('WMB_START_NO_MIDDLEWARE') ? [] : [StartFailureMiddleware::class],
+                    'middlewares' => $middlewares,
                     'local_cert' => getenv('WMB_START_CERT') ?: null,
                     'local_pk' => getenv('WMB_START_KEY') ?: null,
                 ] + $options,

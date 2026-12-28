@@ -919,6 +919,20 @@ final class RunnerTest extends TestCase
         $this->checkStaticRootsOnStart($config);
     }
 
+    public function testStaticRootThatLeadsToTheFilesystemRootStopsTheStart(): void
+    {
+        $link = sys_get_temp_dir() . '/wmb1243-slash-' . bin2hex(random_bytes(4));
+        symlink('/', $link);
+
+        try {
+            $this->expectException(InvalidStaticRootException::class);
+
+            $this->checkStaticRootsOnStart(['servers' => [['serve_files' => true, 'root_dir' => $link]]]);
+        } finally {
+            unlink($link);
+        }
+    }
+
     public function testPharModeChecksARootOutsideOfTheArchive(): void
     {
         $this->expectException(InvalidStaticRootException::class);
@@ -931,28 +945,6 @@ final class RunnerTest extends TestCase
         $this->expectExceptionMessage('cache:clear');
 
         $this->checkStaticRootsOnStart(['static_roots' => ['/does/not/exist/public']]);
-    }
-
-    public function testRootFromEnvVarIsLoggedAsNotChecked(): void
-    {
-        $command = Worker::$command;
-        $logFile = Worker::$logFile;
-        Worker::$command = 'start';
-        Worker::$logFile = $this->tempLogPath();
-        try {
-            $kernel = $this->createMock(KernelInterface::class);
-            $runner = new Runner(new KernelFactory(fn(): KernelInterface => $kernel, []));
-
-            $this->invokeRunnerMethod($runner, 'logUncheckedStaticRoots', ['unchecked_static_roots' => ['app.static_files']]);
-
-            $log = (string) file_get_contents(Worker::$logFile);
-            self::assertStringContainsString('"app.static_files"', $log);
-            self::assertStringContainsString('not checked', $log);
-        } finally {
-            @unlink(Worker::$logFile);
-            Worker::$command = $command;
-            Worker::$logFile = $logFile;
-        }
     }
 
     /**

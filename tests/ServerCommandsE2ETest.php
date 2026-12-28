@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use Composer\InstalledVersions;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -361,12 +362,118 @@ final class ServerCommandsE2ETest extends TestCase
         [$code, $output] = $this->runScript(self::CONSOLE, ['workerman:server', 'reload']);
 
         self::assertSame(0, $code);
-        self::assertStringContainsString('can cancel this reload', (string) \preg_replace('/\s+/', ' ', $output));
+        self::assertStringContainsString('serve no static file', (string) \preg_replace('/\s+/', ' ', $output));
 
         \mkdir($this->dir . '/public');
         [, $output] = $this->runScript(self::CONSOLE, ['workerman:server', 'reload']);
 
-        self::assertStringNotContainsString('cancel', $output);
+        self::assertStringNotContainsString('serve no static file', (string) \preg_replace('/\s+/', ' ', $output));
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function rootLosses(): iterable
+    {
+        yield 'the directory is deleted' => [false];
+        yield 'the release of a symlink is deleted' => [true];
+    }
+
+    /**
+     * @see https://github.com/crazy-goat/workerman-bundle/issues/1243
+     */
+    #[DataProvider('rootLosses')]
+    public function testAWorkerStartsAndReloadsWithoutItsStaticRoot(bool $symlink): void
+    {
+        $root = $this->dir . '/public';
+        $release = $symlink ? $this->dir . '/release1' : $root;
+        \mkdir($release);
+        \file_put_contents($release . '/file.txt', 'one');
+        if ($symlink) {
+            \symlink($release, $root);
+        }
+        $this->env['WMB_START_STATIC'] = $root;
+        $this->env['WMB_START_LITERAL'] = '1';
+        $this->writeRelease('v1');
+        $this->startDaemon();
+        $master = (int) \file_get_contents($this->dir . '/workerman.pid');
+        self::assertSame([200, 'one'], $this->get('/file.txt'));
+
+        \unlink($release . '/file.txt');
+        \rmdir($release);
+        self::assertSame([404, 404], [$this->get('/file.txt')[0], $this->get('/file.txt')[0]]);
+
+        $worker = (int) $this->request();
+        \posix_kill($worker, \SIGKILL);
+        self::assertTrue(Wait::until(fn(): bool => !\in_array($this->request(), [null, (string) $worker], true), 10), $this->log());
+        self::assertSame([404, 'application v1'], $this->get('/file.txt'));
+
+        $this->writeRelease('v2');
+        $this->reloadAndWait($master);
+        self::assertSame([404, 'application v2'], $this->get('/file.txt'));
+
+        $next = $symlink ? $this->dir . '/release2' : $root;
+        \mkdir($next);
+        \file_put_contents($next . '/file.txt', 'two');
+        if ($symlink) {
+            \unlink($root);
+            \symlink($next, $root);
+        }
+
+        self::assertSame([200, 'two'], $this->get('/file.txt'));
+        $log = $this->log() . \file_get_contents($this->dir . '/stdout.log');
+        self::assertStringNotContainsString('exited with status', $log);
+        self::assertSame(3, \substr_count($this->log(), 'of the static files middleware does not exist'), $this->log());
+        self::assertSame(1, \substr_count($this->log(), 'of the static files middleware exists again'), $this->log());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function lazyVariants(): iterable
+    {
+        yield 'not lazy' => [''];
+        yield 'lazy interface proxy' => ['interface'];
+        yield 'lazy: true' => ['native'];
+    }
+
+    /**
+     * @see https://github.com/crazy-goat/workerman-bundle/issues/1243
+     */
+    #[DataProvider('lazyVariants')]
+    public function testAWrongStaticRootFromAnEnvVarStopsTheStartAndKeepsTheRunningServer(string $lazy): void
+    {
+        if ($lazy === 'native' && (\PHP_VERSION_ID < 80400 || \version_compare((string) InstalledVersions::getVersion('symfony/dependency-injection'), '7.3', '<'))) {
+            self::markTestSkipped('A lazy final class needs PHP 8.4 and Symfony 7.3.');
+        }
+        $this->env['WMB_START_LAZY'] = $lazy;
+        \mkdir($this->dir . '/public');
+        $this->env['WMB_START_REUSE_PORT'] = '1';
+        $this->env['WMB_START_STATIC'] = '/does/not/exist';
+
+        [$code, $output, $errors] = $this->runScript(self::CONSOLE, ['workerman:server', 'start', '-d']);
+
+        self::assertSame(1, $code, $output . $errors);
+        self::assertStringContainsString('Root directory does not exist', (string) \preg_replace('/\s+/', ' ', $output . $errors));
+        $this->assertNoServerProcess();
+
+        $this->env['WMB_START_STATIC'] = $this->dir . '/public';
+        $this->startDaemon();
+        $master = \file_get_contents($this->dir . '/workerman.pid');
+        $this->env['WMB_START_STATIC'] = '/does/not/exist';
+
+        $commands = [['restart', '-d']];
+        if (\PHP_OS_FAMILY === 'Linux') {
+            $commands[] = ['restart', '-d', '--zero-downtime'];
+        }
+        foreach ($commands as $command) {
+            [$code, $output, $errors] = $this->runScript(self::CONSOLE, ['workerman:server', ...$command]);
+
+            self::assertSame(1, $code, $output . $errors);
+            self::assertStringContainsString('Root directory does not exist', (string) \preg_replace('/\s+/', ' ', $output . $errors));
+            self::assertSame($master, \file_get_contents($this->dir . '/workerman.pid'));
+            self::assertNotNull($this->request());
+        }
     }
 
     /**
@@ -444,6 +551,22 @@ final class ServerCommandsE2ETest extends TestCase
             return !\str_contains(\implode("\n", $processes), ':' . $this->port);
         }, 10), 'A worker process still runs');
         self::assertFileDoesNotExist($this->dir . '/workerman.pid');
+    }
+
+    /**
+     * @return array{int, string}
+     */
+    private function get(string $path): array
+    {
+        $context = \stream_context_create(['http' => ['timeout' => 5, 'ignore_errors' => true]]);
+        $body = (string) \file_get_contents('http://127.0.0.1:' . $this->port . $path, false, $context);
+
+        return [(int) \substr($http_response_header[0] ?? '', 9, 3), $body];
+    }
+
+    private function writeRelease(string $release): void
+    {
+        \file_put_contents($this->dir . '/release.php', "<?php function wmb_release(): string { return '{$release}'; }");
     }
 
     private function request(): ?string
