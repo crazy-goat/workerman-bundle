@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-28
+
 ### Fixed
 
 - `file_monitor` with `inotify` now watches a `source_dir` again after its parent directory, or a higher one, is deleted and created again. Before, changes in it did not reload the workers (#1390)
