@@ -19,11 +19,17 @@ final readonly class TestPlan
      */
     public function shard(int $shard, int $shards): array
     {
-        return array_values(array_filter(
-            $this->chunks(),
-            static fn(int $index): bool => $index % $shards === $shard - 1,
-            \ARRAY_FILTER_USE_KEY,
-        ));
+        $seconds = array_fill(1, max(1, $shards), 0);
+        $chosen = [];
+        foreach ($this->chunks() as $chunk) {
+            $target = (int) array_search(min($seconds), $seconds, true);
+            $seconds[$target] += max(1, $chunk->seconds);
+            if ($target === $shard) {
+                $chosen[] = $chunk;
+            }
+        }
+
+        return $chosen;
     }
 
     /**

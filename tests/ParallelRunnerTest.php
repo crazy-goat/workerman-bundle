@@ -84,6 +84,17 @@ final class ParallelRunnerTest extends TestCase
         self::assertSame($all, $sharded);
     }
 
+    public function testTheShardsHaveAboutTheSameWork(): void
+    {
+        $plan = new TestPlan(__DIR__, false);
+        $seconds = array_map(
+            static fn(int $shard): int => array_sum(array_map(static fn(Chunk $chunk): int => $chunk->seconds, $plan->shard($shard, 3))),
+            [1, 2, 3],
+        );
+
+        self::assertLessThan(0.05 * max($seconds), max($seconds) - min($seconds));
+    }
+
     #[DataProvider('slowTests')]
     public function testASlowTestDeclaresAllItsTestMethodsItself(string $line): void
     {

@@ -329,8 +329,8 @@ to `master`, on a weekly schedule (Monday 05:23 UTC), and on demand via `workflo
   **coverage** job merges the coverage of the PHP 8.2 / Symfony 6.4 legs and enforces the
   line-coverage threshold (80%, defined in `composer.json` -> `coverage:check`). One more leg installs the lowest Workerman version that
   `composer.json` allows. Only four legs run the end-to-end tests (PHPUnit group `e2e`): PHP 8.2 /
-  Symfony 6.4, the lowest Workerman leg, PHP 8.4 / Symfony 7.4 and PHP 8.5 / Symfony 8.1. The first
-  leg also measures the coverage and is split over two runners (`--shard`). The other legs run `composer test:no-e2e`. The scheduled run and a manual run use all tests in
+  Symfony 6.4, the lowest Workerman leg, PHP 8.4 / Symfony 7.4 and PHP 8.5 / Symfony 8.1. Each of these
+  legs is split over two runners (`--shard`), and the first one, which measures the coverage, over three. The other legs run `composer test:no-e2e`. The scheduled run and a manual run use all tests in
   every leg. Give each new `*E2ETest` class the attribute `#[Group('e2e')]`. A test that fails when
   the CPU is busy gets `#[Group('alone')]` on its method: it runs after all other tests, without parallel tests
 - **tests-root-permissions**: the root-only `ConfigLoader` and `SslContext` permission tests under `sudo`
