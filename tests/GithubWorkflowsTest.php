@@ -273,6 +273,41 @@ final class GithubWorkflowsTest extends TestCase
         $this->assertStringContainsString('--prefer-lowest workerman/workerman', $content);
     }
 
+    public function testSelectedLegsRunTheEndToEndTests(): void
+    {
+        $content = $this->jobContent('tests');
+        preg_match_all(
+            "/- php-version: '([^']+)'\n            symfony-version: '([^']+)'\n(?:            workerman: (lowest)\n)?            e2e: true\n/",
+            $content,
+            $legs,
+            \PREG_SET_ORDER,
+        );
+
+        $this->assertSame(
+            ['8.2 6.4.*', '8.2 6.4.* lowest', '8.4 7.4.*', '8.5 8.1.*'],
+            array_map(static fn(array $leg): string => implode(' ', \array_slice($leg, 1)), $legs),
+        );
+        $all = "matrix.e2e || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'";
+        $this->assertStringContainsString("- name: Run tests with coverage\n        if: {$all}\n", $content);
+        $this->assertStringContainsString("- name: Run tests without the end-to-end tests\n        if: \${{ !({$all}) }}\n", $content);
+        $this->assertStringContainsString("run: composer test:no-e2e\n", $content);
+    }
+
+    public function testEveryEndToEndTestIsInTheGroupThatSomeLegsSkip(): void
+    {
+        $missing = [];
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(__DIR__, \FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            self::assertInstanceOf(\SplFileInfo::class, $file);
+            if (str_ends_with($file->getFilename(), 'E2ETest.php')
+                && preg_match("/^#\[Group\('e2e'\)\]$/m", (string) file_get_contents($file->getPathname())) !== 1) {
+                $missing[] = $file->getFilename();
+            }
+        }
+
+        self::assertSame([], $missing, "Add #[Group('e2e')] to these classes.");
+    }
+
     public function testScheduledRunFailureOpensAnIssue(): void
     {
         $this->assertMatchesRegularExpression(

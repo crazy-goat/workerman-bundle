@@ -6,9 +6,11 @@ namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use PHPUnit\Framework\Attributes\CoversNothing;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 #[CoversNothing]
+#[Group('e2e')]
 final class CompressionMiddlewareE2ETest extends TestCase
 {
     use RequiresLiveServer;

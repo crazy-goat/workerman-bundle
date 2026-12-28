@@ -136,7 +136,6 @@ final class PipelinedResponseE2ETest extends TestCase
             }
         }
 
-        fwrite(STDERR, "responses $responses rest " . strlen($buffer) . " eof " . (int) feof($client));
         self::assertTrue(feof($client), 'The server did not close the connection');
         self::assertSame('', $buffer, 'The last response is cut');
         self::assertGreaterThan(0, $responses);

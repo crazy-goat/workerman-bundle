@@ -77,14 +77,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Legs without `e2e` skip the PHPUnit group `e2e` on pull requests and pushes.
+        # The scheduled run and a manual run use all tests in every leg.
         include:
           - php-version: '8.2'
             symfony-version: '6.4.*'
+            e2e: true
 
           # The lowest Workerman version that composer.json allows.
           - php-version: '8.2'
             symfony-version: '6.4.*'
             workerman: lowest
+            e2e: true
 
           - php-version: '8.3'
             symfony-version: '6.4.*'
@@ -95,6 +99,7 @@ jobs:
             symfony-version: '6.4.*'
           - php-version: '8.4'
             symfony-version: '7.4.*'
+            e2e: true
           - php-version: '8.4'
             symfony-version: '8.1.*'
 
@@ -104,6 +109,7 @@ jobs:
             symfony-version: '7.4.*'
           - php-version: '8.5'
             symfony-version: '8.1.*'
+            e2e: true
 
     steps:
       - name: Checkout
@@ -142,7 +148,14 @@ jobs:
           echo "composer.json: $constraint, installed: $installed"
           [ "$installed" = "v${constraint#^}" ]
 
+      - name: Run tests without the end-to-end tests
+        if: ${{ !(matrix.e2e || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        env:
+          WORKERMAN_REQUIRE_LIVE_SERVER: '1'
+        run: composer test:no-e2e
+
       - name: Run tests with coverage
+        if: matrix.e2e || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
           WORKERMAN_REQUIRE_LIVE_SERVER: '1'
         run: composer test:coverage

@@ -1,0 +1,167 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CrazyGoat\WorkermanBundle\Test\Parallel;
+
+use CrazyGoat\WorkermanBundle\Test\App\DaemonOwner;
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
+
+final class ParallelRun
+{
+    public const DEFAULT_WORKERS = 8;
+
+    private const FIRST_PORT = 21000;
+
+    private readonly string $base;
+
+    /** @var array<int, Job> */
+    private array $running = [];
+
+    /** @var list<Job> */
+    private array $finished = [];
+
+    public function __construct(
+        private readonly string $projectDir,
+        private readonly int $workers,
+        private readonly bool $withoutE2e,
+        private readonly bool $coverage,
+    ) {
+        $this->base = $projectDir . '/var/parallel';
+    }
+
+    public function run(): int
+    {
+        $start = hrtime(true);
+        $queue = (new TestPlan($this->projectDir . '/tests', $this->withoutE2e))->chunks();
+        $this->prepare();
+        printf("%d chunks, %d workers, ready after %.1f s\n", \count($queue), $this->workers, (hrtime(true) - $start) / 1e9);
+
+        try {
+            $this->work($queue);
+        } finally {
+            foreach ($this->running as $job) {
+                $job->kill();
+            }
+            $this->daemons('stop');
+        }
+
+        return (new RunReport($this->projectDir, $this->finished))->finish(
+            $this->coverage ? $this->slots() : [],
+            (hrtime(true) - $start) / 1e9,
+        );
+    }
+
+    /**
+     * @param list<Chunk> $queue
+     */
+    private function work(array $queue): void
+    {
+        $next = 0;
+        do {
+            foreach (array_keys($this->slots()) as $slot) {
+                if (isset($this->running[$slot]) && $this->running[$slot]->isFinished()) {
+                    $job = $this->running[$slot];
+                    unset($this->running[$slot]);
+                    $this->finished[] = $job;
+                    $job->report();
+                }
+                if (!isset($this->running[$slot]) && isset($queue[$next])) {
+                    $this->running[$slot] = new Job($next, $queue[$next], $this->slots()[$slot], $this->environment($slot), $this->coverage);
+                    ++$next;
+                }
+            }
+            usleep(20_000);
+        } while ($this->running !== [] || isset($queue[$next]));
+    }
+
+    private function prepare(): void
+    {
+        $this->shell(sprintf('rm -rf %s', escapeshellarg($this->base)));
+        $commands = [];
+        foreach ($this->slots() as $directory) {
+            mkdir($directory . '/var', 0700, true);
+            $commands[] = sprintf(
+                'tar -C %s --exclude=./var --exclude=./.phpunit.cache -cf - . | tar -C %s -xf -',
+                escapeshellarg($this->projectDir),
+                escapeshellarg($directory),
+            );
+        }
+        $this->all($commands);
+        $this->daemons('start -d');
+        $this->all(array_map(
+            fn(int $slot): string => $this->inSlot($slot, 'php bin/wait-for-test-ports.php'),
+            array_keys($this->slots()),
+        ));
+    }
+
+    private function daemons(string $command): void
+    {
+        $this->all(array_map(
+            fn(int $slot): string => $this->inSlot($slot, 'php tests/App/index.php ' . $command . ' > var/daemon.log 2>&1'),
+            array_keys($this->slots()),
+        ), $command !== 'stop');
+    }
+
+    private function inSlot(int $slot, string $command): string
+    {
+        $variables = '';
+        foreach ($this->environment($slot) as $name => $value) {
+            $variables .= $name . '=' . escapeshellarg($value) . ' ';
+        }
+
+        return sprintf('cd %s && env %s %s', escapeshellarg($this->slots()[$slot]), $variables, $command);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function environment(int $slot): array
+    {
+        $port = self::FIRST_PORT + 10 * $slot;
+        $environment = [
+            TestPorts::ENV_HTTP => (string) $port,
+            TestPorts::ENV_SECOND => (string) ($port + 1),
+            TestPorts::ENV_THIRD => (string) ($port + 2),
+            DaemonOwner::ENV => (string) getmypid(),
+        ];
+        if ($this->coverage) {
+            $environment['WMB_SUBPROCESS_COVERAGE_DIR'] = $this->slots()[$slot] . '/var/coverage-subprocess';
+        }
+
+        return $environment;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function slots(): array
+    {
+        return array_map(fn(int $slot): string => $this->base . '/' . $slot, range(0, $this->workers - 1));
+    }
+
+    /**
+     * @param list<string> $commands
+     */
+    private function all(array $commands, bool $mustSucceed = true): void
+    {
+        $processes = [];
+        foreach ($commands as $command) {
+            $process = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => STDOUT, 2 => STDERR], $pipes);
+            if ($process === false) {
+                throw new \RuntimeException('Cannot run: ' . $command);
+            }
+            $processes[$command] = $process;
+        }
+        foreach ($processes as $command => $process) {
+            if (proc_close($process) !== 0 && $mustSucceed) {
+                throw new \RuntimeException('Failed: ' . $command);
+            }
+        }
+    }
+
+    private function shell(string $command): void
+    {
+        $this->all([$command]);
+    }
+}

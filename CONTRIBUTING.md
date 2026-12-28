@@ -323,7 +323,10 @@ to `master`, on a weekly schedule (Monday 05:23 UTC), and on demand via `workflo
 - **tests**: PHPUnit across the supported PHP (8.2-8.5) and Symfony (6.4-8.1) matrix; the
   PHP 8.2 / Symfony 6.4 leg also enforces the line-coverage threshold (80%, defined in
   `composer.json` -> `coverage:check`). One more leg installs the lowest Workerman version that
-  `composer.json` allows
+  `composer.json` allows. Only four legs run the end-to-end tests (PHPUnit group `e2e`): PHP 8.2 /
+  Symfony 6.4, the lowest Workerman leg, PHP 8.4 / Symfony 7.4 and PHP 8.5 / Symfony 8.1. The
+  other legs run `composer test:no-e2e`. The scheduled run and a manual run use all tests in
+  every leg. Give each new `*E2ETest` class the attribute `#[Group('e2e')]`
 - **tests-root-permissions**: the root-only `ConfigLoader` and `SslContext` permission tests under `sudo`
 - **phar-e2e**: builds a PHAR of the application in `e2e/` and boots it
 - **docker**: builds the Docker test image with an existing GID and runs
