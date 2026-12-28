@@ -288,18 +288,18 @@ final class GithubWorkflowsTest extends TestCase
         }
 
         $this->assertSame([
-            '8.2 6.4.*' => ['1/2', '2/2'],
-            '8.2 6.4.* lowest' => [''],
-            '8.4 7.4.*' => [''],
-            '8.5 8.1.*' => [''],
+            '8.2 6.4.*' => ['1/3', '2/3', '3/3'],
+            '8.2 6.4.* lowest' => ['1/2', '2/2'],
+            '8.4 7.4.*' => ['1/2', '2/2'],
+            '8.5 8.1.*' => ['1/2', '2/2'],
         ], $shards);
         $all = "matrix.e2e || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'";
         $this->assertStringContainsString("- name: Run tests without the end-to-end tests\n        if: \${{ !({$all}) }}\n", $content);
         $this->assertStringContainsString("run: composer test:no-e2e\n", $content);
         $this->assertStringContainsString("- name: Run tests\n        if: ({$all}) && !matrix.coverage\n", $content);
         $this->assertStringContainsString("- name: Run tests with coverage\n        if: matrix.coverage\n", $content);
-        $this->assertSame(2, substr_count($content, "/2\n            coverage: true\n"));
-        $this->assertSame(2, substr_count($content, "            coverage: true\n"));
+        $this->assertSame(3, substr_count($content, "/3\n            coverage: true\n"));
+        $this->assertSame(3, substr_count($content, "            coverage: true\n"));
         $this->assertSame(3, substr_count($content, "WORKERMAN_REQUIRE_LIVE_SERVER: '1'"));
     }
 

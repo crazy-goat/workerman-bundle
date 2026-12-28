@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
-- CI runs each leg with end-to-end tests on one runner, and only the coverage leg on two. Tests with the group `alone` run after all others, without parallel tests (#1398)
+- CI splits each leg with end-to-end tests over two runners, and the coverage leg over three, so each test job ends in 5 minutes. Tests with the group `alone` run after all others, without parallel tests (#1398) (#1400)
 
 ## [0.43.0] - 2026-12-28
 
