@@ -17,6 +17,18 @@ final readonly class TestPlan
     /**
      * @return list<Chunk>
      */
+    public function shard(int $shard, int $shards): array
+    {
+        return array_values(array_filter(
+            $this->chunks(),
+            static fn(int $index): bool => $index % $shards === $shard - 1,
+            \ARRAY_FILTER_USE_KEY,
+        ));
+    }
+
+    /**
+     * @return list<Chunk>
+     */
     public function chunks(): array
     {
         $slow = $this->slowTests();

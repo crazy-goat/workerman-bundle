@@ -326,11 +326,11 @@ to `master`, on a weekly schedule (Monday 05:23 UTC), and on demand via `workflo
 - **lint**: runs only `bin/lint.sh`. The scheduled run catches advisories published after a
   merge (`composer audit`) and dependency drift in the unpinned Symfony ranges
 - **tests**: PHPUnit across the supported PHP (8.2-8.5) and Symfony (6.4-8.1) matrix; the
-  PHP 8.2 / Symfony 6.4 leg also enforces the line-coverage threshold (80%, defined in
-  `composer.json` -> `coverage:check`). One more leg installs the lowest Workerman version that
+  **coverage** job merges the coverage of the PHP 8.2 / Symfony 6.4 legs and enforces the
+  line-coverage threshold (80%, defined in `composer.json` -> `coverage:check`). One more leg installs the lowest Workerman version that
   `composer.json` allows. Only four legs run the end-to-end tests (PHPUnit group `e2e`): PHP 8.2 /
-  Symfony 6.4, the lowest Workerman leg, PHP 8.4 / Symfony 7.4 and PHP 8.5 / Symfony 8.1. The
-  other legs run `composer test:no-e2e`. The scheduled run and a manual run use all tests in
+  Symfony 6.4, the lowest Workerman leg, PHP 8.4 / Symfony 7.4 and PHP 8.5 / Symfony 8.1. Each of these
+  legs is split over two or three runners (`--shard`). The other legs run `composer test:no-e2e`. The scheduled run and a manual run use all tests in
   every leg. Give each new `*E2ETest` class the attribute `#[Group('e2e')]`
 - **tests-root-permissions**: the root-only `ConfigLoader` and `SslContext` permission tests under `sudo`
 - **phar-e2e**: builds a PHAR of the application in `e2e/` and boots it

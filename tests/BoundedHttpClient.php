@@ -10,7 +10,7 @@ use GuzzleHttp\HandlerStack;
 
 final class BoundedHttpClient
 {
-    public const OPTIONS = ['http_errors' => false, 'connect_timeout' => 0.2, 'timeout' => 1];
+    public const OPTIONS = ['http_errors' => false, 'connect_timeout' => 0.2, 'timeout' => 10];
 
     /**
      * @param array<string, mixed> $options

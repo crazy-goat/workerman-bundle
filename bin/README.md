@@ -48,7 +48,7 @@ never passes. Used by `composer coverage:check`.
 
 Runs the PHPUnit suite in parallel. `composer test`, `composer test:no-e2e` and
 `composer test:coverage` use it. Usage:
-`php bin/test-parallel.php [--workers=N] [--without-e2e] [--coverage]`.
+`php bin/test-parallel.php [--workers=N] [--shard=1/2] [--without-e2e] [--coverage]`.
 
 - It makes one copy of the checkout per worker in `var/parallel/`. Each copy has its own ports,
   `var/` directory and test daemon.
@@ -57,7 +57,9 @@ Runs the PHPUnit suite in parallel. `composer test`, `composer test:no-e2e` and
   splits a file of more than 40 seconds by test method.
 - The run fails if a chunk fails, or if the number of tests is not the number that PHPUnit lists.
 - `var/test-times.json` holds the time of each test class after a run. Use it to update the list.
-- `--coverage` merges the coverage of all copies into `var/coverage.xml`.
+- `--coverage` merges the coverage of all copies into `var/coverage.xml` and `var/coverage.cov`.
+- `--shard=1/2` runs the first of two halves of the tests. CI uses it to share a leg between runners.
+- `--merge-coverage=<dir>` merges `<dir>/*/coverage.cov` of the shards into `var/coverage.xml`.
 
 The default is 8 workers. Set `WMB_TEST_WORKERS` to change it.
 

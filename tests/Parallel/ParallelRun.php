@@ -30,6 +30,8 @@ final class ParallelRun
         private readonly int $workers,
         private readonly bool $withoutE2e,
         private readonly bool $coverage,
+        private readonly int $shard = 1,
+        private readonly int $shards = 1,
     ) {
         $this->base = $projectDir . '/var/parallel';
     }
@@ -37,7 +39,7 @@ final class ParallelRun
     public function run(): int
     {
         $start = hrtime(true);
-        $queue = (new TestPlan($this->projectDir . '/tests', $this->withoutE2e))->chunks();
+        $queue = (new TestPlan($this->projectDir . '/tests', $this->withoutE2e))->shard($this->shard, $this->shards);
         $this->prepare();
         printf("%d chunks, %d workers, ready after %.1f s\n", \count($queue), $this->workers, (hrtime(true) - $start) / 1e9);
 
@@ -48,6 +50,7 @@ final class ParallelRun
                 $job->kill();
             }
             $this->daemons('stop');
+            $this->removeTemporaryDirectories();
         }
 
         return (new RunReport($this->projectDir, $this->finished))->finish(
@@ -82,8 +85,10 @@ final class ParallelRun
     private function prepare(): void
     {
         $this->shell(sprintf('rm -rf %s', escapeshellarg($this->base)));
+        $this->removeTemporaryDirectories();
         $commands = [];
-        foreach ($this->slots() as $directory) {
+        foreach ($this->slots() as $slot => $directory) {
+            mkdir($this->temporaryDirectory($slot), 0700);
             mkdir($directory . '/var', 0700, true);
             $commands[] = sprintf(
                 'tar -C %s --exclude=./var --exclude=./.phpunit.cache -cf - . | tar -C %s -xf -',
@@ -103,6 +108,19 @@ final class ParallelRun
             fn(int $slot): string => $this->inSlot($slot, 'php bin/wait-for-test-ports.php'),
             array_keys($this->slots()),
         ));
+    }
+
+    private function temporaryDirectory(int $slot): string
+    {
+        return sprintf('%s/wmbp-%08x-%d', rtrim((string) realpath(sys_get_temp_dir()), '/'), crc32($this->projectDir), $slot);
+    }
+
+    private function removeTemporaryDirectories(): void
+    {
+        $this->shell('rm -rf ' . implode(' ', array_map(
+            fn(int $slot): string => escapeshellarg($this->temporaryDirectory($slot)),
+            array_keys($this->slots()),
+        )));
     }
 
     private function daemons(string $command): void
@@ -134,6 +152,7 @@ final class ParallelRun
             TestPorts::ENV_SECOND => (string) ($port + 1),
             TestPorts::ENV_THIRD => (string) ($port + 2),
             DaemonOwner::ENV => (string) getmypid(),
+            'TMPDIR' => $this->temporaryDirectory($slot),
         ];
         if ($this->coverage) {
             $environment['WMB_SUBPROCESS_COVERAGE_DIR'] = $this->slots()[$slot] . '/var/coverage-subprocess';

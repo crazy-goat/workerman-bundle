@@ -7,6 +7,7 @@ namespace CrazyGoat\WorkermanBundle\Test\Parallel;
 use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Data\ProcessedCodeCoverageData;
 use SebastianBergmann\CodeCoverage\Report\Clover;
+use SebastianBergmann\CodeCoverage\Report\PHP;
 
 final readonly class CoverageMerge
 {
@@ -18,6 +19,34 @@ final readonly class CoverageMerge
      * @param array<int, string> $directories
      */
     public function merge(array $directories): void
+    {
+        $total = $this->total($directories);
+        (new PHP())->process($total, $this->projectDir . '/var/coverage.cov');
+        (new Clover())->process($total, $this->projectDir . '/var/coverage.xml');
+    }
+
+    public function mergeParts(string $directory): void
+    {
+        $total = null;
+        $files = glob($directory . '/*/coverage.cov') ?: [];
+        foreach ($files as $file) {
+            $coverage = $this->load($file);
+            if (!$coverage instanceof CodeCoverage) {
+                throw new \RuntimeException('Cannot read ' . $file);
+            }
+            !$total instanceof \SebastianBergmann\CodeCoverage\CodeCoverage ? $total = $coverage : $total->getData(true)->merge($coverage->getData(true));
+        }
+        if (!$total instanceof \SebastianBergmann\CodeCoverage\CodeCoverage) {
+            throw new \RuntimeException('No coverage file in ' . $directory);
+        }
+        (new Clover())->process($total, $this->projectDir . '/var/coverage.xml');
+        printf("Merged %d parts into var/coverage.xml\n", \count($files));
+    }
+
+    /**
+     * @param array<int, string> $directories
+     */
+    private function total(array $directories): CodeCoverage
     {
         $total = null;
         $count = 0;
@@ -46,8 +75,9 @@ final readonly class CoverageMerge
             $filter->excludeFile($file);
         }
         $filter->includeDirectory($this->projectDir . '/src');
-        (new Clover())->process($total, $this->projectDir . '/var/coverage.xml');
         printf("Merged %d coverage files into var/coverage.xml\n", $count);
+
+        return $total;
     }
 
     private function load(string $file): mixed

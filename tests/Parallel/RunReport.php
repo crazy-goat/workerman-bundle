@@ -56,12 +56,22 @@ final readonly class RunReport
             escapeshellarg($this->projectDir),
             escapeshellarg(\PHP_BINARY),
         ), $lines);
-        $files = array_fill_keys(array_merge([], ...array_map(static fn(Job $job): array => $job->chunk->files, $this->jobs)), true);
+        $wanted = [];
+        foreach ($this->jobs as $job) {
+            foreach ($job->chunk->files as $file) {
+                foreach ($job->chunk->methods ?: ['*'] as $method) {
+                    $wanted[$file . '::' . $method] = true;
+                }
+            }
+        }
 
-        return \count(array_filter($lines, static function (string $line) use ($files): bool {
-            preg_match('/^ - CrazyGoat\\\\WorkermanBundle\\\\Test\\\\([\w\\\\]+)::/', $line, $match);
+        return \count(array_filter($lines, static function (string $line) use ($wanted): bool {
+            if (preg_match('/^ - CrazyGoat\\\\WorkermanBundle\\\\Test\\\\([\w\\\\]+)::(\w+)/', $line, $match) !== 1) {
+                return false;
+            }
+            $file = 'tests/' . str_replace('\\', '/', $match[1]) . '.php::';
 
-            return isset($match[1], $files['tests/' . str_replace('\\', '/', $match[1]) . '.php']);
+            return isset($wanted[$file . '*']) || isset($wanted[$file . $match[2]]);
         }));
     }
 }

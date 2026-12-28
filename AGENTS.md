@@ -118,8 +118,8 @@ described in `docs/workflow.md`. Both files are gitignored.
 ## Pull requests and CI
 
 `.github/workflows/tests.yaml` runs `changes` and `docs` always. `lint` and the test jobs run
-for code changes: `tests` (PHP 8.2 to 8.5 against Symfony 6.4 to 8.1; the PHP 8.2 / Symfony 6.4
-leg enforces the coverage floor), `tests-root-permissions` (root-only `ConfigLoader` and
+for code changes: `tests` (PHP 8.2 to 8.5 against Symfony 6.4 to 8.1; the `coverage` job merges the
+PHP 8.2 / Symfony 6.4 legs and enforces the coverage floor), `tests-root-permissions` (root-only `ConfigLoader` and
 `SslContext` tests under `sudo`; it fails if they skip) and an advisory `benchmark`. One more `tests` leg uses the lowest
 Workerman version that `composer.json` allows. Only the four legs with `e2e: true` run the PHPUnit group `e2e`; the other legs run
 `composer test:no-e2e`. The weekly run and a manual run use all tests in every leg. The `phar-e2e` job (`PHAR E2E`) builds and boots a PHAR. The `docker` job

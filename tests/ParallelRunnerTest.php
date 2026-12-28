@@ -58,6 +58,32 @@ final class ParallelRunnerTest extends TestCase
         self::assertSame($expected, $methods);
     }
 
+    public function testTheShardsHoldEveryChunkOnce(): void
+    {
+        $plan = new TestPlan(__DIR__, false);
+        $label = static fn(Chunk $chunk): string => $chunk->label();
+        $all = array_map($label, $plan->chunks());
+        $sharded = array_map($label, [...$plan->shard(1, 3), ...$plan->shard(2, 3), ...$plan->shard(3, 3)]);
+
+        sort($all);
+        sort($sharded);
+        self::assertSame($all, $sharded);
+    }
+
+    #[DataProvider('slowTests')]
+    public function testASlowTestDeclaresAllItsTestMethodsItself(string $line): void
+    {
+        $file = explode(' ', $line)[1];
+        $class = __NAMESPACE__ . '\\' . str_replace('/', '\\', substr($file, 0, -4));
+        self::assertTrue(class_exists($class));
+        $methods = array_values(array_filter(get_class_methods($class), static fn(string $name): bool => str_starts_with($name, 'test')));
+        $declared = $this->methods('tests/' . $file);
+
+        sort($methods);
+        sort($declared);
+        self::assertSame($declared, $methods);
+    }
+
     public function testThePlanStartsWithTheSlowestChunk(): void
     {
         $seconds = array_map(static fn(Chunk $chunk): int => $chunk->seconds, (new TestPlan(__DIR__, false))->chunks());
