@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Fixtures;
 
+use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
 use CrazyGoat\WorkermanBundle\WorkermanBundle;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
@@ -68,7 +69,11 @@ final class StartFailureKernel extends Kernel
         }
         $middlewares = getenv('WMB_START_NO_MIDDLEWARE') ? [] : [StartFailureMiddleware::class];
         if (getenv('WMB_START_STATIC') !== false) {
-            $container->services()->set(StaticFilesMiddleware::class)->args(['%env(WMB_START_STATIC)%']);
+            $static = $container->services()->set(StaticFilesMiddleware::class)->args([getenv('WMB_START_LITERAL') ? getenv('WMB_START_STATIC') : '%env(WMB_START_STATIC)%']);
+            $lazy = (string) getenv('WMB_START_LAZY');
+            if ($lazy !== '') {
+                $static->lazy($lazy === 'interface' ? MiddlewareInterface::class : true);
+            }
             array_unshift($middlewares, StaticFilesMiddleware::class);
         }
         $container->extension('workerman', [

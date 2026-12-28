@@ -468,6 +468,7 @@ final readonly class ServerWorker
             if (!$service instanceof MiddlewareInterface) {
                 throw new InvalidMiddlewareException(sprintf('Service "%s" must implement "%s"', $middleware, MiddlewareInterface::class));
             }
+            MiddlewareCheck::initialize($service);
 
             return $service;
         }, $serverConfig['middlewares'] ?? []);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use Composer\InstalledVersions;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -392,6 +393,8 @@ final class ServerCommandsE2ETest extends TestCase
             \symlink($release, $root);
         }
         $this->env['WMB_START_STATIC'] = $root;
+        $this->env['WMB_START_LITERAL'] = '1';
+        $this->writeRelease('v1');
         $this->startDaemon();
         $master = (int) \file_get_contents($this->dir . '/workerman.pid');
         self::assertSame([200, 'one'], $this->get('/file.txt'));
@@ -403,10 +406,11 @@ final class ServerCommandsE2ETest extends TestCase
         $worker = (int) $this->request();
         \posix_kill($worker, \SIGKILL);
         self::assertTrue(Wait::until(fn(): bool => !\in_array($this->request(), [null, (string) $worker], true), 10), $this->log());
-        self::assertSame(404, $this->get('/file.txt')[0]);
+        self::assertSame([404, 'application v1'], $this->get('/file.txt'));
 
+        $this->writeRelease('v2');
         $this->reloadAndWait($master);
-        self::assertSame(404, $this->get('/file.txt')[0]);
+        self::assertSame([404, 'application v2'], $this->get('/file.txt'));
 
         $next = $symlink ? $this->dir . '/release2' : $root;
         \mkdir($next);
@@ -424,10 +428,25 @@ final class ServerCommandsE2ETest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string}>
+     */
+    public static function lazyVariants(): iterable
+    {
+        yield 'not lazy' => [''];
+        yield 'lazy interface proxy' => ['interface'];
+        yield 'lazy: true' => ['native'];
+    }
+
+    /**
      * @see https://github.com/crazy-goat/workerman-bundle/issues/1243
      */
-    public function testAWrongStaticRootFromAnEnvVarStopsTheStartAndKeepsTheRunningServer(): void
+    #[DataProvider('lazyVariants')]
+    public function testAWrongStaticRootFromAnEnvVarStopsTheStartAndKeepsTheRunningServer(string $lazy): void
     {
+        if ($lazy === 'native' && (\PHP_VERSION_ID < 80400 || \version_compare((string) InstalledVersions::getVersion('symfony/dependency-injection'), '7.3', '<'))) {
+            self::markTestSkipped('A lazy final class needs PHP 8.4 and Symfony 7.3.');
+        }
+        $this->env['WMB_START_LAZY'] = $lazy;
         \mkdir($this->dir . '/public');
         $this->env['WMB_START_REUSE_PORT'] = '1';
         $this->env['WMB_START_STATIC'] = '/does/not/exist';
@@ -543,6 +562,11 @@ final class ServerCommandsE2ETest extends TestCase
         $body = (string) \file_get_contents('http://127.0.0.1:' . $this->port . $path, false, $context);
 
         return [(int) \substr($http_response_header[0] ?? '', 9, 3), $body];
+    }
+
+    private function writeRelease(string $release): void
+    {
+        \file_put_contents($this->dir . '/release.php', "<?php function wmb_release(): string { return '{$release}'; }");
     }
 
     private function request(): ?string

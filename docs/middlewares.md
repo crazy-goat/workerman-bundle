@@ -174,7 +174,7 @@ The constructor has four arguments:
 The server does a check of the root directory before it starts.
 It does this check for this middleware and for the `root_dir` of a server with `serve_files`.
 
-- If a directory is empty or `/`, `start` and `restart` show one error message and stop with a non-zero exit code.
+- If a directory is empty or `/`, or leads to `/`, `start` and `restart` show one error message and stop with a non-zero exit code.
 - If a directory is missing, `start` and `restart` show one error message and stop with a non-zero exit code.
 - A path with an `%env()%` value and a middleware from a factory get the same check. The server creates each middleware of the `middlewares` list before the workers start.
 - The server does not do the check for a `phar://` path.
@@ -187,12 +187,19 @@ The server keeps running when a root directory disappears after the start.
 - A static file request then goes to the next layer. Your application gives the 404 answer, and dynamic routes work as before.
 - Each worker writes one line to the log file when the directory is missing. It writes one more line when the directory is back.
 - When the directory is back, the worker serves the files again. A restart is not necessary.
-- If the root is a symbolic link, the worker reads the link again when the old target directory is gone. While the old target exists, the worker serves it until a reload.
+- The server trusts the configured path. If you replace a root directory with a symbolic link while the server runs, the worker follows the link on the next request.
+- If the root was a symbolic link when the worker resolved it, the worker keeps the target directory. It reads the link again when that directory is gone, or after a reload.
+- A root that leads to `/` is not used.
+- A directory that appears and disappears often gives at most two log lines per worker in 60 seconds. A later request logs the last state.
 - If you changed the path in the configuration, restart the server.
 
 `restart --zero-downtime` keeps the old server when a root directory is missing.
 
-A middleware with `lazy: true`, or a middleware that another class creates during a request, is not in the check at start.
+The server also does the check for a lazy middleware of the `middlewares` list.
+It creates the real object at start and in each worker, so `lazy` has no effect for these middlewares.
+A class that is `final` needs `lazy: CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface` before PHP 8.4 or Symfony 7.3.
+
+The check does not reach a lazy middleware inside another object, for example behind a decorator. It also does not reach a middleware that your code creates during a request.
 
 ### Pre-compressed static files
 

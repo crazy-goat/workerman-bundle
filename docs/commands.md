@@ -193,7 +193,6 @@ A `stop` in this short moment reports that no server runs, and exits with code 1
 ### stop, restart and reload
 
 `reload` only sends a signal. `reload` shows a warning when a static files root is missing. The new workers start without it.
-Then it writes the reason to `log_file`.
 `bin/console` prints a warning when a root of the current configuration is missing.
 
 `stop`, `restart` and `reload` send a signal to the master process.

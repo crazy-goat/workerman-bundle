@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Exception\StaticFileMiddlewareException;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Middleware\RootDirectory;
 use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
@@ -24,8 +25,11 @@ final class RootDirectoryTest extends TestCase
 
     private bool $daemonize = false;
 
+    private int $now = 1000;
+
     protected function setUp(): void
     {
+        RootDirectory::useClock(fn(): int => $this->now);
         $this->dir = sys_get_temp_dir() . '/wmb1243-' . bin2hex(random_bytes(4));
         mkdir($this->dir, 0700);
         $this->logFile = Worker::$logFile;
@@ -39,6 +43,7 @@ final class RootDirectoryTest extends TestCase
     protected function tearDown(): void
     {
         RootDirectory::allowMissing(false);
+        RootDirectory::useClock(null);
         Worker::$logFile = $this->logFile;
         Worker::$daemonize = $this->daemonize;
         exec('rm -rf ' . escapeshellarg($this->dir));
@@ -55,12 +60,91 @@ final class RootDirectoryTest extends TestCase
         self::assertSame(['one', 'one'], $this->getTwice($middleware));
 
         exec('rm -rf ' . escapeshellarg($this->dir . '/public'));
+        $this->now += 60;
 
         self::assertSame(['next', 'next'], $this->getTwice($middleware));
 
         $log = (string) file_get_contents($this->dir . '/workerman.log');
         self::assertSame(2, substr_count($log, 'does not exist'), $log);
         self::assertSame(1, substr_count($log, 'middleware exists again'), $log);
+    }
+
+    public function testAFlappingRootWritesABoundedNumberOfLinesAndLogsTheLastState(): void
+    {
+        $middleware = new StaticFilesMiddleware($this->dir . '/public');
+
+        for ($flip = 0; $flip < 50; ++$flip) {
+            if ($flip % 2 === 0) {
+                $this->createRoot('public', 'one');
+                self::assertSame('one', $this->get($middleware, '/file.txt'));
+            } else {
+                exec('rm -rf ' . escapeshellarg($this->dir . '/public'));
+                self::assertSame('next', $this->get($middleware, '/file.txt'));
+            }
+        }
+        $this->createRoot('public', 'one');
+        $this->get($middleware, '/file.txt');
+
+        self::assertSame(['does not exist', 'exists again'], $this->loggedStates());
+
+        $this->now += 59;
+        $this->get($middleware, '/file.txt');
+        self::assertCount(2, $this->loggedStates());
+
+        exec('rm -rf ' . escapeshellarg($this->dir . '/public'));
+        $this->now += 1;
+        $this->get($middleware, '/file.txt');
+        self::assertSame(['does not exist', 'exists again', 'does not exist'], $this->loggedStates());
+    }
+
+    public function testTheLastStateIsLoggedAfterTheWindow(): void
+    {
+        $middleware = new StaticFilesMiddleware($this->dir . '/public');
+        $this->createRoot('public', 'one');
+        $this->get($middleware, '/file.txt');
+        exec('rm -rf ' . escapeshellarg($this->dir . '/public'));
+        $this->get($middleware, '/file.txt');
+        self::assertCount(2, $this->loggedStates());
+
+        $this->now += 60;
+        $this->get($middleware, '/file.txt');
+
+        self::assertSame(['does not exist', 'exists again', 'does not exist'], $this->loggedStates());
+    }
+
+    public function testAFileThatWasMissingBeforeTheRootWasLostIsFoundAfterItReturns(): void
+    {
+        $this->createRoot('public', 'one');
+        $middleware = new StaticFilesMiddleware($this->dir . '/public');
+        self::assertSame('next', $this->get($middleware, '/new.txt'));
+
+        exec('rm -rf ' . escapeshellarg($this->dir . '/public'));
+        self::assertSame(['next'], [$this->get($middleware, '/new.txt')]);
+        $this->createRoot('public', 'one');
+        file_put_contents($this->dir . '/public/new.txt', 'new');
+
+        self::assertSame('new', $this->get($middleware, '/new.txt'));
+    }
+
+    public function testARootThatIsASymlinkToTheFilesystemRootIsRefusedByTheConstructor(): void
+    {
+        RootDirectory::allowMissing(false);
+        symlink('/', $this->dir . '/public');
+
+        $this->expectException(StaticFileMiddlewareException::class);
+        $this->expectExceptionMessage('resolves to "/"');
+
+        new StaticFilesMiddleware($this->dir . '/public');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function loggedStates(): array
+    {
+        preg_match_all('/middleware (does not exist|exists again)/', (string) file_get_contents($this->dir . '/workerman.log'), $matches);
+
+        return $matches[1];
     }
 
     /**
@@ -103,7 +187,8 @@ final class RootDirectoryTest extends TestCase
         $this->createRoot('release', 'two');
         symlink($this->dir . '/release', $this->dir . '/public');
 
-        self::assertSame('two', $this->get($middleware, '/file.txt'));
+        file_put_contents($this->dir . '/release/other.txt', 'other');
+        self::assertSame('other', $this->get($middleware, '/other.txt'));
     }
 
     public function testARootThatBecomesASymlinkToTheFilesystemRootServesNothing(): void
@@ -112,6 +197,7 @@ final class RootDirectoryTest extends TestCase
         symlink('/', $this->dir . '/public');
 
         self::assertSame('next', $this->get($middleware, '/etc/hosts'));
+        self::assertSame(['does not exist'], $this->loggedStates());
     }
 
     private function createRoot(string $name, string $content): void

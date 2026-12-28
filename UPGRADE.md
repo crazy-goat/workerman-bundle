@@ -41,6 +41,13 @@ A missing directory still stops `start` and `restart`.
 If a deploy removes the directory for a short time, you get the new code at once.
 The static files return when the directory is back.
 
+`MasterWorker::configureStaticRoots()` was removed. The master does not use the roots any more.
+
+A static files root that is a symbolic link to `/` now stops `start`.
+
+The server now creates a lazy middleware of the `middlewares` list at start and in each worker.
+An error in its constructor now stops the start, not the first request.
+
 ---
 
 ## Upgrading to 0.40

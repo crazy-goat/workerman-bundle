@@ -919,6 +919,20 @@ final class RunnerTest extends TestCase
         $this->checkStaticRootsOnStart($config);
     }
 
+    public function testStaticRootThatLeadsToTheFilesystemRootStopsTheStart(): void
+    {
+        $link = sys_get_temp_dir() . '/wmb1243-slash-' . bin2hex(random_bytes(4));
+        symlink('/', $link);
+
+        try {
+            $this->expectException(InvalidStaticRootException::class);
+
+            $this->checkStaticRootsOnStart(['servers' => [['serve_files' => true, 'root_dir' => $link]]]);
+        } finally {
+            unlink($link);
+        }
+    }
+
     public function testPharModeChecksARootOutsideOfTheArchive(): void
     {
         $this->expectException(InvalidStaticRootException::class);
