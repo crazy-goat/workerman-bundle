@@ -37,7 +37,7 @@ final class CoverageCiGateTest extends TestCase
             substr_count($workflow, 'run: composer coverage:check'),
             'The coverage gate must be invoked exactly once (single designated matrix leg)',
         );
-        self::assertStringContainsString('test "$(find var/coverage-parts -name coverage.cov | wc -l)" -eq 3', $workflow);
+        self::assertStringContainsString('test "$(find var/coverage-parts -name coverage.cov | wc -l)" -eq 2', $workflow);
         self::assertStringContainsString('php bin/test-parallel.php --merge-coverage=var/coverage-parts', $workflow);
         self::assertMatchesRegularExpression('/^    needs: \[[^\]]*\btests, coverage\b/m', $workflow, 'ci-ok must require the coverage job');
     }

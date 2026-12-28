@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Internal
+
+- CI runs each leg with end-to-end tests on one runner, and only the coverage leg on two. Tests with the group `alone` run after all others, without parallel tests (#1398)
+
 ## [0.43.0] - 2026-12-28
 
 ### Internal

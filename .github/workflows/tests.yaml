@@ -70,7 +70,7 @@ jobs:
         run: bin/lint.sh
 
   tests:
-    name: Tests (${{ matrix.php-version }}, ${{ matrix.symfony-version }}${{ matrix.workerman && ', lowest Workerman' || '' }}${{ matrix.shard && format(', all tests {0}', matrix.shard) || '' }})
+    name: Tests (${{ matrix.php-version }}, ${{ matrix.symfony-version }}${{ matrix.workerman && ', lowest Workerman' || '' }}${{ matrix.shard && format(', all tests {0}', matrix.shard) || matrix.e2e && ', all tests' || '' }})
     runs-on: ubuntu-latest
     needs: [changes, lint]
     if: needs.changes.outputs.code == 'true'
@@ -80,22 +80,17 @@ jobs:
       matrix:
         # Legs without `e2e` skip the PHPUnit group `e2e` on pull requests and pushes.
         # The scheduled run and a manual run use all tests in every leg.
-        # `shard` splits the tests of a leg over several runners.
+        # `shard` splits the coverage leg over two runners: it needs the most time.
         include:
           - php-version: '8.2'
             symfony-version: '6.4.*'
             e2e: true
-            shard: 1/3
+            shard: 1/2
             coverage: true
           - php-version: '8.2'
             symfony-version: '6.4.*'
             e2e: true
-            shard: 2/3
-            coverage: true
-          - php-version: '8.2'
-            symfony-version: '6.4.*'
-            e2e: true
-            shard: 3/3
+            shard: 2/2
             coverage: true
 
           # The lowest Workerman version that composer.json allows.
@@ -103,17 +98,6 @@ jobs:
             symfony-version: '6.4.*'
             workerman: lowest
             e2e: true
-            shard: 1/3
-          - php-version: '8.2'
-            symfony-version: '6.4.*'
-            workerman: lowest
-            e2e: true
-            shard: 2/3
-          - php-version: '8.2'
-            symfony-version: '6.4.*'
-            workerman: lowest
-            e2e: true
-            shard: 3/3
 
           - php-version: '8.3'
             symfony-version: '6.4.*'
@@ -125,15 +109,6 @@ jobs:
           - php-version: '8.4'
             symfony-version: '7.4.*'
             e2e: true
-            shard: 1/3
-          - php-version: '8.4'
-            symfony-version: '7.4.*'
-            e2e: true
-            shard: 2/3
-          - php-version: '8.4'
-            symfony-version: '7.4.*'
-            e2e: true
-            shard: 3/3
           - php-version: '8.4'
             symfony-version: '8.1.*'
 
@@ -144,15 +119,6 @@ jobs:
           - php-version: '8.5'
             symfony-version: '8.1.*'
             e2e: true
-            shard: 1/3
-          - php-version: '8.5'
-            symfony-version: '8.1.*'
-            e2e: true
-            shard: 2/3
-          - php-version: '8.5'
-            symfony-version: '8.1.*'
-            e2e: true
-            shard: 3/3
 
     steps:
       - name: Checkout
@@ -256,7 +222,7 @@ jobs:
           set -euo pipefail
           mkdir -p var
           gh run download "$GITHUB_RUN_ID" --pattern 'coverage-part-*' --dir var/coverage-parts
-          test "$(find var/coverage-parts -name coverage.cov | wc -l)" -eq 3
+          test "$(find var/coverage-parts -name coverage.cov | wc -l)" -eq 2
           php bin/test-parallel.php --merge-coverage=var/coverage-parts
 
       - name: Check coverage threshold
