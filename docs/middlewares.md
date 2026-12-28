@@ -233,12 +233,12 @@ Read [Static files protection](security.md#static-files-protection) for the list
 3. If the path is not a file in the root directory, the middleware calls `$next`. The next layer can be your controller. A path outside of the root directory is never served.
 4. If the file is blocked (for example a dotfile or a `.php` file), the answer is 404. It is the same answer as for a file that does not exist.
 5. If the request headers say that the client has the newest file, the answer is 304 with no body.
-6. Otherwise the answer to `GET` is 200 with the file.
+6. Otherwise the answer to `GET` is 200 with the file, or 206 or 416 for a [`Range` request](#range-requests).
    The answer to `HEAD` is 200 with the same headers and the `Content-Length` of the file, but with no body.
 
 ### Headers of a static file
 
-A 200 answer has these headers:
+A 200 or 206 answer has these headers:
 
 | Header | Value |
 |--------|-------|
@@ -246,6 +246,7 @@ A 200 answer has these headers:
 | `ETag` | A quoted value made from the change time, the size and a keyed hash of the path of the file. |
 | `Cache-Control` | `public, max-age=3600, must-revalidate` |
 | `Vary` | `Accept-Encoding`, only when `$precompressed` is not empty. |
+| `Accept-Ranges` | `bytes`. See [Range requests](#range-requests). |
 | `Content-Encoding` | `br` or `gzip`, only for a pre-compressed file. |
 
 The client can keep the file for one hour.
@@ -271,9 +272,33 @@ With an empty secret, the hash has no key.
 A client cannot read the path from the `ETag`, but it can compute the hash of a guessed path and compare.
 A file with new content, but with the same size and the same change time, keeps its `ETag`.
 
-The middleware does not support `Range` or `If-Range`. It sends the whole file.
-So its answers have no `Accept-Ranges` header.
-A `BinaryFileResponse` of your application does support `Range`, also with [`x_sendfile`](configuration.md#x_sendfile).
+### Range requests
+
+A client can ask for a part of a file with the `Range` header.
+So it can continue a stopped download, or seek in a video.
+The answers to `GET` and `HEAD` have `Accept-Ranges: bytes`.
+
+The middleware supports one range: `bytes=0-3`, `bytes=4-` or `bytes=-4`.
+
+| Request | Answer to `GET` |
+|---------|-----------------|
+| One correct range | 206 with these bytes and `Content-Range`. |
+| A range that starts after the end of the file, or `bytes=-0` | 416 with `Content-Range: bytes */<size>`. |
+| A wrong value, another unit, or more than one range | 200 with the whole file. |
+
+An empty file has no bytes, so the answer to `bytes=-4` for it is 200 with the empty file. Another range gives 416.
+
+`If-Range` uses a strong comparison.
+The value must be equal to the `ETag` or to the `Last-Modified` value of the file.
+A tag with `W/` never matches.
+If the value does not match, the answer is 200 with the whole file.
+
+The server checks `If-None-Match` and `If-Modified-Since` first, so a 304 answer stays 304.
+`HEAD` ignores `Range`.
+
+With `$precompressed`, the range applies to the bytes of the file that the server sends, for example `app.js.br`.
+In this case `If-Range` works only with an `ETag`, not with a date.
+A compressed file and its plain file can have the same change time.
 
 The middleware remembers the result of the path lookup for a short time.
 The time is 60 seconds for a file and 5 seconds for a missing file.

@@ -206,7 +206,12 @@ The worker also needs descriptors for the listening socket, log files, database 
 Set `max_connections` below `ulimit -n` of the server process.
 The difference must hold all other descriptors that your application opens.
 
-The server does not compare the two values.
+At `start` and `restart`, the server writes a warning to `log_file` in these cases:
+
+- `max_connections` is equal to or higher than `ulimit -n`.
+- `max_connections` is 1024 or higher and Workerman uses `select()`.
+
+The server still starts. A warning is not a guarantee: `max_connections` can be below the limit and still too high for your application.
 When a worker has no free descriptor:
 
 - On Linux, new clients wait in the backlog, and the worker uses 100% of one CPU core.

@@ -23,6 +23,8 @@ final class TimeLimitsConfigurationTest extends TestCase
         yield 'ttl jitter' => [['reload_strategy' => ['ttl' => ['jitter' => -1]]]];
         yield 'idle_ttl seconds' => [['reload_strategy' => ['idle_ttl' => ['seconds' => 0]]]];
         yield 'max_execution_time' => [['servers' => [['name' => 'web', 'max_execution_time' => -1]]]];
+        yield 'hard_execution_time' => [['servers' => [['name' => 'web', 'hard_execution_time' => -1]]]];
+        yield 'hard limit not above the soft limit' => [['servers' => [['name' => 'web', 'max_execution_time' => 5, 'hard_execution_time' => 5]]]];
     }
 
     /**

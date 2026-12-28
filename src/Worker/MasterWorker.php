@@ -9,7 +9,9 @@ use CrazyGoat\WorkermanBundle\Handover\HandoverState;
 use CrazyGoat\WorkermanBundle\Handover\HandoverWorker;
 use CrazyGoat\WorkermanBundle\Handover\Predecessor;
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
+use CrazyGoat\WorkermanBundle\Metrics\MetricsEndpoint;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
+use CrazyGoat\WorkermanBundle\Util\SharedRecord;
 use Workerman\Events\EventInterface;
 use Workerman\Events\Select;
 use Workerman\Timer;
@@ -23,6 +25,18 @@ class MasterWorker extends Worker
 
     /** @internal */
     public ?bool $hardExit = null;
+
+    /** @internal */
+    public int $hardTimeLimit = 0;
+
+    /** @internal */
+    public ?RequestSlot $requestSlot = null;
+
+    /**
+     * @internal
+     * @var array<int, SharedRecord>
+     */
+    public array $metricsRecords = [];
 
     private static bool $gracefulSigterm = false;
 
@@ -104,6 +118,8 @@ class MasterWorker extends Worker
 
     public function run(): void
     {
+        HardTimeLimit::forgetInChild($this->requestSlot);
+        MetricsEndpoint::closeInChild($this);
         ProcessTerminator::terminateAfterShutdown($this->hardExit);
 
         parent::run();
@@ -607,6 +623,7 @@ class MasterWorker extends Worker
     protected static function saveMasterPid(): void
     {
         self::forgetStateOfTheOldServer();
+        HardTimeLimit::start(self::$workers, self::getAllWorkerPids(...), self::log(...));
 
         if (Handover::isSuccessor()) {
             self::announceAsSuccessor();
@@ -642,6 +659,18 @@ class MasterWorker extends Worker
         }
 
         self::handoverState()->writeTo($pidFile);
+    }
+
+    protected static function forkOneWorkerForLinux(Worker $worker): void
+    {
+        HardTimeLimit::fork(
+            $worker,
+            static function () use ($worker): void {
+                parent::forkOneWorkerForLinux($worker);
+            },
+            self::getAllWorkerPids(...),
+            self::$pidFile,
+        );
     }
 
     private static function forgetStateOfTheOldServer(): void

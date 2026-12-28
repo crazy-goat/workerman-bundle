@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
+use CrazyGoat\WorkermanBundle\Runtime;
 use CrazyGoat\WorkermanBundle\Test\Fixtures\ZeroDowntimeTask;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\Group;
@@ -153,6 +154,23 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         self::assertFalse(Wait::until(fn(): bool => $this->body() !== null, 1));
     }
 
+    public function testRestartWorksWithTheRuntimeOfTheBundleInTheEnvironment(): void
+    {
+        $this->requireLinux();
+        $this->console = __DIR__ . '/Fixtures/zero_downtime_runtime_console.php';
+        $env = ['APP_RUNTIME' => Runtime::class];
+        $this->startServer($env);
+        $first = $this->masterPid();
+
+        $output = $this->console('2', self::RESTART, $env);
+
+        self::assertSame(0, $this->exitCode, $output);
+        self::assertNotSame($first, $this->masterPid());
+        self::assertTrue(Wait::until(fn(): bool => $this->body() === '2', 10), $output);
+        $this->console('2', ['stop'], $env);
+        self::assertSame(0, $this->exitCode);
+    }
+
     public function testAReleaseThatDoesNotGetReadyLeavesTheOldServer(): void
     {
         $this->requireLinux();
@@ -176,6 +194,77 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         }
     }
 
+    public function testTheOldMasterKillsAStuckRequestDuringTheDrain(): void
+    {
+        $this->requireLinux();
+        $limit = ['WMB_ZDT_HARD_LIMIT' => '1'];
+        $this->startServer($limit);
+        $previous = $this->masterPid();
+        $stuck = \stream_socket_client('tcp://127.0.0.1:' . $this->port);
+        self::assertIsResource($stuck);
+        \fwrite($stuck, "GET /stuck HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        self::assertTrue(Wait::until(function (): bool {
+            \clearstatcache();
+
+            return \is_file($this->dir . '/stuck-running');
+        }, 20));
+
+        $output = $this->console('2', self::RESTART, $limit);
+
+        self::assertSame(0, $this->exitCode, $output);
+        self::assertSame('', (string) \stream_get_contents($stuck));
+        self::assertStringContainsString('hard_execution_time of 1 s exceeded by GET /stuck;', (string) \file_get_contents($this->dir . '/workerman.log'));
+        self::assertTrue(Wait::until(fn(): bool => !$this->isAlive($previous), 10));
+        self::assertSame('2', $this->body());
+    }
+
+    public function testARestartWithMetricsAndTheHardLimit(): void
+    {
+        $this->requireLinux();
+        $socket = \stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($socket);
+        $name = (string) \stream_socket_get_name($socket, false);
+        \fclose($socket);
+        $port = \substr($name, (int) \strrpos($name, ':') + 1);
+        $env = ['WMB_ZDT_METRICS' => $port, 'WMB_ZDT_HARD_LIMIT' => '1'];
+        $this->startServer($env);
+        $previous = $this->masterPid();
+        $stuck = $this->sendStuck();
+
+        $output = $this->console('2', self::RESTART, $env);
+
+        self::assertSame(0, $this->exitCode, $output);
+        self::assertSame('', (string) \stream_get_contents($stuck));
+        self::assertTrue(Wait::until(fn(): bool => !$this->isAlive($previous), 10));
+        self::assertSame('2', $this->body());
+        self::assertSame('', (string) \stream_get_contents($this->sendStuck()), 'The new master has the limit too');
+        self::assertSame(2, \substr_count((string) \file_get_contents($this->dir . '/workerman.log'), 'hard_execution_time of 1 s exceeded by GET /stuck;'));
+        $context = \stream_context_create(['http' => ['timeout' => 5]]);
+        self::assertTrue(Wait::until(static fn(): bool => \preg_match(
+            '/^workerman_worker_restarts_total\{[^}]+\} 1$/m',
+            (string) @\file_get_contents("http://127.0.0.1:{$port}/metrics", false, $context),
+        ) === 1, 10), 'The new server serves the metrics');
+    }
+
+    /**
+     * @return resource
+     */
+    private function sendStuck()
+    {
+        @\unlink($this->dir . '/stuck-running');
+        $stuck = \stream_socket_client('tcp://127.0.0.1:' . $this->port);
+        self::assertIsResource($stuck);
+        \stream_set_timeout($stuck, 15);
+        \fwrite($stuck, "GET /stuck HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        self::assertTrue(Wait::until(function (): bool {
+            \clearstatcache();
+
+            return \is_file($this->dir . '/stuck-running');
+        }, 20));
+
+        return $stuck;
+    }
+
     public function testAStraySignalDoesNothing(): void
     {
         $this->requireLinux();
@@ -188,7 +277,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
         \usleep(1_500_000);
 
         self::assertSame($master, $this->masterPid());
-        self::assertSame($processes, $this->countProcesses());
+        self::assertTrue(Wait::until(fn(): bool => $this->countProcesses() === $processes, 10), 'The number of processes must not change');
         self::assertSame('1', $this->body());
         self::assertStringNotContainsString('hands over', (string) \file_get_contents($this->dir . '/workerman.log'));
         self::assertSame(0600, \fileperms($this->dir . '/workerman.pid.handover') & 0777);

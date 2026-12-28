@@ -6,10 +6,10 @@ namespace CrazyGoat\WorkermanBundle\Middleware;
 
 use CrazyGoat\WorkermanBundle\Exception\StaticFileMiddlewareException;
 use CrazyGoat\WorkermanBundle\Http\AcceptEncoding;
+use CrazyGoat\WorkermanBundle\Http\ByteRange;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\NotModifiedResponse;
-use CrazyGoat\WorkermanBundle\Http\Response\Strategy\StaticFileResponse;
 use CrazyGoat\WorkermanBundle\Util\PathHash;
 use Workerman\Protocols\Http\Response;
 
@@ -139,7 +139,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
                 return $this->headResponse($filePath, []);
             }
 
-            return (new StaticFileResponse())->withFile($filePath);
+            return (new Response())->withFile($filePath);
         }
 
         [$servePath, $serveMtime, $contentEncoding] = $this->resolveRepresentation($request, $filePath, $fileMtime);
@@ -165,7 +165,25 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             return $this->headResponse($servePath, $headers);
         }
 
-        $response = (new StaticFileResponse())->withFile($servePath);
+        return $this->fileResponse($request, $servePath, $headers);
+    }
+
+    /**
+     * @param array<string, string> $headers
+     */
+    private function fileResponse(Request $request, string $servePath, array $headers): Response
+    {
+        $size = (int) filesize($servePath);
+        $validators = isset($headers['Vary']) ? [$headers['ETag']] : [$headers['ETag'], $headers['Last-Modified']];
+        $range = ByteRange::of($request, $size, $validators);
+
+        if ($range instanceof \CrazyGoat\WorkermanBundle\Http\ByteRange && !$range->isSatisfiable()) {
+            $vary = isset($headers['Vary']) ? ['Vary' => $headers['Vary']] : [];
+
+            return new Response(416, ['Content-Range' => "bytes */{$size}", 'Accept-Ranges' => 'bytes'] + $vary);
+        }
+
+        $response = (new Response())->withFile($servePath, $range->offset ?? 0, $range->length ?? 0);
         foreach ($headers as $name => $value) {
             $response->header($name, $value);
         }
@@ -267,6 +285,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
 
         $mime = $headers['Content-Type'] ?? (new Response())->getMimeType(pathinfo($filePath, PATHINFO_EXTENSION));
         $headers['Content-Type'] = $mime;
+        $headers['Accept-Ranges'] = 'bytes';
         if ($mime === 'application/octet-stream') {
             $baseName = (string) preg_replace('/["\\\\\x00-\x1F\x7F]/', '', basename($filePath));
             $headers['Content-Disposition'] = 'attachment; filename="' . ($baseName !== '' ? $baseName : 'unknown') . '"';

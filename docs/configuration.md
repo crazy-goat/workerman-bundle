@@ -147,8 +147,10 @@ workerman:
 | `servers[].health_check` | string or null | `null` | A path such as `/_health`. `GET` and `HEAD` on it get 200, or 503 while the worker stops, without your app. See [health-check.md](health-check.md). |
 | `servers[].access_log.path` | string or null | `null` | The file of the [access log](access-log.md). `php://stdout` and `php://stderr` work in the foreground. `null` turns the log off. `access_log: /path` is the short form. |
 | `servers[].access_log.health_checks` | bool | `true` | Logs the requests that `health_check` answers. |
+| `servers[].request_id` | bool | `false` | Gives each request an ID in the `X-Request-Id` header, the access log and the Monolog records. See [request-id.md](request-id.md). |
 | `servers[].early_hints` | bool | `false` | Sends `103 Early Hints` when a controller calls `sendEarlyHints()`. Check your proxy first. See [http-server.md](http-server.md#early-hints-103). |
 | `servers[].max_execution_time` | int, seconds, minimum 0 | `0` | The longest time for one request. `0` means no limit. See [Max execution time](#max-execution-time). |
+| `servers[].hard_execution_time` | int, seconds, minimum 0 | `0` | The longest time for one request, checked by the master. `0` means no limit. See [Hard execution time](#hard-execution-time). |
 | `servers[].middlewares` | list of service IDs | `[]` | The middlewares of this server. The first one is the outermost. See [middlewares.md](middlewares.md). |
 
 `local_cert`, `local_pk` and `ssl_options` work only with `https://`.
@@ -223,6 +225,61 @@ PHP can act only when it has control.
 
 Do not use `pcntl_alarm()`, `SIGALRM` or `pcntl_async_signals()` in a request when this option is on. They replace or turn off the limit.
 Stop and reload act as without this option. A call that does not return to PHP is killed when [`stop_timeout`](#top-level-keys) ends.
+To end such a call without a stop, use [`hard_execution_time`](#hard-execution-time).
+
+## Hard execution time
+
+`max_execution_time` cannot stop a call that does not return to PHP. `servers[].hard_execution_time` can.
+The master process checks the workers, and it kills a worker whose request runs too long.
+It is off by default. When it is off, it costs nothing.
+
+```yaml
+workerman:
+  servers:
+    - name: web
+      listen: http://0.0.0.0:8080
+      max_execution_time: 30
+      hard_execution_time: 40
+```
+
+You can use it with or without `max_execution_time`.
+When both are set, `hard_execution_time` must be more than `max_execution_time`.
+Keep some seconds between them, so that the `503` of the soft limit is possible.
+
+The master looks at the workers about one time each second.
+So it kills a worker up to about 2 seconds after the limit, and never before the limit.
+It then does these steps:
+
+1. It writes one `[ERROR]` line to the Workerman log file. The line has the limit, the method, the path without the query string, the server and the process ID.
+2. It sends `SIGKILL` to the worker.
+3. It starts a new worker.
+
+Know these effects before you turn it on:
+
+- The client gets a closed connection and no `503`.
+- Nothing in the worker runs: no `finally` blocks, no destructors, no shutdown functions, no `kernel.terminate`, no access log line.
+  A database server ends the open transaction when the connection closes.
+- All other requests of this worker are lost.
+- A process that the request started, for example with `shell_exec()`, is not killed.
+  It can hold the connection of the client open until it ends.
+- The limit covers one request in an HTTP worker. It does not cover scheduler tasks, supervised processes or Messenger consumers.
+- The master uses the system clock for its one-second timer. After you set the clock back, the check waits for the same time.
+
+The limit counts only the time in the request handler:
+
+- Work that runs after the handler returns, for example a `Fiber` that continues later, is not watched.
+- When two requests run at the same time in fibers of one worker, they share one record.
+  The check can then miss a stuck request.
+  It never kills because of the sum of the times of two requests, because each new request starts the time again.
+
+Each HTTP worker writes the number, the method and the path of the running request to a small file.
+The file is in the directory of `pid_file`, and the server removes its name at once.
+So only that worker can write to it. The master reads the request from it, but never a process ID:
+it kills only a worker that it started itself.
+
+The cost for each request is two small writes to this file. We measured a few microseconds.
+The limit also needs a `pid_file` directory in which the master can create a file.
+If it cannot, the log shows a `[WARN]` line and the worker has no hard limit.
 
 ## warm
 
@@ -373,6 +430,15 @@ These keys help when the application runs on more than one host.
 | `scheduler.enabled` | bool | `true` | `false` starts no scheduler process. See [scheduler.md](scheduler.md#turn-the-scheduler-off-on-a-replica). |
 | `scheduler.lock_factory` | string or null | `null` | The service ID of a `LockFactory` for tasks with `lock: 'shared'`. See [scheduler.md](scheduler.md#shared-lock). |
 | `processes.enabled` | bool | `true` | `false` starts no supervised process. See [supervisor.md](supervisor.md#turn-the-processes-off-on-a-replica). |
+
+## metrics
+
+A Prometheus endpoint in a process of its own. See [Metrics](metrics.md), also for how to protect it.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `metrics.enabled` | bool | `false` | Serve `/metrics`. |
+| `metrics.listen` | string | `127.0.0.1:9100` | `host:port` of the endpoint. |
 
 ## x_sendfile
 

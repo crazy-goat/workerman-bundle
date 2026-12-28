@@ -122,6 +122,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         $response = $this->withoutBodyForHead($this->withoutContentForStatus(clone $response), $request);
         $response->withProtocolVersion($request->protocolVersion());
         DateHeader::addTo($response);
+        RequestId::addTo($response);
         if ($this->shouldCloseConnection($request)) {
             $response->header('Connection', 'close');
         }

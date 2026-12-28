@@ -49,6 +49,16 @@ final class MaxExecutionTimeE2ETest extends WorkerTimeTestCase
         \fclose($lock);
     }
 
+    public function testTheAnswerOfARequestThatTheLimitEndsHasTheRequestId(): void
+    {
+        $this->start(['max_execution_time' => 1, 'request_id' => true]);
+
+        $response = $this->exchange('/sleeping');
+
+        self::assertStringStartsWith('HTTP/1.1 503 ', $response, $this->log());
+        self::assertMatchesRegularExpression('/^X-Request-Id: [0-9a-f]{32}\r$/m', $response);
+    }
+
     public function testAShutdownThatHangsIsKilled(): void
     {
         $this->start(['max_execution_time' => 1]);

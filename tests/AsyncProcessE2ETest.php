@@ -60,7 +60,7 @@ final class AsyncProcessE2ETest extends TestCase
         $this->waitForEvents('tick', 20);
 
         $this->assertCount(1, $this->events('start'), $this->logs());
-        $this->assertSame('[Process]', $this->events('start')[0]['text']);
+        $this->assertStringStartsWith('[Process] ', $this->events('start')[0]['text']);
         $this->assertStringNotContainsString('finished unexpectedly', $this->workermanLog());
     }
 

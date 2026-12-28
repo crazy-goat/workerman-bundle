@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Fixtures;
 
+use CrazyGoat\WorkermanBundle\Http\RequestId;
+use CrazyGoat\WorkermanBundle\Integration\RequestIdLogProcessor;
 use CrazyGoat\WorkermanBundle\Middleware\StaticFilesMiddleware;
 use CrazyGoat\WorkermanBundle\Test\App\TestMiddleware;
 use CrazyGoat\WorkermanBundle\WorkermanBundle;
@@ -65,6 +67,19 @@ final class ProbeKernel extends Kernel
         return new BinaryFileResponse($this->runtimeDir . '/public/big.bin', headers: ['Content-Type' => 'application/octet-stream']);
     }
 
+    public function requestId(Request $request): Response
+    {
+        $record = (new RequestIdLogProcessor())(['extra' => []]);
+        assert(\is_array($record));
+
+        return new Response(json_encode([
+            'attribute' => $request->attributes->get(RequestId::ATTRIBUTE),
+            'header' => $request->headers->get('X-Request-Id'),
+            'server' => $request->server->get('HTTP_X_REQUEST_ID'),
+            'log' => $record['extra']['request_id'] ?? null,
+        ], JSON_THROW_ON_ERROR), headers: ['x-request-id' => 'from-the-app']);
+    }
+
     public function fail(): never
     {
         throw new \RuntimeException('failed');
@@ -74,6 +89,7 @@ final class ProbeKernel extends Kernel
     {
         $container->parameters()->set('env(WMB_PROBE_TRUSTED)', '');
         $container->parameters()->set('env(WMB_PROBE_ACCESS_LOG)', '');
+        $container->parameters()->set('env(WMB_PROBE_REQUEST_ID)', '0');
 
         $container->extension('framework', [
             'test' => true,
@@ -94,6 +110,7 @@ final class ProbeKernel extends Kernel
                 'listen' => '%env(WMB_PROBE_LISTEN)%',
                 'processes' => 1,
                 'health_check' => '/_health',
+                'request_id' => '%env(bool:WMB_PROBE_REQUEST_ID)%',
                 'access_log' => [
                     'path' => '%env(WMB_PROBE_ACCESS_LOG)%',
                     'health_checks' => '%env(bool:WMB_PROBE_LOG_HEALTH)%',
@@ -114,5 +131,6 @@ final class ProbeKernel extends Kernel
         $routes->add('stream', '/stream')->controller('kernel::stream');
         $routes->add('file', '/file')->controller('kernel::file');
         $routes->add('fail', '/fail')->controller('kernel::fail');
+        $routes->add('request_id', '/request-id')->controller('kernel::requestId');
     }
 }

@@ -8,6 +8,7 @@ use CrazyGoat\WorkermanBundle\DTO\RequestConverter;
 use CrazyGoat\WorkermanBundle\Http\ConnectionIntent;
 use CrazyGoat\WorkermanBundle\Http\EarlyHints;
 use CrazyGoat\WorkermanBundle\Http\Request;
+use CrazyGoat\WorkermanBundle\Http\RequestId;
 use CrazyGoat\WorkermanBundle\Http\Response\ResponseConverter;
 use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use Psr\Log\LoggerInterface;
@@ -49,6 +50,7 @@ final class SymfonyController
     public function __invoke(Request $request, TcpConnection $connection): Response
     {
         $this->symfonyRequest = RequestConverter::toSymfonyRequest($request);
+        RequestId::addToRequest($this->symfonyRequest);
 
         if ($this->trustedHosts !== []) {
             $host = $this->extractHostForCache($this->symfonyRequest);
@@ -81,6 +83,7 @@ final class SymfonyController
             $this->symfonyResponse = $this->handleWithEarlyHints($request, $connection, $this->symfonyRequest);
             $response = $this->xSendfile?->apply($this->symfonyResponse, $this->symfonyRequest) ?? $this->symfonyResponse;
             $response->prepare($this->symfonyRequest);
+            RequestId::addToSymfonyResponse($response);
 
             $shouldClose = ConnectionIntent::shouldClose($request);
 

@@ -5,7 +5,9 @@ Examples are a queue consumer or a loop that reads a stream.
 The bundle keeps this code alive.
 When it ends, the bundle starts it again.
 
-Each supervised process is a Workerman worker named `[Process]`.
+Each supervised process is a Workerman worker named `[Process] <name>`.
+`<name>` is the `name` of the process. Without a `name`, it is the service ID.
+`status` shows this name. Two processes with the same `name` also have the same worker name.
 The processes start with `workerman:server start`.
 The server needs at least one service with the `workerman.process` tag, or the supervisor does not start.
 

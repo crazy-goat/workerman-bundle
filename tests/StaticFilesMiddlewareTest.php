@@ -1792,7 +1792,7 @@ final class StaticFilesMiddlewareTest extends TestCase
         $this->assertEquals($getResponse->getHeader('ETag'), $response->getHeader('ETag'));
         $this->assertEquals($getResponse->getHeader('Last-Modified'), $response->getHeader('Last-Modified'));
         $this->assertEquals($getResponse->getHeader('Cache-Control'), $response->getHeader('Cache-Control'));
-        $this->assertNull($response->getHeader('Accept-Ranges'));
+        $this->assertSame('bytes', $response->getHeader('Accept-Ranges'));
 
         $wire = (string) $response;
         $this->assertSame(1, substr_count($wire, 'Content-Length:'), 'must emit exactly one Content-Length');

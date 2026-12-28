@@ -45,6 +45,7 @@ The fields, in order:
 4. The status.
 5. The bytes of the response body.
 6. The milliseconds from the start of the request until the response was given to the connection.
+7. The [request ID](request-id.md), only for a server with `request_id: true`.
 
 ### What is not in the line
 

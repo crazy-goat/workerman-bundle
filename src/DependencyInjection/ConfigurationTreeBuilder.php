@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\DependencyInjection;
 
 use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
+use CrazyGoat\WorkermanBundle\Metrics\MetricsEndpoint;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\LogFilePath;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
@@ -27,6 +28,7 @@ final readonly class ConfigurationTreeBuilder
         $this->configureWarmNode($children);
         $this->configureIntegrationsNode($children);
         $this->configureRestartNode($children);
+        $this->configureMetricsNode($children);
         $this->configureSchedulerNode($children);
         $this->configureProcessesNode($children);
         $this->configureServersNode($children);
@@ -249,6 +251,29 @@ final readonly class ConfigurationTreeBuilder
             ->end();
     }
 
+    private function configureMetricsNode(NodeBuilder $node): void
+    {
+        $node
+            ->arrayNode('metrics')
+                ->info('A Prometheus endpoint "/metrics" in a process of its own. It has no access control, so keep it on a local address. See docs/metrics.md.')
+                ->canBeEnabled()
+                ->children()
+                    ->scalarNode('listen')
+                        ->info('"host:port" of the endpoint.')
+                        ->defaultValue('127.0.0.1:9100')
+                        ->validate()
+                            ->ifTrue(static fn(mixed $value): bool => $value !== '' && (!\is_string($value) || !MetricsEndpoint::isAddress($value)))
+                            ->thenInvalid('Invalid "metrics.listen" %s. Use "host:port", for example "127.0.0.1:9100".')
+                            ->end()
+                        ->end()
+                    ->end()
+                ->validate()
+                    ->ifTrue(static fn(array $options): bool => $options['enabled'] === true && $options['listen'] === '')
+                    ->thenInvalid('The "metrics.listen" option must not be empty when "metrics.enabled" is true.')
+                    ->end()
+            ->end();
+    }
+
     private function configureRestartNode(NodeBuilder $node): void
     {
         $node
@@ -424,6 +449,11 @@ final readonly class ConfigurationTreeBuilder
                             ->min(0)
                             ->defaultValue(0)
                             ->end()
+                        ->integerNode('hard_execution_time')
+                            ->info('Max seconds for one request, checked by the master. A worker with a longer request gets SIGKILL, also when PHP cannot be interrupted. Must be more than max_execution_time when both are set. 0 (default) means no limit. See docs/configuration.md#hard-execution-time.')
+                            ->min(0)
+                            ->defaultValue(0)
+                            ->end()
                         ->booleanNode('early_hints')
                             ->info('Send 103 Early Hints when a controller calls sendEarlyHints(). HTTP/1.1 only. Check your proxy before you turn it on.')
                             ->defaultFalse()
@@ -457,6 +487,10 @@ final readonly class ConfigurationTreeBuilder
                                     ->end()
                                 ->end()
                             ->end()
+                        ->booleanNode('request_id')
+                            ->info('Give each request an ID. The response header X-Request-Id, the access log and the Monolog records have it. The X-Request-Id of a trusted proxy is kept. Default: false. See docs/request-id.md.')
+                            ->defaultFalse()
+                            ->end()
                         ->booleanNode('serve_files')
                             ->info('Deprecated boolean switch enabling the legacy static file serving path configured by root_dir. Configure a StaticFilesMiddleware service instead.')
                             ->defaultFalse()
@@ -484,6 +518,10 @@ final readonly class ConfigurationTreeBuilder
                                     ->end()
                                 ->end()
                             ->end()
+                        ->end()
+                    ->validate()
+                        ->ifTrue(static fn(array $server): bool => $server['hard_execution_time'] > 0 && $server['hard_execution_time'] <= $server['max_execution_time'])
+                        ->thenInvalid('"hard_execution_time" must be more than "max_execution_time" in the server %s.')
                         ->end()
                     ->end()
                 ->end();

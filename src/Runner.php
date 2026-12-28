@@ -14,11 +14,13 @@ use CrazyGoat\WorkermanBundle\Exception\InvalidStaticRootException;
 use CrazyGoat\WorkermanBundle\Handover\Handover;
 use CrazyGoat\WorkermanBundle\Http\XSendfile;
 use CrazyGoat\WorkermanBundle\Messenger\ConsumerConfig;
+use CrazyGoat\WorkermanBundle\Metrics\MetricsEndpoint;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Util\GrpcForkSupport;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Util\PidFilePath;
 use CrazyGoat\WorkermanBundle\Util\Wait;
+use CrazyGoat\WorkermanBundle\Worker\DescriptorLimit;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\FileMonitorWorker;
 use CrazyGoat\WorkermanBundle\Worker\IgnoredServerOptions;
@@ -114,6 +116,7 @@ readonly class Runner implements RunnerInterface
         $this->logUncheckedStaticRoots($config);
         $this->logIgnoredServerOptions($config);
         $this->logProxyProtocolWarnings($config);
+        $this->logDescriptorLimit($config);
         if ($this->wantsMiddlewareCheck()) {
             $this->assertMiddlewares($config);
         }
@@ -239,6 +242,16 @@ readonly class Runner implements RunnerInterface
             foreach (ProxyProtocol::startWarnings($server['proxy_protocol'] ?? null, $config['connection_timeout'] ?? null, $name) as $warning) {
                 $this->logStartupWarning($warning);
             }
+        }
+    }
+
+    /**
+     * @param mixed[] $config
+     */
+    private function logDescriptorLimit(#[\SensitiveParameter] array $config): void
+    {
+        if ($this->isStartOrRestart()) {
+            \array_map($this->logStartupWarning(...), DescriptorLimit::startWarnings($this->servers($config)));
         }
     }
 
@@ -685,6 +698,7 @@ readonly class Runner implements RunnerInterface
         assert(is_array($restartConfig));
         $this->prepareRestartBackoff($config, $processConfig, $consumers, $restartConfig, $runtimeDir);
         $maxRequestsOverride = $this->overrides?->maxRequests !== null ? $config['reload_strategy']['max_requests'] : null;
+        $metrics = MetricsEndpoint::fromConfig($config, $runtimeDir);
         foreach ($config['servers'] as $serverConfig) {
             new ServerWorker(
                 kernelFactory: $this->kernelFactory,
@@ -696,6 +710,7 @@ readonly class Runner implements RunnerInterface
                 restartConfig: $restartConfig,
                 runtimeDir: $runtimeDir,
                 maxRequestsOverride: $maxRequestsOverride,
+                metrics: $metrics,
             );
         }
 

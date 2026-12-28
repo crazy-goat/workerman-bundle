@@ -51,7 +51,7 @@ final readonly class SupervisorWorker
             $backoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig, $restartDelay, $maxRestartDelay);
             $stateKey = sprintf('process:%s::%s', $serviceId, $method);
             $worker = new MasterWorker();
-            $worker->name = self::PROCESS_TITLE;
+            $worker->name = sprintf('%s %s', self::PROCESS_TITLE, $taskName);
             $worker->user = $user ?? '';
             $worker->group = $group ?? '';
             $worker->count = $processes;
@@ -66,7 +66,7 @@ final readonly class SupervisorWorker
                     'Process',
                     $taskName,
                     static function () use ($worker, $kernelFactory, $taskName): array {
-                        $worker->log(sprintf('%s "%s" started', $worker->name, $taskName));
+                        $worker->log(sprintf('%s "%s" started', self::PROCESS_TITLE, $taskName));
                         $kernel = $kernelFactory->bootKernel();
                         $telemetry = TelemetryFlusher::fromContainer($kernel->getContainer());
                         $handler = $kernel->getContainer()->get('workerman.process_handler');

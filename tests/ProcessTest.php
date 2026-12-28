@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Runtime;
 use CrazyGoat\WorkermanBundle\Test\App\ProcessMarkerPaths;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
@@ -31,6 +32,22 @@ final class ProcessTest extends KernelTestCase
             (int) $content > time() - 10,
             'Process status timestamp is stale — supervisor may not be restarting it',
         );
+    }
+
+    public function testStatusShowsTheNameOfEachProcess(): void
+    {
+        $output = [];
+        exec(sprintf(
+            'APP_RUNTIME=%s %s %s status',
+            escapeshellarg(Runtime::class),
+            escapeshellarg(PHP_BINARY),
+            escapeshellarg(__DIR__ . '/App/index.php'),
+        ), $output, $exitCode);
+        $status = implode("\n", $output);
+
+        $this->assertSame(0, $exitCode, $status);
+        $this->assertMatchesRegularExpression('/^\d+\s.*\[Process\] Test process\s/m', $status);
+        $this->assertMatchesRegularExpression('/^\d+\s.*\[Process\] Test error process\s/m', $status);
     }
 
     public function testProcessStartEventIsDispatched(): void
