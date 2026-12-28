@@ -296,21 +296,7 @@ function testSchedulerWorkerHandler(): void
         fail('Fork failed for non-zero exit test');
     }
 
-    $foundNonZero = \CrazyGoat\WorkermanBundle\Util\Wait::until(
-        function () use ($readLogs): bool {
-            pcntl_signal_dispatch();
-            foreach ($readLogs() as $log) {
-                if (str_contains($log, 'exited with code 42')) {
-                    return true;
-                }
-            }
-
-            return false;
-        },
-        5,
-        initialDelayMs: 10,
-        maxDelayMs: 10,
-    );
+    $foundNonZero = waitForLogLine($readLogs, 0, 'exited with code 42');
     if (!$foundNonZero) {
         fail('Should have logged non-zero exit (expected "exited with code 42")');
     }
@@ -341,33 +327,15 @@ function testSchedulerWorkerHandler(): void
     );
     pcntl_signal_dispatch();
 
-    $newLogs = array_slice($readLogs(), $logCountBefore);
-    foreach ($newLogs as $log) {
-        if (str_contains($log, 'exited with code')) {
-            fail('Should not have logged any exit warning for zero exit code');
-        }
+    if (logLinesContain(array_slice($readLogs(), $logCountBefore), 'exited with code')) {
+        fail('Should not have logged any exit warning for zero exit code');
     }
 
     $logCountBefore = count($readLogs());
     $pid3 = forkSleepingChild();
     posix_kill($pid3, SIGTERM);
 
-    $foundKill = \CrazyGoat\WorkermanBundle\Util\Wait::until(
-        function () use ($readLogs, $logCountBefore): bool {
-            pcntl_signal_dispatch();
-            $newLogs = array_slice($readLogs(), $logCountBefore);
-            foreach ($newLogs as $log) {
-                if (str_contains($log, 'was killed by signal')) {
-                    return true;
-                }
-            }
-
-            return false;
-        },
-        5,
-        initialDelayMs: 10,
-        maxDelayMs: 10,
-    );
+    $foundKill = waitForLogLine($readLogs, $logCountBefore, 'was killed by signal');
     if (!$foundKill) {
         fail('Should have logged signal kill message (expected "was killed by signal")');
     }
@@ -379,6 +347,37 @@ function testSchedulerWorkerHandler(): void
 
     fwrite(STDOUT, "PASS\n");
     exit(0);
+}
+
+/**
+ * @param list<string> $lines
+ */
+function logLinesContain(array $lines, string $needle): bool
+{
+    foreach ($lines as $line) {
+        if (str_contains($line, $needle)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * @param \Closure(): list<string> $readLogs
+ */
+function waitForLogLine(\Closure $readLogs, int $skip, string $needle): bool
+{
+    return \CrazyGoat\WorkermanBundle\Util\Wait::until(
+        static function () use ($readLogs, $skip, $needle): bool {
+            pcntl_signal_dispatch();
+
+            return logLinesContain(array_slice($readLogs(), $skip), $needle);
+        },
+        5,
+        initialDelayMs: 10,
+        maxDelayMs: 10,
+    );
 }
 
 function requireAutoloader(): void

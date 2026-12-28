@@ -8,6 +8,14 @@ use Workerman\Worker;
 
 class PollingMonitorWatcher extends FileMonitorWatcher
 {
+    private const SWEEP_FINISHED = 0;
+
+    private const SWEEP_INTERRUPTED = 1;
+
+    private const SWEEP_RELOADED = 2;
+
+    private const SWEEP_OUT_OF_BUDGET = 3;
+
     private int $lastMTime;
 
     /**
@@ -72,57 +80,20 @@ class PollingMonitorWatcher extends FileMonitorWatcher
 
         for ($offset = 0; $offset < $dirCount; $offset++) {
             $dirIdx = $dirKeys[($this->sweepStart + $offset) % $dirCount];
-            $dir = $this->sourceDir[$dirIdx];
-            $iterator = $this->iterators[$dirIdx] ?? null;
-            try {
-                if ($iterator === null) {
-                    $this->sweptFiles[$dirIdx] = [];
-                    $iterator = $this->createRecursiveIterator(
-                        $dir,
-                        \FilesystemIterator::SKIP_DOTS | \FilesystemIterator::UNIX_PATHS,
-                        \RecursiveIteratorIterator::LEAVES_ONLY,
-                    );
-                    $iterator->rewind();
-                    $this->iterators[$dirIdx] = $iterator;
-                }
+            $outcome = $this->sweepDirectory($dirIdx, $filesProcessed);
 
-                while ($iterator->valid()) {
-                    $filesProcessed++;
-                    if ($filesProcessed > $this->maxFilesPerTick) {
-                        $this->sweepStart = ($this->sweepStart + $offset) % $dirCount;
+            if ($outcome === self::SWEEP_OUT_OF_BUDGET) {
+                $this->sweepStart = ($this->sweepStart + $offset) % $dirCount;
 
-                        return;
-                    }
+                return;
+            }
 
-                    /** @var \SplFileInfo $file */
-                    $file = $iterator->current();
+            if ($outcome === self::SWEEP_RELOADED) {
+                return;
+            }
 
-                    if ($this->checkPattern($file->getFilename())) {
-                        try {
-                            $mtime = $file->getMTime();
-                        } catch (\RuntimeException) {
-                            $iterator->next();
-
-                            continue;
-                        }
-                        if ($this->recordFile($dirIdx, $file->getPathname(), $mtime)) {
-                            $this->resetSweep();
-
-                            $this->reload();
-
-                            return;
-                        }
-                    }
-
-                    $iterator->next();
-                }
-            } catch (\UnexpectedValueException) {
-                clearstatcache(true, $dir);
-                if (is_dir($dir)) {
-                    unset($this->iterators[$dirIdx]);
-
-                    continue;
-                }
+            if ($outcome === self::SWEEP_INTERRUPTED) {
+                continue;
             }
 
             unset($this->iterators[$dirIdx]);
@@ -136,6 +107,68 @@ class PollingMonitorWatcher extends FileMonitorWatcher
         }
 
         $this->sweepStart = 0;
+    }
+
+    private function sweepDirectory(int $dirIdx, int &$filesProcessed): int
+    {
+        $dir = $this->sourceDir[$dirIdx];
+        $iterator = $this->iterators[$dirIdx] ?? null;
+        try {
+            if ($iterator === null) {
+                $this->sweptFiles[$dirIdx] = [];
+                $iterator = $this->createRecursiveIterator(
+                    $dir,
+                    \FilesystemIterator::SKIP_DOTS | \FilesystemIterator::UNIX_PATHS,
+                    \RecursiveIteratorIterator::LEAVES_ONLY,
+                );
+                $iterator->rewind();
+                $this->iterators[$dirIdx] = $iterator;
+            }
+
+            while ($iterator->valid()) {
+                $filesProcessed++;
+                if ($filesProcessed > $this->maxFilesPerTick) {
+                    return self::SWEEP_OUT_OF_BUDGET;
+                }
+
+                /** @var \SplFileInfo $file */
+                $file = $iterator->current();
+
+                if ($this->isChangedFile($dirIdx, $file)) {
+                    $this->resetSweep();
+
+                    $this->reload();
+
+                    return self::SWEEP_RELOADED;
+                }
+
+                $iterator->next();
+            }
+        } catch (\UnexpectedValueException) {
+            clearstatcache(true, $dir);
+            if (is_dir($dir)) {
+                unset($this->iterators[$dirIdx]);
+
+                return self::SWEEP_INTERRUPTED;
+            }
+        }
+
+        return self::SWEEP_FINISHED;
+    }
+
+    private function isChangedFile(int $dirIdx, \SplFileInfo $file): bool
+    {
+        if (!$this->checkPattern($file->getFilename())) {
+            return false;
+        }
+
+        try {
+            $mtime = $file->getMTime();
+        } catch (\RuntimeException) {
+            return false;
+        }
+
+        return $this->recordFile($dirIdx, $file->getPathname(), $mtime);
     }
 
     private function recordFile(int $dirIdx, string $path, int $mtime): bool

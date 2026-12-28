@@ -268,14 +268,14 @@ final class NoNarrativeCommentsFixer extends AbstractFixer implements Whitespace
     {
         $prevIndex = $tokens->getNonEmptySibling($index, -1);
         $nextIndex = $tokens->getNonEmptySibling($index, 1);
-        $prev = $prevIndex === null ? null : $this->tokenAt($tokens, $prevIndex);
-        $next = $nextIndex === null ? null : $this->tokenAt($tokens, $nextIndex);
+        $prev = $this->optionalTokenAt($tokens, $prevIndex);
+        $next = $this->optionalTokenAt($tokens, $nextIndex);
 
-        $prevWhitespace = $prev instanceof Token && $prev->isWhitespace() ? $prev->getContent() : null;
-        $nextWhitespace = $next instanceof Token && $next->isWhitespace() ? $next->getContent() : null;
+        $prevWhitespace = $this->whitespaceContent($prev);
+        $nextWhitespace = $this->whitespaceContent($next);
 
         $beforePrevIndex = $prevWhitespace !== null && $prevIndex !== null ? $tokens->getNonEmptySibling($prevIndex, -1) : $prevIndex;
-        $beforePrev = $beforePrevIndex === null ? null : $this->tokenAt($tokens, $beforePrevIndex);
+        $beforePrev = $this->optionalTokenAt($tokens, $beforePrevIndex);
         $beforePrevEndsLine = $beforePrev instanceof Token && str_ends_with($beforePrev->getContent(), "\n");
 
         $startsLine = ($prevWhitespace !== null && str_contains($prevWhitespace, "\n"))
@@ -299,11 +299,7 @@ final class NoNarrativeCommentsFixer extends AbstractFixer implements Whitespace
         }
 
         if ($nextWhitespace !== null && !str_contains($nextWhitespace, "\n") && $nextIndex !== null) {
-            $afterNextIndex = $tokens->getNonEmptySibling($nextIndex, 1);
-            $afterNext = $afterNextIndex === null ? null : $this->tokenAt($tokens, $afterNextIndex);
-            if ($prevWhitespace !== null || $this->joinsSafely($prev, $afterNext)) {
-                $tokens->clearAt($nextIndex);
-            }
+            $this->removeFollowingSpace($tokens, $nextIndex, $prev, $prevWhitespace);
 
             return;
         }
@@ -312,6 +308,30 @@ final class NoNarrativeCommentsFixer extends AbstractFixer implements Whitespace
             && !$this->joinsSafely($prev, $next)) {
             $tokens->offsetSet($index, new Token([\T_WHITESPACE, ' ']));
         }
+    }
+
+    /**
+     * @param \PhpCsFixer\Tokenizer\Tokens<\PhpCsFixer\Tokenizer\Token> $tokens
+     */
+    private function removeFollowingSpace(Tokens $tokens, int $nextIndex, ?Token $prev, ?string $prevWhitespace): void
+    {
+        $afterNext = $this->optionalTokenAt($tokens, $tokens->getNonEmptySibling($nextIndex, 1));
+        if ($prevWhitespace !== null || $this->joinsSafely($prev, $afterNext)) {
+            $tokens->clearAt($nextIndex);
+        }
+    }
+
+    /**
+     * @param \PhpCsFixer\Tokenizer\Tokens<\PhpCsFixer\Tokenizer\Token> $tokens
+     */
+    private function optionalTokenAt(Tokens $tokens, ?int $index): ?Token
+    {
+        return $index === null ? null : $this->tokenAt($tokens, $index);
+    }
+
+    private function whitespaceContent(?Token $token): ?string
+    {
+        return $token instanceof Token && $token->isWhitespace() ? $token->getContent() : null;
     }
 
     private function joinsSafely(?Token $left, ?Token $right): bool

@@ -84,6 +84,58 @@ function checkExceptionUsagePhpFiles(string $dir): array
 }
 
 /**
+ * @param array{int, string, int}|string $token
+ */
+function checkExceptionUsageIsTypeKeyword(array|string $token): bool
+{
+    if (!\is_array($token)) {
+        return false;
+    }
+
+    $id = $token[0];
+
+    return \in_array($id, [\T_INTERFACE, \T_CLASS, \T_TRAIT], true) || (\defined('T_ENUM') && $id === \T_ENUM);
+}
+
+/**
+ * @param list<array{int, string, int}|string> $tokens
+ */
+function checkExceptionUsageFollowsDoubleColon(array $tokens, int $index): bool
+{
+    for ($k = $index - 1; $k >= 0; --$k) {
+        if (\is_array($tokens[$k]) && \in_array($tokens[$k][0], [\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT], true)) {
+            continue;
+        }
+
+        return \is_array($tokens[$k]) && $tokens[$k][0] === \T_DOUBLE_COLON;
+    }
+
+    return false;
+}
+
+/**
+ * @param list<array{int, string, int}|string> $tokens
+ */
+function checkExceptionUsageNameAfter(array $tokens, int $index): ?string
+{
+    $count = \count($tokens);
+
+    for ($j = $index + 1; $j < $count; ++$j) {
+        if (!\is_array($tokens[$j])) {
+            return null;
+        }
+
+        if (\in_array($tokens[$j][0], [\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT], true)) {
+            continue;
+        }
+
+        return $tokens[$j][0] === \T_STRING ? $tokens[$j][1] : null;
+    }
+
+    return null;
+}
+
+/**
  * @return list<string>
  */
 function checkExceptionUsageDeclaredTypes(string $source): array
@@ -94,46 +146,39 @@ function checkExceptionUsageDeclaredTypes(string $source): array
     $count = \count($tokens);
 
     for ($i = 0; $i < $count; ++$i) {
-        if (!\is_array($tokens[$i])) {
+        if (!checkExceptionUsageIsTypeKeyword($tokens[$i]) || checkExceptionUsageFollowsDoubleColon($tokens, $i)) {
             continue;
         }
 
-        $id = $tokens[$i][0];
+        $name = checkExceptionUsageNameAfter($tokens, $i);
 
-        if (!\in_array($id, [\T_INTERFACE, \T_CLASS, \T_TRAIT], true) && (\defined('T_ENUM') === false || $id !== \T_ENUM)) {
-            continue;
-        }
-
-        for ($k = $i - 1; $k >= 0; --$k) {
-            if (\is_array($tokens[$k]) && \in_array($tokens[$k][0], [\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT], true)) {
-                continue;
-            }
-
-            if (\is_array($tokens[$k]) && $tokens[$k][0] === \T_DOUBLE_COLON) {
-                continue 2;
-            }
-
-            break;
-        }
-
-        for ($j = $i + 1; $j < $count; ++$j) {
-            if (!\is_array($tokens[$j])) {
-                break;
-            }
-
-            if (\in_array($tokens[$j][0], [\T_WHITESPACE, \T_COMMENT, \T_DOC_COMMENT], true)) {
-                continue;
-            }
-
-            if ($tokens[$j][0] === \T_STRING) {
-                $names[] = $tokens[$j][1];
-            }
-
-            break;
+        if ($name !== null) {
+            $names[] = $name;
         }
     }
 
     return $names;
+}
+
+/**
+ * @param list<string> $haystack
+ */
+function checkExceptionUsageIsReferenced(string $name, string $ownPath, array $haystack): bool
+{
+    $pattern = '/\b' . preg_quote($name, '/') . '\b/';
+
+    foreach ($haystack as $file) {
+        if ($file === $ownPath) {
+            continue;
+        }
+
+        $contents = @file_get_contents($file);
+        if ($contents !== false && preg_match($pattern, $contents) === 1) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /**
@@ -158,17 +203,7 @@ function checkExceptionUsageMain(array $options): void
     }
 
     $declared = [];
-    $dirIterator = new \RecursiveIteratorIterator(
-        new \RecursiveDirectoryIterator($exceptionDir, \RecursiveDirectoryIterator::SKIP_DOTS),
-        \RecursiveIteratorIterator::LEAVES_ONLY,
-    );
-
-    foreach ($dirIterator as $file) {
-        if (!$file->isFile() || $file->getExtension() !== 'php') {
-            continue;
-        }
-
-        $path = $file->getRealPath();
+    foreach (checkExceptionUsagePhpFiles($exceptionDir) as $path) {
         $source = (string) file_get_contents($path);
 
         foreach (checkExceptionUsageDeclaredTypes($source) as $name) {
@@ -184,29 +219,8 @@ function checkExceptionUsageMain(array $options): void
     $unused = [];
 
     foreach ($declared as $type) {
-        $name = $type['name'];
-        $ownPath = $type['path'];
-        $pattern = '/\b' . preg_quote($name, '/') . '\b/';
-
-        $referenced = false;
-        foreach ($haystack as $file) {
-            if ($file === $ownPath) {
-                continue;
-            }
-
-            $contents = @file_get_contents($file);
-            if ($contents === false) {
-                continue;
-            }
-
-            if (preg_match($pattern, $contents) === 1) {
-                $referenced = true;
-                break;
-            }
-        }
-
-        if (!$referenced) {
-            $unused[] = $name;
+        if (!checkExceptionUsageIsReferenced($type['name'], $type['path'], $haystack)) {
+            $unused[] = $type['name'];
         }
     }
 

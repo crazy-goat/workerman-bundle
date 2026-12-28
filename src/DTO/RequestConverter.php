@@ -370,16 +370,7 @@ final class RequestConverter
         }
 
         if (FileUploadValidator::isFileList($value)) {
-            $list = [];
-            foreach ($value as $index => $entry) {
-                $entryFieldName = $fieldName . '[' . $index . ']';
-                if (!is_array($entry)) {
-                    throw FileUploadValidator::expectedArrayError($entryFieldName, $entry);
-                }
-                $list[$index] = self::processFileEntry($entryFieldName, $entry);
-            }
-
-            return $list;
+            return self::processFileList($fieldName, $value);
         }
 
         if (FileUploadValidator::isSingleFileEntry($value)) {
@@ -388,29 +379,50 @@ final class RequestConverter
 
         $nested = [];
         foreach ($value as $subKey => $subValue) {
-            $nestedFieldName = $fieldName . '[' . $subKey . ']';
-            if (!is_array($subValue)) {
-                throw FileUploadValidator::expectedArrayError($nestedFieldName, $subValue);
-            }
-
-            if (FileUploadValidator::isFileList($subValue)) {
-                $list = [];
-                foreach ($subValue as $index => $entry) {
-                    $entryFieldName = $nestedFieldName . '[' . $index . ']';
-                    if (!is_array($entry)) {
-                        throw FileUploadValidator::expectedArrayError($entryFieldName, $entry);
-                    }
-                    $list[$index] = self::processFileEntry($entryFieldName, $entry);
-                }
-                $nested[$subKey] = $list;
-            } elseif (FileUploadValidator::isSingleFileEntry($subValue)) {
-                $nested[$subKey] = self::processFileEntry($nestedFieldName, $subValue);
-            } else {
-                throw FileUploadValidator::unrecognizedStructureError($nestedFieldName, $subValue);
-            }
+            $nested[$subKey] = self::processNestedFileNode($fieldName . '[' . $subKey . ']', $subValue);
         }
 
         return $nested;
+    }
+
+    /**
+     * @return array<mixed>|UploadedFile
+     * @throws FileUploadValidationException
+     */
+    private static function processNestedFileNode(string $fieldName, mixed $value): array|UploadedFile
+    {
+        if (!is_array($value)) {
+            throw FileUploadValidator::expectedArrayError($fieldName, $value);
+        }
+
+        if (FileUploadValidator::isFileList($value)) {
+            return self::processFileList($fieldName, $value);
+        }
+
+        if (FileUploadValidator::isSingleFileEntry($value)) {
+            return self::processFileEntry($fieldName, $value);
+        }
+
+        throw FileUploadValidator::unrecognizedStructureError($fieldName, $value);
+    }
+
+    /**
+     * @param array<mixed> $entries
+     * @return array<UploadedFile>
+     * @throws FileUploadValidationException
+     */
+    private static function processFileList(string $fieldName, array $entries): array
+    {
+        $list = [];
+        foreach ($entries as $index => $entry) {
+            $entryFieldName = $fieldName . '[' . $index . ']';
+            if (!is_array($entry)) {
+                throw FileUploadValidator::expectedArrayError($entryFieldName, $entry);
+            }
+            $list[$index] = self::processFileEntry($entryFieldName, $entry);
+        }
+
+        return $list;
     }
 
     /**

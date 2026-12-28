@@ -323,17 +323,7 @@ final class SchedulerWorker
         }
 
         if ($scheduleTrigger instanceof PeriodicalTrigger) {
-            if ($this->intervalTimers()->isOvertaken($key, $this->nextRunDates[$key] ?? null, $currentDate)) {
-                unset($this->nextRunDates[$key]);
-            }
-            if (!isset($this->nextRunDates[$key]) && isset($this->immediateTasks[$key])) {
-                $nextRunDate = $this->firstImmediateRunDate($scheduleTrigger, $service, $currentDate);
-            } else {
-                $nextRunDate = $scheduleTrigger->getNextRunDate($this->nextRunDates[$key] ?? $currentDate);
-                while ($nextRunDate instanceof \DateTimeImmutable && $nextRunDate <= $currentDate) {
-                    $nextRunDate = $scheduleTrigger->getNextRunDate($nextRunDate);
-                }
-            }
+            $nextRunDate = $this->nextPeriodicalRunDate($scheduleTrigger, $service, $key, $currentDate);
         } else {
             $first = !isset($this->nextRunDates[$key]);
             if ($first) {
@@ -373,6 +363,23 @@ final class SchedulerWorker
                 $this->sharedLocks?->rebase($key, (float) $this->nextRunDates[$key]->format('U.u') - self::SHARED_LOCK_MARGIN_SECONDS);
             }
         }
+    }
+
+    private function nextPeriodicalRunDate(PeriodicalTrigger $trigger, ServiceMethod $service, string $key, \DateTimeImmutable $now): ?\DateTimeImmutable
+    {
+        if ($this->intervalTimers()->isOvertaken($key, $this->nextRunDates[$key] ?? null, $now)) {
+            unset($this->nextRunDates[$key]);
+        }
+        if (!isset($this->nextRunDates[$key]) && isset($this->immediateTasks[$key])) {
+            return $this->firstImmediateRunDate($trigger, $service, $now);
+        }
+
+        $nextRunDate = $trigger->getNextRunDate($this->nextRunDates[$key] ?? $now);
+        while ($nextRunDate instanceof \DateTimeImmutable && $nextRunDate <= $now) {
+            $nextRunDate = $trigger->getNextRunDate($nextRunDate);
+        }
+
+        return $nextRunDate;
     }
 
     private function endOfStartedRun(string $key, \DateTimeImmutable $now): \DateTimeImmutable

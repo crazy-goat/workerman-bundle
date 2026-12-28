@@ -53,27 +53,7 @@ final readonly class BinaryFileResponseStrategy implements RequestMethodAwareRes
 
         $tempFileObject = $this->reflector->getTempFileObject($response);
         if ($tempFileObject instanceof \SplTempFileObject) {
-            $offset = max(0, $this->reflector->getOffset($response) ?? 0);
-            $maxlen = $this->reflector->getMaxlen($response);
-            $remaining = ($maxlen !== null && $maxlen > 0) ? $maxlen : null;
-
-            $tempFileObject->rewind();
-            if ($offset > 0) {
-                $tempFileObject->fseek($offset);
-            }
-
-            $content = '';
-            while (!$tempFileObject->eof() && ($remaining === null || $remaining > 0)) {
-                $chunk = $tempFileObject->fread($remaining === null ? 8192 : min(8192, $remaining));
-                if ($chunk === false || $chunk === '') {
-                    break;
-                }
-                $content .= $chunk;
-                if ($remaining !== null) {
-                    $remaining -= \strlen($chunk);
-                }
-            }
-            $workermanResponse->withBody($content);
+            $workermanResponse->withBody($this->readTempFile($response, $tempFileObject));
 
             return $workermanResponse;
         }
@@ -82,23 +62,41 @@ final readonly class BinaryFileResponseStrategy implements RequestMethodAwareRes
         $offset = $this->reflector->getOffset($response);
         $maxlen = max(0, $this->reflector->getMaxlen($response) ?? 0);
         $deleteFileAfterSend = $this->reflector->getDeleteFileAfterSend($response);
+        $filePath = $file->getPathname();
+
+        $workermanResponse->withFile($filePath, $offset ?? 0, $maxlen);
 
         if ($deleteFileAfterSend === true) {
-            $filePath = $file->getPathname();
-
-            $workermanResponse->withFile($filePath, $offset ?? 0, $maxlen);
             $this->scheduleFileCleanup($filePath, $connection);
-
-            return $workermanResponse;
         }
 
-        $workermanResponse->withFile(
-            $file->getPathname(),
-            $offset ?? 0,
-            $maxlen,
-        );
-
         return $workermanResponse;
+    }
+
+    private function readTempFile(BinaryFileResponse $response, \SplTempFileObject $tempFileObject): string
+    {
+        $offset = max(0, $this->reflector->getOffset($response) ?? 0);
+        $maxlen = $this->reflector->getMaxlen($response);
+        $remaining = ($maxlen !== null && $maxlen > 0) ? $maxlen : null;
+
+        $tempFileObject->rewind();
+        if ($offset > 0) {
+            $tempFileObject->fseek($offset);
+        }
+
+        $content = '';
+        while (!$tempFileObject->eof() && ($remaining === null || $remaining > 0)) {
+            $chunk = $tempFileObject->fread($remaining === null ? 8192 : min(8192, $remaining));
+            if ($chunk === false || $chunk === '') {
+                break;
+            }
+            $content .= $chunk;
+            if ($remaining !== null) {
+                $remaining -= \strlen($chunk);
+            }
+        }
+
+        return $content;
     }
 
     /**
@@ -226,71 +224,66 @@ final readonly class BinaryFileResponseStrategy implements RequestMethodAwareRes
 
     private function scheduleFileCleanup(string $filePath, TcpConnection $connection): void
     {
-        $state = null;
+        $state = $this->installedCleanupState($connection) ?? $this->installCleanupState($connection);
+        $state->pending[] = $filePath;
+    }
+
+    private function installedCleanupState(TcpConnection $connection): ?FileCleanupState
+    {
         if ($connection->context instanceof \stdClass
             && isset($connection->context->pendingCleanup)
             && $connection->context->pendingCleanup instanceof FileCleanupState
             && $connection->context->pendingCleanup->installed
         ) {
-            $state = $connection->context->pendingCleanup;
+            return $connection->context->pendingCleanup;
         }
 
-        if (!$state instanceof FileCleanupState) {
-            $state = new FileCleanupState(
-                previousOnClose: is_callable($connection->onClose) ? $connection->onClose : null,
-                previousOnBufferDrain: is_callable($connection->onBufferDrain) ? $connection->onBufferDrain : null,
-                installed: true,
-            );
-            $connection->context ??= new \stdClass();
-            $connection->context->pendingCleanup = $state;
+        return null;
+    }
 
-            $logger = $this->logger;
-            $cleanup = static function () use ($state, $logger): void {
-                $state->deletePending($logger);
-            };
+    private function installCleanupState(TcpConnection $connection): FileCleanupState
+    {
+        $state = new FileCleanupState(
+            previousOnClose: is_callable($connection->onClose) ? $connection->onClose : null,
+            previousOnBufferDrain: is_callable($connection->onBufferDrain) ? $connection->onBufferDrain : null,
+            installed: true,
+        );
+        $connection->context ??= new \stdClass();
+        $connection->context->pendingCleanup = $state;
 
-            $connection->onBufferDrain = static function (TcpConnection $conn) use ($state, $cleanup): void {
-                if (!$state->installed) {
-                    return;
-                }
-                $state->installed = false;
-                $conn->onBufferDrain = $state->previousOnBufferDrain;
-                $conn->onClose = $state->previousOnClose;
+        $logger = $this->logger;
 
-                $cleanup();
+        $connection->onBufferDrain = static function (TcpConnection $conn) use ($state, $logger): void {
+            self::finishFileCleanup($conn, $state, $logger, $state->previousOnBufferDrain);
+        };
 
-                if (is_callable($state->previousOnBufferDrain)) {
-                    ($state->previousOnBufferDrain)($conn);
-                }
-                $state->pending = [];
-                if ($conn->context instanceof \stdClass) {
-                    unset($conn->context->pendingCleanup);
-                }
-            };
+        $connection->onClose = static function (TcpConnection $conn) use ($state, $logger): void {
+            self::finishFileCleanup($conn, $state, $logger, $state->previousOnClose);
+        };
 
-            $connection->onClose = static function (TcpConnection $conn) use ($state, $cleanup): void {
-                if (!$state->installed) {
-                    return;
-                }
-                $state->installed = false;
-                $conn->onClose = $state->previousOnClose;
-                $conn->onBufferDrain = $state->previousOnBufferDrain;
+        $state->drainHandler = \WeakReference::create($connection->onBufferDrain);
+        $state->closeHandler = \WeakReference::create($connection->onClose);
 
-                $cleanup();
+        return $state;
+    }
 
-                if (is_callable($state->previousOnClose)) {
-                    ($state->previousOnClose)($conn);
-                }
-                $state->pending = [];
-                if ($conn->context instanceof \stdClass) {
-                    unset($conn->context->pendingCleanup);
-                }
-            };
-
-            $state->drainHandler = \WeakReference::create($connection->onBufferDrain);
-            $state->closeHandler = \WeakReference::create($connection->onClose);
+    private static function finishFileCleanup(TcpConnection $connection, FileCleanupState $state, LoggerInterface $logger, mixed $previous): void
+    {
+        if (!$state->installed) {
+            return;
         }
+        $state->installed = false;
+        $connection->onBufferDrain = $state->previousOnBufferDrain;
+        $connection->onClose = $state->previousOnClose;
 
-        $state->pending[] = $filePath;
+        $state->deletePending($logger);
+
+        if (is_callable($previous)) {
+            $previous($connection);
+        }
+        $state->pending = [];
+        if ($connection->context instanceof \stdClass) {
+            unset($connection->context->pendingCleanup);
+        }
     }
 }

@@ -61,18 +61,10 @@ final class WorkermanCommand extends Command
     {
         $io = new SymfonyStyle($input, $output);
         $action = $input->getArgument('action');
-        $invalidActionMessage = 'Invalid action. Allowed: ' . implode(', ', ServerAction::values());
-
-        if (!\is_string($action)) {
-            $io->error($invalidActionMessage);
-
-            return Command::FAILURE;
-        }
-
-        $serverAction = ServerAction::tryFrom($action);
+        $serverAction = \is_string($action) ? ServerAction::tryFrom($action) : null;
 
         if ($serverAction === null) {
-            $io->error($invalidActionMessage);
+            $io->error('Invalid action. Allowed: ' . implode(', ', ServerAction::values()));
 
             return Command::FAILURE;
         }
@@ -92,21 +84,9 @@ final class WorkermanCommand extends Command
         $graceful = (bool) $input->getOption('grace');
         $overrides = $this->createRunOverrides($input);
 
-        if ($overrides instanceof RunOverrides && !\in_array($serverAction, [ServerAction::START, ServerAction::RESTART], true)) {
-            $io->error(\sprintf('The options --listen, --processes, --max-requests and --server work only with start and restart, not with %s.', $serverAction->value));
-
-            return Command::FAILURE;
-        }
-
         $zeroDowntime = (bool) $input->getOption('zero-downtime');
-        if ($zeroDowntime && $serverAction !== ServerAction::RESTART) {
-            $io->error(\sprintf('The option --zero-downtime works only with restart, not with %s.', $serverAction->value));
-
-            return Command::FAILURE;
-        }
-
         $startsWorkers = $serverAction === ServerAction::START || $serverAction === ServerAction::RESTART;
-        $error = $startsWorkers ? $this->commandWordError($serverAction) : null;
+        $error = $this->optionError($serverAction, $overrides, $zeroDowntime);
         if ($error !== null) {
             $io->error($error);
 
@@ -157,6 +137,21 @@ final class WorkermanCommand extends Command
         }
 
         return new RunOverrides($listen, $processes, $maxRequests, $server);
+    }
+
+    private function optionError(ServerAction $action, ?RunOverrides $overrides, bool $zeroDowntime): ?string
+    {
+        $startsWorkers = $action === ServerAction::START || $action === ServerAction::RESTART;
+
+        if ($overrides instanceof RunOverrides && !$startsWorkers) {
+            return \sprintf('The options --listen, --processes, --max-requests and --server work only with start and restart, not with %s.', $action->value);
+        }
+
+        if ($zeroDowntime && $action !== ServerAction::RESTART) {
+            return \sprintf('The option --zero-downtime works only with restart, not with %s.', $action->value);
+        }
+
+        return $startsWorkers ? $this->commandWordError($action) : null;
     }
 
     private function commandWordError(ServerAction $action): ?string

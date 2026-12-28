@@ -632,6 +632,39 @@ readonly class Runner implements RunnerInterface
 
     /**
      * @param mixed[] $config
+     * @param mixed[] $processConfig
+     * @param list<ConsumerConfig> $consumers
+     * @param mixed[] $restartConfig
+     */
+    private function prepareRestartBackoff(#[\SensitiveParameter] array $config, array $processConfig, array $consumers, array $restartConfig, string $runtimeDir): void
+    {
+        $needsBackoff = $config['servers'] !== [] || $consumers !== [] || (int) ($restartConfig['delay'] ?? 0) > 0;
+        if (!$needsBackoff) {
+            foreach ($processConfig as $process) {
+                if (is_array($process) && (int) ($process['restart_delay'] ?? 0) > 0) {
+                    $needsBackoff = true;
+
+                    break;
+                }
+            }
+        }
+
+        if (!$needsBackoff) {
+            return;
+        }
+
+        $restartUser = $config['user'] ?? null;
+        $restartGroup = $config['group'] ?? null;
+        assert($restartUser === null || is_string($restartUser));
+        assert($restartGroup === null || is_string($restartGroup));
+        $unsafe = RestartBackoff::prepare($runtimeDir, $restartUser, $restartGroup);
+        if ($unsafe !== null && $this->isStartOrRestart()) {
+            $this->logStartupWarning(\sprintf('[WARN] The restart delay can be off: %s.', $unsafe));
+        }
+    }
+
+    /**
+     * @param mixed[] $config
      * @param mixed[] $schedulerConfig
      * @param mixed[] $processConfig
      * @param list<ConsumerConfig> $consumers
@@ -650,27 +683,7 @@ readonly class Runner implements RunnerInterface
         $this->prepareSchedulerDirectory($config, $schedulerConfig, $runtimeDir);
         $restartConfig = $config['restart'] ?? [];
         assert(is_array($restartConfig));
-        $needsBackoff = $config['servers'] !== [] || $consumers !== [] || (int) ($restartConfig['delay'] ?? 0) > 0;
-        if (!$needsBackoff) {
-            foreach ($processConfig as $process) {
-                if (is_array($process) && (int) ($process['restart_delay'] ?? 0) > 0) {
-                    $needsBackoff = true;
-
-                    break;
-                }
-            }
-        }
-
-        if ($needsBackoff) {
-            $restartUser = $config['user'] ?? null;
-            $restartGroup = $config['group'] ?? null;
-            assert($restartUser === null || is_string($restartUser));
-            assert($restartGroup === null || is_string($restartGroup));
-            $unsafe = RestartBackoff::prepare($runtimeDir, $restartUser, $restartGroup);
-            if ($unsafe !== null && $this->isStartOrRestart()) {
-                $this->logStartupWarning(\sprintf('[WARN] The restart delay can be off: %s.', $unsafe));
-            }
-        }
+        $this->prepareRestartBackoff($config, $processConfig, $consumers, $restartConfig, $runtimeDir);
         $maxRequestsOverride = $this->overrides?->maxRequests !== null ? $config['reload_strategy']['max_requests'] : null;
         foreach ($config['servers'] as $serverConfig) {
             new ServerWorker(

@@ -47,14 +47,7 @@ final readonly class SupervisorWorker
             if (!is_bool($async)) {
                 throw new \InvalidArgumentException(sprintf('Process "%s" has an "async" value that is not a boolean.', $taskName));
             }
-            $restartDelay = isset($serviceConfig['restart_delay']) ? (int) $serviceConfig['restart_delay'] : null;
-            $maxRestartDelay = isset($serviceConfig['max_restart_delay']) ? (int) $serviceConfig['max_restart_delay'] : null;
-            if ($restartDelay !== null && $restartDelay < 0) {
-                throw new \InvalidArgumentException(sprintf('Process "%s" has a negative restart_delay.', $taskName));
-            }
-            if ($maxRestartDelay !== null && $maxRestartDelay < 0) {
-                throw new \InvalidArgumentException(sprintf('Process "%s" has a negative max_restart_delay.', $taskName));
-            }
+            [$restartDelay, $maxRestartDelay] = $this->restartDelays($serviceConfig, $taskName);
             $backoff = RestartBackoff::fromConfig($runtimeDir, $restartConfig, $restartDelay, $maxRestartDelay);
             $stateKey = sprintf('process:%s::%s', $serviceId, $method);
             $worker = new MasterWorker();
@@ -98,5 +91,23 @@ final readonly class SupervisorWorker
                 ProcessTerminator::terminate(1);
             };
         }
+    }
+
+    /**
+     * @param mixed[] $serviceConfig
+     * @return array{?int, ?int}
+     */
+    private function restartDelays(array $serviceConfig, string $taskName): array
+    {
+        $restartDelay = isset($serviceConfig['restart_delay']) ? (int) $serviceConfig['restart_delay'] : null;
+        $maxRestartDelay = isset($serviceConfig['max_restart_delay']) ? (int) $serviceConfig['max_restart_delay'] : null;
+        if ($restartDelay !== null && $restartDelay < 0) {
+            throw new \InvalidArgumentException(sprintf('Process "%s" has a negative restart_delay.', $taskName));
+        }
+        if ($maxRestartDelay !== null && $maxRestartDelay < 0) {
+            throw new \InvalidArgumentException(sprintf('Process "%s" has a negative max_restart_delay.', $taskName));
+        }
+
+        return [$restartDelay, $maxRestartDelay];
     }
 }

@@ -15,9 +15,9 @@ final class CognitiveComplexityGateTest extends TestCase
 
     private const EXTENSION = 'vendor/tomasvotruba/cognitive-complexity/config/extension.neon';
 
-    private const FUNCTION_LIMIT_CEILING = 30;
+    private const FUNCTION_LIMIT_CEILING = 20;
 
-    private const CLASS_LIMIT_CEILING = 150;
+    private const CLASS_LIMIT_CEILING = 140;
 
     private const DECLARATION_TOKENS = [\T_FUNCTION, \T_CLASS, \T_INTERFACE, \T_TRAIT, \T_ENUM, \T_ATTRIBUTE];
 

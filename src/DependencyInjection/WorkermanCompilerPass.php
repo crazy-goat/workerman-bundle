@@ -121,6 +121,20 @@ final class WorkermanCompilerPass implements CompilerPassInterface
      */
     private function normalizeTaskTag(string $id, array $tag): array
     {
+        $tag = $this->normalizeSchedule($id, $tag);
+
+        $this->assertValidImmediate($id, $tag);
+        $this->assertValidLock($id, $tag['lock'] ?? null);
+
+        return $this->normalizeJitter($id, $tag);
+    }
+
+    /**
+     * @param array<string, mixed> $tag
+     * @return array<string, mixed>
+     */
+    private function normalizeSchedule(string $id, array $tag): array
+    {
         $schedule = $tag['schedule'] ?? null;
         if ($schedule !== null
             && !is_string($schedule)
@@ -145,9 +159,15 @@ final class WorkermanCompilerPass implements CompilerPassInterface
             $tag['schedule'] = $seconds;
         }
 
-        $this->assertValidImmediate($id, $tag);
-        $this->assertValidLock($id, $tag['lock'] ?? null);
+        return $tag;
+    }
 
+    /**
+     * @param array<string, mixed> $tag
+     * @return array<string, mixed>
+     */
+    private function normalizeJitter(string $id, array $tag): array
+    {
         $jitter = $tag['jitter'] ?? null;
         if ($jitter === null) {
             return $tag;
@@ -265,20 +285,25 @@ final class WorkermanCompilerPass implements CompilerPassInterface
 
             $servers = $arguments[0]['servers'] ?? [];
             foreach (is_array($servers) ? $servers : [] as $server) {
-                $middlewares = is_array($server) ? ($server['middlewares'] ?? []) : [];
-                foreach (is_array($middlewares) ? $middlewares : [] as $id) {
-                    if (!is_string($id)) {
-                        continue;
-                    }
+                $this->publishServerMiddlewares($container, $server);
+            }
+        }
+    }
 
-                    if ($container->hasAlias($id)) {
-                        $container->getAlias($id)->setPublic(true);
-                    } elseif ($container->hasDefinition($id)) {
-                        $container->getDefinition($id)->setPublic(true);
-                    } else {
-                        throw new InvalidArgumentException(sprintf('The middleware service "%s" from "workerman.servers[].middlewares" does not exist.', $id));
-                    }
-                }
+    private function publishServerMiddlewares(ContainerBuilder $container, mixed $server): void
+    {
+        $middlewares = is_array($server) ? ($server['middlewares'] ?? []) : [];
+        foreach (is_array($middlewares) ? $middlewares : [] as $id) {
+            if (!is_string($id)) {
+                continue;
+            }
+
+            if ($container->hasAlias($id)) {
+                $container->getAlias($id)->setPublic(true);
+            } elseif ($container->hasDefinition($id)) {
+                $container->getDefinition($id)->setPublic(true);
+            } else {
+                throw new InvalidArgumentException(sprintf('The middleware service "%s" from "workerman.servers[].middlewares" does not exist.', $id));
             }
         }
     }
