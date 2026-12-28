@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-28
+
 ### Added
 
 - At `start` and `restart`, the server now writes a warning when `max_connections` of a server does not fit the file descriptor limits (#1268)
