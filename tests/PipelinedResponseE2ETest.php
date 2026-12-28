@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -136,7 +137,6 @@ final class PipelinedResponseE2ETest extends TestCase
             }
         }
 
-        fwrite(STDERR, "responses $responses rest " . strlen($buffer) . " eof " . (int) feof($client));
         self::assertTrue(feof($client), 'The server did not close the connection');
         self::assertSame('', $buffer, 'The last response is cut');
         self::assertGreaterThan(0, $responses);
@@ -473,7 +473,7 @@ final class PipelinedResponseE2ETest extends TestCase
             TlsTestCertificates::create($this->dir, 'unused');
         }
 
-        $probe = \stream_socket_server('tcp://127.0.0.1:0');
+        $probe = \stream_socket_server(TestPorts::freeAddress());
         self::assertIsResource($probe);
         $port = (int) \substr((string) \strrchr((string) \stream_socket_get_name($probe, false), ':'), 1);
         \fclose($probe);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -367,7 +368,7 @@ final class ProxyProtocolE2ETest extends TestCase
 
     private function start(string $trusted = '127.0.0.1', string $host = '127.0.0.1', string $enabled = '1'): void
     {
-        $probe = \stream_socket_server('tcp://127.0.0.1:0');
+        $probe = \stream_socket_server(TestPorts::freeAddress());
         self::assertIsResource($probe);
         $port = (int) \substr((string) \strrchr((string) \stream_socket_get_name($probe, false), ':'), 1);
         \fclose($probe);

@@ -19,7 +19,7 @@ final class BoundedHttpClientTest extends TestCase
         BoundedHttpClient::create([], $handler)->request('GET', TestPorts::url(TestPorts::http(), '/response_test'));
 
         $options = $handler->getLastOptions();
-        self::assertSame(1, $options['timeout']);
+        self::assertSame(10, $options['timeout']);
         self::assertSame(0.2, $options['connect_timeout']);
         self::assertFalse($options['http_errors']);
     }

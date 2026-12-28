@@ -30,23 +30,20 @@ final class ComposerConfigTest extends TestCase
         $this->composerConfig = $config;
     }
 
-    public function testTestScriptsWaitForAllTestPorts(): void
+    public function testTheSerialTestScriptWaitsForAllTestPorts(): void
     {
-        foreach (['test', 'test:coverage'] as $script) {
-            self::assertArrayHasKey($script, $this->composerConfig['scripts']);
-            $commands = $this->composerConfig['scripts'][$script];
-            self::assertIsArray($commands);
-            self::assertContains(
-                'php bin/wait-for-test-ports.php',
-                $commands,
-                sprintf('The %s script must wait for all three test ports through TestPorts', $script),
-            );
-            self::assertNotContains(
-                'php bin/wait-for-ports.php 8888 9999 9991',
-                $commands,
-                sprintf('The %s script must not hard-code the default test ports', $script),
-            );
-        }
+        $commands = $this->composerConfig['scripts']['test:serial'] ?? null;
+
+        self::assertIsArray($commands);
+        self::assertContains('php bin/wait-for-test-ports.php', $commands);
+        self::assertNotContains('php bin/wait-for-ports.php 8888 9999 9991', $commands);
+    }
+
+    public function testTheTestScriptsUseTheParallelRunner(): void
+    {
+        self::assertSame(['php bin/test-parallel.php'], $this->composerConfig['scripts']['test'] ?? null);
+        self::assertSame(['php bin/test-parallel.php --without-e2e'], $this->composerConfig['scripts']['test:no-e2e'] ?? null);
+        self::assertSame(['php bin/test-parallel.php --coverage'], $this->composerConfig['scripts']['test:coverage'] ?? null);
     }
 
     public function testAbandonedPackagesReportedNotIgnored(): void

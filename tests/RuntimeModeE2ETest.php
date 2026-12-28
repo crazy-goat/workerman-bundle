@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test;
 
 use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
+use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
+#[Group('e2e')]
 final class RuntimeModeE2ETest extends KernelTestCase
 {
     public function testHttpWorkerRunsInWebMode(): void

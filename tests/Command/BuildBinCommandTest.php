@@ -12,6 +12,7 @@ use CrazyGoat\WorkermanBundle\Phar\PharBuilder;
 use CrazyGoat\WorkermanBundle\Phar\PharCapabilities;
 use CrazyGoat\WorkermanBundle\Phar\SfxDownloader;
 use CrazyGoat\WorkermanBundle\Phar\SfxSourceResolver;
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -278,7 +279,7 @@ final class BuildBinCommandTest extends TestCase
 
     private function allocatePort(): int
     {
-        $socket = stream_socket_server('tcp://127.0.0.1:0');
+        $socket = stream_socket_server(TestPorts::freeAddress());
         self::assertNotFalse($socket);
         $name = (string) stream_socket_get_name($socket, false);
         fclose($socket);

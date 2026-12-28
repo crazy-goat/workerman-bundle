@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -229,7 +230,7 @@ final class ConnectionLimitE2ETest extends TestCase
             $this->listen = 'http+unix://' . $this->dir . '/app.sock';
             $this->address = 'unix://' . $this->dir . '/app.sock';
         } else {
-            $probe = \stream_socket_server('tcp://127.0.0.1:0');
+            $probe = \stream_socket_server(TestPorts::freeAddress());
             self::assertIsResource($probe);
             $name = (string) \stream_socket_get_name($probe, false);
             \fclose($probe);

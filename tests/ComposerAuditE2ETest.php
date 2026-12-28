@@ -6,9 +6,11 @@ namespace CrazyGoat\WorkermanBundle\Test;
 
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 #[CoversNothing]
+#[Group('e2e')]
 final class ComposerAuditE2ETest extends TestCase
 {
     private string $projectDir;

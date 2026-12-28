@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Test\Parallel\CoverageMerge;
 use PHPUnit\Framework\TestCase;
 
 #[\PHPUnit\Framework\Attributes\CoversNothing]
@@ -29,7 +30,7 @@ final class SubprocessCoverageTest extends TestCase
                 \RecursiveIteratorIterator::CHILD_FIRST,
             );
             foreach ($items as $item) {
-                $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
+                $item->isDir() && !$item->isLink() ? rmdir($item->getPathname()) : unlink($item->getPathname());
             }
             rmdir($this->directory);
         }
@@ -58,23 +59,16 @@ final class SubprocessCoverageTest extends TestCase
         $files = glob($this->directory . '/*.cov') ?: [];
         self::assertCount(1, $files, 'The fixture must write exactly one coverage file');
 
-        $mainDirectory = $this->directory . '/main';
-        self::assertTrue(mkdir($mainDirectory));
-        $main = $mainDirectory . '/main.cov';
-        self::assertTrue(copy($files[0], $main));
+        $project = \dirname(__DIR__);
+        $copy = $this->directory . '/copy';
+        self::assertTrue(mkdir($copy . '/var', 0700, true));
+        self::assertTrue(mkdir($this->directory . '/var'));
+        self::assertTrue(copy($files[0], $copy . '/var/main-0.cov'));
+        self::assertTrue(symlink($project . '/src', $this->directory . '/src'));
 
-        $clover = $mainDirectory . '/coverage.xml';
-        exec(
-            escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/../bin/merge-coverage.php')
-            . ' ' . escapeshellarg($main)
-            . ' ' . escapeshellarg($this->directory)
-            . ' ' . escapeshellarg($clover) . ' 2>&1',
-            $mergeOutput,
-            $mergeExitCode,
-        );
-
-        self::assertSame(0, $mergeExitCode, implode("\n", $mergeOutput));
-        self::assertStringContainsString('Merged 1 subprocess coverage file(s)', implode("\n", $mergeOutput));
+        $this->expectOutputString("Merged 1 coverage files into var/coverage.xml\n");
+        (new CoverageMerge($this->directory))->merge([$copy]);
+        $clover = $this->directory . '/var/coverage.xml';
         self::assertFileExists($clover);
 
         $xml = simplexml_load_file($clover);
@@ -85,19 +79,12 @@ final class SubprocessCoverageTest extends TestCase
         self::assertGreaterThan(0, (int) $metrics[0]['coveredstatements']);
     }
 
-    public function testMergeRejectsAMissingMainFile(): void
+    public function testMergeRejectsARunWithoutCoverageFiles(): void
     {
-        exec(
-            escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/../bin/merge-coverage.php')
-            . ' ' . escapeshellarg($this->directory . '/missing.cov')
-            . ' ' . escapeshellarg($this->directory)
-            . ' ' . escapeshellarg($this->directory . '/coverage.xml') . ' 2>&1',
-            $output,
-            $exitCode,
-        );
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('No coverage file was written.');
 
-        self::assertSame(2, $exitCode);
-        self::assertStringContainsString('not readable', implode("\n", $output));
+        (new CoverageMerge($this->directory))->merge([$this->directory . '/missing']);
     }
 
     private function hasCoverageDriver(): bool

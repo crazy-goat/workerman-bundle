@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Test\Phar;
 
 use CrazyGoat\WorkermanBundle\Exception\SfxExtractionException;
 use CrazyGoat\WorkermanBundle\Phar\SfxDownloader;
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -1486,7 +1487,7 @@ final class SfxDownloaderTest extends TestCase
 
     private static function allocatePort(): int
     {
-        $socket = stream_socket_server('tcp://127.0.0.1:0');
+        $socket = stream_socket_server(TestPorts::freeAddress());
         if (!is_resource($socket)) {
             throw new \RuntimeException('Failed to allocate a test port.');
         }

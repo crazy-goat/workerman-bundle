@@ -208,7 +208,7 @@ final class WorkermanCommandTest extends KernelTestCase
         $this->assertHttpReadyAfterReload(BoundedHttpClient::create([], $handler));
 
         self::assertCount(0, $handler);
-        self::assertSame(1, $handler->getLastOptions()['timeout']);
+        self::assertSame(10, $handler->getLastOptions()['timeout']);
         self::assertSame(0.2, $handler->getLastOptions()['connect_timeout']);
     }
 

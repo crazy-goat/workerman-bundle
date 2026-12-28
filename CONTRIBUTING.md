@@ -61,8 +61,12 @@ The installer asks git where the hooks folder is (`git rev-parse --git-path hook
    composer test
    ```
 
-   Note: `composer test` boots a real Workerman daemon binding ports **8888**, **9999**
-   and **9991** by default for end-to-end HTTP tests. Override them with
+   `composer test` runs the tests in parallel in 8 copies of the checkout (`var/parallel/`). Each
+   copy has its own ports and its own test daemon. See `test-parallel.php` in
+   [bin/README.md](bin/README.md). `composer test:serial` runs all tests one after the other.
+
+   Note: `composer test:serial` and a direct `vendor/bin/phpunit` run boot a real Workerman daemon
+   binding ports **8888**, **9999** and **9991** by default for end-to-end HTTP tests. Override them with
    `WMB_PORT_HTTP`, `WMB_PORT_SECOND` and `WMB_PORT_THIRD` (1..65535); the defaults
    and the resolution live in `tests/App/TestPorts.php`, which the kernel,
    bootstrap and every test client share. The listen **address** can be overridden
@@ -87,7 +91,7 @@ The installer asks git where the hooks folder is (`git rev-parse --git-path hook
    PHP 8.2 / Symfony 6.4 matrix leg, so the gate is reproducible locally.
    Fixture runners and the test daemon are separate processes: when a coverage
    run is active they write serialized coverage to `var/coverage-subprocess/`,
-   and `bin/merge-coverage.php` merges it into the same Clover report before the
+   and `bin/test-parallel.php` merges it into the same Clover report before the
    threshold check.
 
    > **Troubleshooting "Address already in use"**
@@ -234,12 +238,13 @@ negatives, `phar.readonly` when the run does not pass `-d phar.readonly=0`);
 
 There are two supported ways to run worktrees in parallel.
 
-**On the host**, give every worktree its own port set. The defaults stay
+**On the host**, `composer test` needs no settings: its ports depend on the path of the checkout.
+For `composer test:serial`, give every worktree its own port set. The defaults stay
 8888/9999/9991, so the first worktree needs no changes; start the second with
 all three overrides:
 
 ```bash
-WMB_PORT_HTTP=18888 WMB_PORT_SECOND=19999 WMB_PORT_THIRD=19991 composer test
+WMB_PORT_HTTP=18888 WMB_PORT_SECOND=19999 WMB_PORT_THIRD=19991 composer test:serial
 ```
 
 Each worktree has its own `var/` (daemon PID file, config cache), so only the
@@ -321,9 +326,12 @@ to `master`, on a weekly schedule (Monday 05:23 UTC), and on demand via `workflo
 - **lint**: runs only `bin/lint.sh`. The scheduled run catches advisories published after a
   merge (`composer audit`) and dependency drift in the unpinned Symfony ranges
 - **tests**: PHPUnit across the supported PHP (8.2-8.5) and Symfony (6.4-8.1) matrix; the
-  PHP 8.2 / Symfony 6.4 leg also enforces the line-coverage threshold (80%, defined in
-  `composer.json` -> `coverage:check`). One more leg installs the lowest Workerman version that
-  `composer.json` allows
+  **coverage** job merges the coverage of the PHP 8.2 / Symfony 6.4 legs and enforces the
+  line-coverage threshold (80%, defined in `composer.json` -> `coverage:check`). One more leg installs the lowest Workerman version that
+  `composer.json` allows. Only four legs run the end-to-end tests (PHPUnit group `e2e`): PHP 8.2 /
+  Symfony 6.4, the lowest Workerman leg, PHP 8.4 / Symfony 7.4 and PHP 8.5 / Symfony 8.1. Each of these
+  legs is split over three runners (`--shard`). The other legs run `composer test:no-e2e`. The scheduled run and a manual run use all tests in
+  every leg. Give each new `*E2ETest` class the attribute `#[Group('e2e')]`
 - **tests-root-permissions**: the root-only `ConfigLoader` and `SslContext` permission tests under `sudo`
 - **phar-e2e**: builds a PHAR of the application in `e2e/` and boots it
 - **docker**: builds the Docker test image with an existing GID and runs

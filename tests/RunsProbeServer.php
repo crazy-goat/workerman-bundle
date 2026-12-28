@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 
 trait RunsProbeServer
@@ -48,7 +49,7 @@ trait RunsProbeServer
         $listen = 'http+unix://' . $this->dir . '/s.sock';
         $this->address = 'unix://' . $this->dir . '/s.sock';
         if (!$unixSocket) {
-            $probe = \stream_socket_server('tcp://127.0.0.1:0');
+            $probe = \stream_socket_server(TestPorts::freeAddress());
             self::assertIsResource($probe);
             $port = (int) \substr((string) \strrchr((string) \stream_socket_get_name($probe, false), ':'), 1);
             \fclose($probe);

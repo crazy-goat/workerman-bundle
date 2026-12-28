@@ -7,8 +7,10 @@ namespace CrazyGoat\WorkermanBundle\Test;
 use CrazyGoat\WorkermanBundle\Test\Fixtures\OutputKernel;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+#[Group('e2e')]
 final class OutputCaptureE2ETest extends TestCase
 {
     use CleansUpOnSignal;

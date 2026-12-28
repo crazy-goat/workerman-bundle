@@ -64,7 +64,7 @@ final class GithubWorkflowsTest extends TestCase
             $this->assertSame(1, substr_count($content, "run: composer update --no-interaction --prefer-dist\n"));
             $this->assertStringNotContainsString('composer install', $content);
             $this->assertMatchesRegularExpression(
-                '/export SYMFONY_VERSION=.*sed -i[^\n]+composer\.json.*run: composer update --no-interaction --prefer-dist\n.*run: composer test(?:\:coverage)?\n/s',
+                '/export SYMFONY_VERSION=.*sed -i[^\n]+composer\.json.*run: composer update --no-interaction --prefer-dist\n.*run: composer test(?:\:coverage)? --/s',
                 $content,
                 'Each matrix job must rewrite constraints, fully update dependencies, then run tests',
             );
@@ -139,7 +139,7 @@ final class GithubWorkflowsTest extends TestCase
         }
 
         $this->assertMatchesRegularExpression(
-            '/^  tests:\n    name: Tests\n    runs-on: ubuntu-latest\n    needs: \[changes, lint\]\n/m',
+            '/^  tests:\n    name: Tests [^\n]+\n    runs-on: ubuntu-latest\n    needs: \[changes, lint\]\n/m',
             $this->workflowContent,
             'The tests matrix must wait for the changes and lint jobs',
         );
@@ -173,7 +173,7 @@ final class GithubWorkflowsTest extends TestCase
 
         $ciOk = $this->jobContent('ci-ok');
         $this->assertStringContainsString('if: always()', $ciOk);
-        $this->assertStringContainsString('needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e, docker]', $ciOk);
+        $this->assertStringContainsString('needs: [changes, docs, lint, tests, coverage, tests-root-permissions, phar-e2e, docker]', $ciOk);
         $this->assertStringContainsString('if [ "$CODE" = "true" ]', $ciOk);
     }
 
@@ -236,7 +236,7 @@ final class GithubWorkflowsTest extends TestCase
         );
 
         $this->assertStringContainsString(
-            'needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e, docker]',
+            'needs: [changes, docs, lint, tests, coverage, tests-root-permissions, phar-e2e, docker]',
             $this->jobContent('ci-ok'),
             'The ci-ok aggregator must require the root-only permission job',
         );
@@ -249,7 +249,7 @@ final class GithubWorkflowsTest extends TestCase
         $this->assertStringContainsString('run: composer test:build:phar', $content);
         $this->assertStringContainsString('ini-values: phar.readonly=0', $content);
         $this->assertStringContainsString(
-            'needs: [changes, docs, lint, tests, tests-root-permissions, phar-e2e, docker]',
+            'needs: [changes, docs, lint, tests, coverage, tests-root-permissions, phar-e2e, docker]',
             $this->jobContent('ci-ok'),
             'The ci-ok aggregator must require the PHAR E2E job',
         );
@@ -271,6 +271,51 @@ final class GithubWorkflowsTest extends TestCase
 
         $this->assertStringContainsString('workerman: lowest', $content);
         $this->assertStringContainsString('--prefer-lowest workerman/workerman', $content);
+    }
+
+    public function testSelectedLegsRunTheEndToEndTests(): void
+    {
+        $content = $this->jobContent('tests');
+        preg_match_all(
+            "/- php-version: '([^']+)'\n            symfony-version: '([^']+)'\n(?:            workerman: (lowest)\n)?            e2e: true\n            shard: (\d+\/\d+)\n/",
+            $content,
+            $legs,
+            \PREG_SET_ORDER,
+        );
+        $shards = [];
+        foreach ($legs as $leg) {
+            $shards[trim($leg[1] . ' ' . $leg[2] . ' ' . $leg[3])][] = $leg[4];
+        }
+
+        $this->assertSame([
+            '8.2 6.4.*' => ['1/3', '2/3', '3/3'],
+            '8.2 6.4.* lowest' => ['1/3', '2/3', '3/3'],
+            '8.4 7.4.*' => ['1/3', '2/3', '3/3'],
+            '8.5 8.1.*' => ['1/3', '2/3', '3/3'],
+        ], $shards);
+        $all = "matrix.e2e || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'";
+        $this->assertStringContainsString("- name: Run tests without the end-to-end tests\n        if: \${{ !({$all}) }}\n", $content);
+        $this->assertStringContainsString("run: composer test:no-e2e\n", $content);
+        $this->assertStringContainsString("- name: Run tests\n        if: ({$all}) && !matrix.coverage\n", $content);
+        $this->assertStringContainsString("- name: Run tests with coverage\n        if: matrix.coverage\n", $content);
+        $this->assertSame(3, substr_count($content, "/3\n            coverage: true\n"));
+        $this->assertSame(3, substr_count($content, "            coverage: true\n"));
+        $this->assertSame(3, substr_count($content, "WORKERMAN_REQUIRE_LIVE_SERVER: '1'"));
+    }
+
+    public function testEveryEndToEndTestIsInTheGroupThatSomeLegsSkip(): void
+    {
+        $missing = [];
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(__DIR__, \FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            self::assertInstanceOf(\SplFileInfo::class, $file);
+            if (str_ends_with($file->getFilename(), 'E2ETest.php')
+                && preg_match("/^#\[Group\('e2e'\)\]$/m", (string) file_get_contents($file->getPathname())) !== 1) {
+                $missing[] = $file->getFilename();
+            }
+        }
+
+        self::assertSame([], $missing, "Add #[Group('e2e')] to these classes.");
     }
 
     public function testScheduledRunFailureOpensAnIssue(): void

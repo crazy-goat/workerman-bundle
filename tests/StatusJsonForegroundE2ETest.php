@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Util\Wait;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -30,7 +31,7 @@ final class StatusJsonForegroundE2ETest extends TestCase
         $this->dir = \sys_get_temp_dir() . '/wmb922fg-' . \bin2hex(\random_bytes(4));
         \mkdir($this->dir, 0700, true);
 
-        $probe = \stream_socket_server('tcp://127.0.0.1:0');
+        $probe = \stream_socket_server(TestPorts::freeAddress());
         self::assertIsResource($probe);
         $name = (string) \stream_socket_get_name($probe, false);
         $this->port = (int) \substr($name, (int) \strrpos($name, ':') + 1);

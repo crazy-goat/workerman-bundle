@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+#[Group('e2e')]
 final class UtilsE2ETest extends TestCase
 {
     private string $tempDir;
