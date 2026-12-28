@@ -46,8 +46,12 @@ final class MiddlewareCheck
     {
         if ($middleware instanceof LazyObjectInterface) {
             $middleware->initializeLazyObject();
-        } elseif (\PHP_VERSION_ID >= 80400) {
-            (new \ReflectionClass($middleware))->initializeLazyObject($middleware);
+
+            return;
+        }
+
+        if (\PHP_VERSION_ID >= 80400) {
+            (new \ReflectionMethod(\ReflectionClass::class, 'initializeLazyObject'))->invoke(new \ReflectionClass($middleware), $middleware);
         }
     }
 
