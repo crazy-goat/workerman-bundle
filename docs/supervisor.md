@@ -116,6 +116,10 @@ Then the method counts as ended, and the process starts again.
 So a method that returns or fails at once is started again and again, many times a second.
 Turn on the restart delay, or add a `sleep()` or wait for new work inside your loop.
 A `sleep()` is fine here, because the process has no HTTP requests to serve.
+A signal can end a `sleep()` early, for example at a stop or a reload.
+If you need the full wait, check the time in your loop.
+The signal does not end your method.
+If the method still runs after `stop_timeout`, Workerman kills the process.
 
 The bundle also writes the log line `[Process] "<name>" started` each time a process starts.
 
@@ -159,7 +163,9 @@ services:
       - workerman.process: { name: 'Heartbeat', async: true }
 ```
 
-Do not block in a callback. A `sleep()` or a long call stops all timers, all connections and the stop signal.
+Do not block in a callback. During a `sleep()` or a long call, no other timer or connection runs.
+A stop signal ends a `sleep()` early, but it does not end the callback.
+Workerman handles the stop only after the callback returns.
 
 ### Errors
 

@@ -69,6 +69,11 @@ The installer asks git where the hooks folder is (`git rev-parse --git-path hook
    with `WMB_LISTEN_ADDR` (default `127.0.0.1`) — see ["Parallel test runs across
    git worktrees"](#parallel-test-runs-across-git-worktrees).
 
+   Some end-to-end tests (the worker time tests and the zero-downtime restart test)
+   create working directories under the system temporary directory. Set `WMB_TEST_TMP`
+   to an existing directory to use that directory. Use a short path, because these
+   tests create Unix sockets in it.
+
    To run the suite with code coverage locally, you need a coverage driver such
    as PCOV or Xdebug installed and enabled:
    ```bash

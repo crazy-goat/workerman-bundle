@@ -152,7 +152,7 @@ final readonly class ProcessInspector
 
     public function killOrphanedIntermediateFork(int $parentPid, ?MasterFingerprint $fingerprint = null, ?int $preKillParentPid = null): void
     {
-        if ($parentPid <= 0 || !$this->isProcessAlive($parentPid)) {
+        if ($parentPid <= 1 || !$this->isProcessAlive($parentPid)) {
             return;
         }
 

@@ -115,7 +115,9 @@ described in `docs/workflow.md`. Both files are gitignored.
 `.github/workflows/tests.yaml` runs `changes` and `docs` always. `lint` and the test jobs run
 for code changes: `tests` (PHP 8.2 to 8.5 against Symfony 6.4 to 8.1; the PHP 8.2 / Symfony 6.4
 leg enforces the coverage floor), `tests-root-permissions` (root-only `ConfigLoader` and
-`SslContext` tests under `sudo`; it fails if they skip) and an advisory `benchmark`. `ci-ok` aggregates them and is the
+`SslContext` tests under `sudo`; it fails if they skip) and an advisory `benchmark`. One more `tests` leg uses the lowest
+Workerman version that `composer.json` allows. The `phar-e2e` job (`PHAR E2E`) builds and boots a PHAR. The `docker` job
+(`Docker test image`) builds the test image and runs a linked worktree in it. `ci-ok` aggregates them, except `benchmark`, and is the
 only required check. The `lint` job only runs `bin/lint.sh`. A weekly scheduled run executes
 the full workflow and opens an issue when it fails.
 

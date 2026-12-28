@@ -300,6 +300,33 @@ final class PharRuntimeE2ETest extends TestCase
         self::assertSame($own, $this->probe(['APP_CACHE_DIR' => $stale])['cacheDir']);
     }
 
+    #[DataProvider('emptyServerValues')]
+    public function testEmptyValueDoesNotHideAUserValueInALaterSource(string $env, string $process, string $expected): void
+    {
+        $this->build();
+        $run = (string) realpath($this->dir . '/run');
+        file_put_contents($this->dir . '/wrapper.php', sprintf(
+            '<?php $_SERVER["APP_LOG_DIR"] = ""; $_ENV["APP_LOG_DIR"] = %s; putenv(%s); require %s;',
+            var_export($env === '' ? '' : $run . $env, true),
+            var_export('APP_LOG_DIR=' . ($process === '' ? '' : $run . $process), true),
+            var_export($run . '/app.phar', true),
+        ));
+
+        $output = $this->assertSucceeds(['app:probe'], [], $this->dir . '/wrapper.php');
+
+        self::assertStringContainsString('"logDir":"' . $run . $expected . '"', $output);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function emptyServerValues(): iterable
+    {
+        yield '$_ENV is used' => ['/user/env', '/user/process', '/user/env'];
+        yield 'getenv() is used' => ['', '/user/process', '/user/process'];
+        yield 'all empty gives the default' => ['', '', '/var/log'];
+    }
+
     private function requireDotenv(): void
     {
         if (!class_exists(Dotenv::class)) {

@@ -40,7 +40,7 @@ final class ZeroDowntimeRestartE2ETest extends TestCase
             self::markTestSkipped('pcntl and posix extensions are required.');
         }
 
-        $this->dir = \sys_get_temp_dir() . '/wmb997-' . \bin2hex(\random_bytes(4));
+        $this->dir = (\getenv('WMB_TEST_TMP') ?: \sys_get_temp_dir()) . '/wmb997-' . \bin2hex(\random_bytes(4));
         \mkdir($this->dir, 0700);
         $this->runDir = $this->dir;
         $socket = \stream_socket_server('tcp://127.0.0.1:0');

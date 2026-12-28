@@ -42,6 +42,9 @@ final readonly class PharBuilder
     {
         $this->capabilities->assertCanBuild();
 
+        $pharFilename = basename($pharPath);
+        $this->validatePharAlias($pharFilename);
+
         $buildDir = \dirname($pharPath);
         if (!is_dir($buildDir) && !mkdir($buildDir, 0755, true) && !is_dir($buildDir)) {
             throw new \RuntimeException(sprintf('Unable to create build directory "%s".', $buildDir));
@@ -50,9 +53,6 @@ final readonly class PharBuilder
         if (file_exists($pharPath)) {
             unlink($pharPath);
         }
-
-        $pharFilename = basename($pharPath);
-        $this->validatePharAlias($pharFilename);
 
         $kernelClass = ($buildConfig['kernel_class'] ?? '') !== ''
             ? $buildConfig['kernel_class']

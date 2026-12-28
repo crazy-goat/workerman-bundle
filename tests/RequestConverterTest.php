@@ -863,9 +863,12 @@ final class RequestConverterTest extends TestCase
             | \Symfony\Component\HttpFoundation\Request::HEADER_X_FORWARDED_PROTO
             | \Symfony\Component\HttpFoundation\Request::HEADER_X_FORWARDED_HOST
             | \Symfony\Component\HttpFoundation\Request::HEADER_X_FORWARDED_PORT;
-        \Symfony\Component\HttpFoundation\Request::setTrustedProxies(['127.0.0.1'], $trustedHeaders);
-        $this->assertTrue($symfonyRequest->isFromTrustedProxy());
-        \Symfony\Component\HttpFoundation\Request::setTrustedProxies([], $trustedHeaders);
+        try {
+            \Symfony\Component\HttpFoundation\Request::setTrustedProxies(['127.0.0.1'], $trustedHeaders);
+            $this->assertTrue($symfonyRequest->isFromTrustedProxy());
+        } finally {
+            \Symfony\Component\HttpFoundation\Request::setTrustedProxies([], $trustedHeaders);
+        }
     }
 
     public function testRemoteAddrWithMockConnection(): void

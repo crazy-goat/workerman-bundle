@@ -48,8 +48,11 @@ $pharRuntimeDefaults = [
 ];
 
 foreach ($pharRuntimeDefaults as $pharEnvName => $pharEnvDefault) {
-    $pharEnvValue = $_SERVER[$pharEnvName] ?? $_ENV[$pharEnvName] ?? getenv($pharEnvName);
-    if (!is_string($pharEnvValue) || $pharEnvValue === '' || str_starts_with($pharEnvValue, $pharBuildCachePrefix)) {
+    $pharEnvValue = current(array_filter(
+        [$_SERVER[$pharEnvName] ?? null, $_ENV[$pharEnvName] ?? null, getenv($pharEnvName)],
+        static fn(mixed $value): bool => is_string($value) && $value !== '',
+    ));
+    if ($pharEnvValue === false || str_starts_with($pharEnvValue, $pharBuildCachePrefix)) {
         $pharEnvValue = $pharEnvDefault;
     }
 

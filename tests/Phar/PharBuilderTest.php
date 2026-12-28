@@ -264,6 +264,22 @@ final class PharBuilderTest extends TestCase
         ], $badPath);
     }
 
+    public function testBuildChecksTheAliasBeforeItTouchesTheFilesystem(): void
+    {
+        if ((bool) ini_get('phar.readonly')) {
+            self::markTestSkipped('phar.readonly is On — cannot build PHARs.');
+        }
+
+        try {
+            (new PharBuilder($this->tempDir, 'test'))->build(['kernel_class' => 'App\\Kernel'], $this->tempDir . '/build/bad alias.phar');
+            self::fail('The alias must be refused.');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('contains invalid characters', $e->getMessage());
+        }
+
+        self::assertDirectoryDoesNotExist($this->tempDir . '/build');
+    }
+
     /** @return iterable<array{string}> */
     public static function provideValidKernelClasses(): iterable
     {

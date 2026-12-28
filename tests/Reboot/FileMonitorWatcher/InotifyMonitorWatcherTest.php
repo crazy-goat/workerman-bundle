@@ -6,6 +6,7 @@ namespace CrazyGoat\WorkermanBundle\Test\Reboot\FileMonitorWatcher;
 
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\InotifyMonitorWatcher;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Workerman\Events\EventInterface;
@@ -771,6 +772,129 @@ PHP;
             Worker::$logFile = $originalLogFile;
             Worker::$outputStream = $originalOutputStream;
         }
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function removedAncestorProvider(): iterable
+    {
+        yield 'parent' => ['/a/b', false];
+        yield 'grandparent' => ['/a', false];
+        yield 'parent, recreated before the events are read' => ['/a/b', true];
+    }
+
+    #[RequiresPhpExtension('inotify')]
+    #[DataProvider('removedAncestorProvider')]
+    public function testSourceDirIsWatchedAgainAfterAncestorIsRecreated(string $removed, bool $atOnce): void
+    {
+        $tmpDir = $this->createTempDir();
+        $sourceDir = $tmpDir . '/a/b/src';
+        mkdir($sourceDir, 0700, true);
+
+        $watcher = $this->createWatcherWithSourceDir($this->createMock(Worker::class), $sourceDir);
+        $this->setUpEventLoop();
+        $watcher->start();
+
+        $this->removeDirectory($tmpDir . $removed);
+        if (!$atOnce) {
+            $this->processEvents($watcher);
+        }
+        mkdir($sourceDir, 0700, true);
+        $this->processEvents($watcher);
+        $this->clearPendingReload($watcher);
+
+        file_put_contents($sourceDir . '/new.php', '<?php');
+        $this->processEvents($watcher);
+
+        $this->assertNotNull($this->getPrivateProperty($watcher, 'reloadCallback'));
+    }
+
+    #[RequiresPhpExtension('inotify')]
+    public function testSourceDirCreatedStepByStepIsWatchedAgain(): void
+    {
+        $tmpDir = $this->createTempDir();
+        $sourceDir = $tmpDir . '/a/b/src';
+        mkdir($sourceDir, 0700, true);
+
+        $watcher = $this->createWatcherWithSourceDir($this->createMock(Worker::class), $sourceDir);
+        $this->setUpEventLoop();
+        $watcher->start();
+
+        $this->removeDirectory($tmpDir . '/a');
+        $this->processEvents($watcher);
+
+        foreach (['/a', '/a/b', '/a/b/src'] as $path) {
+            mkdir($tmpDir . $path, 0700);
+            $this->processEvents($watcher);
+        }
+        $this->clearPendingReload($watcher);
+
+        file_put_contents($sourceDir . '/new.php', '<?php');
+        $this->processEvents($watcher);
+
+        $this->assertNotNull($this->getPrivateProperty($watcher, 'reloadCallback'));
+    }
+
+    #[RequiresPhpExtension('inotify')]
+    public function testSourceFileIsWatchedAgainAfterItsParentIsRecreated(): void
+    {
+        $tmpDir = $this->createTempDir();
+        mkdir($tmpDir . '/a', 0700);
+        file_put_contents($tmpDir . '/a/settings.ini', 'v1');
+
+        $watcher = $this->createWatcherWithSourceDir($this->createMock(Worker::class), $tmpDir . '/a/settings.ini');
+        $this->setUpEventLoop();
+        $watcher->start();
+
+        $this->removeDirectory($tmpDir . '/a');
+        $this->processEvents($watcher);
+        mkdir($tmpDir . '/a', 0700);
+        $this->processEvents($watcher);
+        $this->clearPendingReload($watcher);
+
+        file_put_contents($tmpDir . '/a/settings.ini', 'v2');
+        $this->processEvents($watcher);
+
+        $this->assertNotNull($this->getPrivateProperty($watcher, 'reloadCallback'));
+    }
+
+    #[RequiresPhpExtension('inotify')]
+    public function testUnrelatedChangesInAWatchedAncestorDoNotReload(): void
+    {
+        $tmpDir = $this->createTempDir();
+        mkdir($tmpDir . '/a/src', 0700, true);
+
+        $watcher = $this->createWatcherWithSourceDir($this->createMock(Worker::class), $tmpDir . '/a/src');
+        $this->setUpEventLoop();
+        $watcher->start();
+
+        $this->removeDirectory($tmpDir . '/a');
+        $this->processEvents($watcher);
+        $this->clearPendingReload($watcher);
+
+        mkdir($tmpDir . '/other', 0700);
+        file_put_contents($tmpDir . '/other.php', '<?php');
+        mkdir($tmpDir . '/a', 0700);
+        file_put_contents($tmpDir . '/a/sibling.php', '<?php');
+        $this->processEvents($watcher);
+
+        $this->assertNull($this->getPrivateProperty($watcher, 'reloadCallback'));
+    }
+
+    private function processEvents(InotifyMonitorWatcher $watcher): void
+    {
+        $fd = $this->getPrivateProperty($watcher, 'fd');
+        self::assertIsResource($fd);
+        stream_set_blocking($fd, false);
+        for ($read = [$fd], $write = null, $except = null; stream_select($read, $write, $except, 0, 100000) > 0; $read = [$fd]) {
+            $this->invokeOnNotify($watcher, $fd);
+        }
+    }
+
+    private function clearPendingReload(InotifyMonitorWatcher $watcher): void
+    {
+        (new \ReflectionProperty($watcher, 'reloadCallback'))->setValue($watcher, null);
     }
 
     private function setUpEventLoop(): void
