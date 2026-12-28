@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking**: Workerman 5.2.3 or newer is required. With 5.2.0 to 5.2.2 a worker could end with an `Error`. See [UPGRADE.md](UPGRADE.md#workerman-523-or-newer-is-required) (#1307)
+
+### Fixed
+
+- A missing log directory does not end the master any more. The lines of the log are lost, and one warning goes to `error_log` until a write works again. A status or connections file that cannot be written does not end the master either. `stop` through the front controller also works then. (#1368)
+- **Breaking**: `stop`, `reload`, `status` and `connections` through the front controller now exit with code 1 when no server runs. Before, they exited with code 0. See [UPGRADE.md](UPGRADE.md#front-controller-commands-exit-with-code-1-when-no-server-runs) (#1369)
+- **Breaking**: the PHAR build now keeps `.env`, `.env.*` and `.git` out of the archive at each depth, not only at the project root. See [UPGRADE.md](UPGRADE.md#the-phar-build-leaves-out-nested-env-and-git) (#1371)
+- **Breaking**: the server now closes the connection after a response of the application that has `Connection: close`. A `StreamedResponse` now also sends this header. See [UPGRADE.md](UPGRADE.md#connection-close-of-the-application-closes-the-connection) (#1374)
+- **Breaking**: static files no longer send `Accept-Ranges: bytes`, because they ignore `Range` and send the whole file. A `BinaryFileResponse`, also from `x_sendfile`, supports `Range` as before. See [UPGRADE.md](UPGRADE.md#static-files-have-no-accept-ranges-header) (#1346)
+- **Breaking**: `start` and `restart` of `root` with a `user` now stop when the `user` cannot write the directory of the route cache and that cache is missing. With debug on, an out-of-date route cache also stops them. Before, each request got status 500. See [UPGRADE.md](UPGRADE.md#a-root-start-without-a-route-cache-stops) (#1377)
+- An interval task now runs again after at most one interval when the clock of the host is set back (#1366)
+- The hold of a shared lock of an interval task now ends one interval after the clock of the host is set back. Before, the task missed runs until the old time (#1379)
+
+### Internal
+
+- A PHPUnit test in a separate process, and a forked test child, no longer stop the shared test daemon. SIGINT and SIGTERM stop the daemon, also during an end-to-end test (#1232) (#1288)
+- The test of the fast cache warmup checks the poll delays, not the wall-clock time (#1175)
+- The PharBuilder tests with a failed build use their own archive names (#1217)
+- The file watcher tests create the watchers with their constructors (#1275)
+- `bin/docker-test` and `bin/docker-test-worktree` start the container with `--init` (#1272)
+- `bin/docker-test-worktree` refuses a path with `:`. It names the container and the `vendor/` volume with the basename and a checksum of the path, so old `wmb-vendor-<basename>` volumes are not used again. `--publish` no longer leaves a `tail` process after a stop (#1162)
+- `bin/docker-test-worktree` refuses a symlinked `var` directory before it deletes the cache (#1163)
+- A set `WMB_LISTEN_ADDR` gives the tests their own cache directory, also with the default ports (#1167)
+- The PHAR end-to-end test installs the bundle of the checkout and checks the cache and log directory of the kernel (#1215) (#1216)
+- CI builds the Docker test image and runs tests from a linked worktree in it (#1164)
+- CI runs one test leg with the lowest Workerman version that `composer.json` allows (#1307)
+
 ## [0.38.0] - 2026-12-28
 
 ### Deprecated
