@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The PHAR end-to-end test installs the bundle of the checkout and checks the cache and log directory of the kernel (#1215) (#1216)
 - CI builds the Docker test image and runs tests from a linked worktree in it (#1164)
 - CI runs one test leg with the lowest Workerman version that `composer.json` allows (#1307)
+- The PHPStan cognitive-complexity limits are now 20 for each function (it was 30) and 140 for each class (it was 150). The code over the limits was split without a change of behaviour (#1198)
 
 ## [0.38.0] - 2026-12-28
 
