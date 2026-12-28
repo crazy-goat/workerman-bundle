@@ -321,19 +321,31 @@ class MasterWorker extends Worker
 
     protected static function daemonize(): void
     {
-        if (!static::$daemonize || \DIRECTORY_SEPARATOR !== '/' || Handover::isSuccessor()) {
-            parent::daemonize();
-
+        if (!static::$daemonize || \DIRECTORY_SEPARATOR !== '/') {
             return;
         }
 
+        \umask(0);
+        if (Handover::isSuccessor()) {
+            self::continueInChild();
+        } else {
+            self::leaveLauncher();
+        }
+
+        if (\posix_setsid() === -1) {
+            throw new \RuntimeException('Setsid fail');
+        }
+        self::continueInChild();
+    }
+
+    private static function leaveLauncher(): void
+    {
         $pair = \stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, 0);
         if ($pair === false) {
             throw new \RuntimeException('Cannot create a socket pair');
         }
         [$report, $channel] = $pair;
 
-        \umask(0);
         $pid = \pcntl_fork();
         if ($pid === -1) {
             throw new \RuntimeException('Fork fail');
@@ -344,16 +356,16 @@ class MasterWorker extends Worker
         }
         \fclose($report);
         self::$startChannel = $channel;
+    }
 
-        if (\posix_setsid() === -1) {
-            throw new \RuntimeException('Setsid fail');
-        }
+    private static function continueInChild(): void
+    {
         $pid = \pcntl_fork();
         if ($pid === -1) {
             throw new \RuntimeException('Fork fail');
         }
         if ($pid > 0) {
-            exit(0);
+            ProcessTerminator::terminate(0, true);
         }
     }
 

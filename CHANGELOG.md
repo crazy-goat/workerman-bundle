@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `file_monitor` with `inotify` now watches a `source_dir` again after its parent directory, or a higher one, is deleted and created again. Before, changes in it did not reload the workers (#1390)
 - `PharBuilder::build()` now throws the `RuntimeException` for an alias with a null byte on PHP 8.6, and not a `ValueError`. An alias that is not valid is now refused before the build directory is created or an old archive is deleted (#1388)
 - The PHAR stub now uses a user value of `APP_CACHE_DIR` or `APP_LOG_DIR` from `$_ENV` or `getenv()` when `$_SERVER` holds an empty string. Before, it used the default directory (#1389)
+- `start -d` and a zero-downtime restart no longer leave a hung `WorkerMan: master process`, for example with the `grpc` extension. A direct `SIGTERM` or `SIGQUIT` to the master then left this process and a zombie master (#1156)
+- `workerman:server stop` no longer logs the warning `Refusing to kill orphaned intermediate fork` for a daemon whose master has parent PID 1 (#1156)
 
 ### Internal
 
