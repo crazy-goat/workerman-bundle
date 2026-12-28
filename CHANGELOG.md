@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `file_monitor` with `inotify` now watches a `source_dir` again after its parent directory, or a higher one, is deleted and created again. Before, changes in it did not reload the workers (#1390)
+- `PharBuilder::build()` now throws the `RuntimeException` for an alias with a null byte on PHP 8.6, and not a `ValueError`. An alias that is not valid is now refused before the build directory is created or an old archive is deleted (#1388)
 
 ## [0.40.0] - 2026-12-28
 
