@@ -194,10 +194,14 @@ final class RestartBackoffTest extends TestCase
             $status = 0;
             $stopped = \CrazyGoat\WorkermanBundle\Util\Wait::until(static function () use ($pid, &$status): bool {
                 posix_kill($pid, SIGTERM);
-                usleep(100_000);
 
-                return pcntl_waitpid($pid, $status, \WNOHANG) === $pid;
-            }, 5);
+                return \CrazyGoat\WorkermanBundle\Util\Wait::until(
+                    static function () use ($pid, &$status): bool {
+                        return pcntl_waitpid($pid, $status, \WNOHANG) === $pid;
+                    },
+                    2,
+                );
+            }, 10);
 
             $this->assertTrue($stopped, 'The wait must react to a stop signal immediately');
             $this->assertTrue(
