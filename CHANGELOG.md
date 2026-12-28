@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-28
+
 ### Changed
 
 - **Breaking**: `root` no longer starts the server when another user can change the cache directory, the container files in it or a directory above it. With debug on, it only writes a warning. See [UPGRADE.md](UPGRADE.md#a-root-start-refuses-a-cache-that-another-user-can-change) (#1402)
