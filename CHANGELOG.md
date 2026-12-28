@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- At `start` and `restart`, the server now writes a warning when `max_connections` of a server does not fit the file descriptor limits (#1268)
+- A server can give each request an ID with the new option `servers[].request_id`. The `X-Request-Id` response header, the access log and the Monolog records have it. It is off by default (#1312)
+- `StaticFilesMiddleware` answers `Range` requests (one range, `If-Range` with a strong comparison, 416). A client can continue a stopped download and seek in a video. A `GET` with a `Range` header now gets 206 or 416 for a static file, not 200 with the whole file. Its `GET` and `HEAD` answers have `Accept-Ranges: bytes` again. See [docs/middlewares.md](docs/middlewares.md#range-requests) (#1280)
+- New option `servers[].hard_execution_time` (seconds, default `0`: off). The master kills an HTTP worker with `SIGKILL` when one request runs longer, also in a call that `max_execution_time` cannot stop, and starts a new worker. See [docs/configuration.md](docs/configuration.md#hard-execution-time) (#1316)
+- New option `metrics` (default: off). A process of its own serves `/metrics` in the Prometheus text format on `127.0.0.1:9100`: requests, connections, memory, restarts and reload reasons of each HTTP worker. A busy worker does not block the scrape. The endpoint has no access control. See [docs/metrics.md](docs/metrics.md) (#1310)
+
+### Changed
+
+- **Breaking**: a supervised process has the worker name `[Process] <name>` and not `[Process]`. `status`, `status --format=json`, the process title and the Workerman log show it. See [UPGRADE.md](UPGRADE.md#worker-names-of-supervised-processes) (#1318)
+
+### Fixed
+
+- `bin/console`, also `workerman:server start`, now works when the `APP_RUNTIME` environment variable names the runtime of the bundle. A front controller that returns an object that is not a kernel still ends with exit code 1. The message now names the type (#1378)
+
 ## [0.39.0] - 2026-12-28
 
 ### Changed

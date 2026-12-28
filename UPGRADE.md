@@ -25,6 +25,19 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.40
+
+### Worker names of supervised processes
+
+A supervised process had the worker name `[Process]`.
+Now the name is `[Process] <name>`. `<name>` is the `name` of `#[AsProcess]`, or the service ID.
+
+The name is in `status`, in `status --format=json` (`workers[].name` and `exits[].name`), in the process title and in the Workerman log.
+If a script compares the name with `[Process]`, make it compare the start of the name.
+The log line `[Process] "<name>" started` did not change.
+
+---
+
 ## Upgrading to 0.39
 
 ### Front controller commands exit with code 1 when no server runs
