@@ -46,16 +46,18 @@ final class ParallelRun
     {
         $start = hrtime(true);
         $queue = (new TestPlan($this->projectDir . '/tests', $this->withoutE2e))->shard($this->shard, $this->shards);
-        $this->prepare();
-        printf("%d chunks, %d workers, ready after %.1f s\n", \count($queue), $this->workers, (hrtime(true) - $start) / 1e9);
+        $this->stopOnSignal();
 
         try {
+            $this->prepare();
+            printf("%d chunks, %d workers, ready after %.1f s\n", \count($queue), $this->workers, (hrtime(true) - $start) / 1e9);
             $this->work($queue);
         } finally {
             foreach ($this->running as $job) {
                 $job->kill();
             }
             $this->daemons('stop');
+            $this->stopServersOfTests();
             $this->removeTemporaryDirectories();
         }
 
@@ -88,8 +90,25 @@ final class ParallelRun
         } while ($this->running !== [] || isset($queue[$next]));
     }
 
+    private function stopOnSignal(): void
+    {
+        if (!\extension_loaded('pcntl')) {
+            return;
+        }
+
+        pcntl_async_signals(true);
+        foreach ([\SIGINT, \SIGTERM] as $signal) {
+            pcntl_signal($signal, static function (int $signal): never {
+                pcntl_signal($signal, \SIG_IGN);
+
+                throw new \RuntimeException('Stopped by signal ' . $signal);
+            });
+        }
+    }
+
     private function prepare(): void
     {
+        $this->daemons('stop');
         $this->shell(sprintf('rm -rf %s', escapeshellarg($this->base)));
         $this->removeTemporaryDirectories();
         $commands = [];
@@ -118,7 +137,12 @@ final class ParallelRun
 
     private function temporaryDirectory(int $slot): string
     {
-        return sprintf('%s/wmbp-%08x-%d', rtrim((string) realpath(sys_get_temp_dir()), '/'), crc32($this->projectDir), $slot);
+        return sprintf('%s/w%05x-%d', rtrim((string) realpath(sys_get_temp_dir()), '/'), crc32($this->projectDir) & 0xFFFFF, $slot);
+    }
+
+    private function stopServersOfTests(): void
+    {
+        $this->shell('pkill -INT -f ' . escapeshellarg(preg_quote($this->projectDir) . '/[v]ar/parallel/') . ' || true');
     }
 
     private function removeTemporaryDirectories(): void
@@ -131,9 +155,10 @@ final class ParallelRun
 
     private function daemons(string $command): void
     {
+        $slots = array_keys(array_filter($this->slots(), static fn(string $directory): bool => is_file($directory . '/tests/App/index.php')));
         $this->all(array_map(
             fn(int $slot): string => $this->inSlot($slot, 'php tests/App/index.php ' . $command . ' > var/daemon.log 2>&1'),
-            array_keys($this->slots()),
+            $slots,
         ), $command !== 'stop');
     }
 

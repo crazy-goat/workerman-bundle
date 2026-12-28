@@ -21,12 +21,14 @@ final readonly class RunReport
     public function finish(array $coverageDirectories, float $seconds): int
     {
         $tests = 0;
+        $skipped = 0;
         $times = [];
         $cases = [];
         foreach ($this->jobs as $job) {
             $xml = is_file($job->junitFile()) ? simplexml_load_file($job->junitFile()) : false;
             foreach ($xml === false ? [] : ($xml->xpath('//testcase') ?: []) as $case) {
                 ++$tests;
+                $skipped += \count($case->skipped);
                 $file = str_replace('\\', '/', substr((string) $case['class'], \strlen('CrazyGoat\WorkermanBundle\Test\\'))) . '.php';
                 $times[$file] = ($times[$file] ?? 0.0) + (float) $case['time'];
                 $cases[basename($file, '.php') . '::' . $case['name']] = (float) $case['time'];
@@ -41,7 +43,7 @@ final readonly class RunReport
         file_put_contents($this->projectDir . '/var/test-times.json', json_encode($times, \JSON_PRETTY_PRINT | \JSON_THROW_ON_ERROR));
         $failed = \count(array_filter($this->jobs, static fn(Job $job): bool => !$job->hasPassed()));
         $expected = $this->expectedTests();
-        printf("%d of %d tests, %d of %d chunks failed, %.1f s\n", $tests, $expected, $failed, \count($this->jobs), $seconds);
+        printf("%d of %d tests, %d skipped, %d of %d chunks failed, %.1f s\n", $tests, $expected, $skipped, $failed, \count($this->jobs), $seconds);
         if ($coverageDirectories !== []) {
             (new CoverageMerge($this->projectDir))->merge($coverageDirectories);
         }
