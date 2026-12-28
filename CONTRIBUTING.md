@@ -12,6 +12,7 @@ required status check is **`ci-ok`**. It aggregates the CI jobs:
   and `composer audit`
 - **tests** - PHPUnit across PHP (8.2-8.5) and Symfony (6.4-8.1) versions, plus the
   root-only permission tests
+- **phar-e2e** and **docker** - the PHAR build and the Docker test image
 - **docs** - CHANGELOG shape, English-only Markdown, relative links
 
 Pull requests that touch only licence or template files skip the heavy jobs. Merge is by squash. The whole
@@ -178,10 +179,13 @@ macOS and Windows Docker Desktop users can keep the default `1000/1000` —
 Docker Desktop's bind mounts do not honour UIDs, so the caveat does not apply.
 
 **Run the suite** (bind-mount the working tree; persist deps and artifacts in
-named volumes so they survive between runs):
+named volumes so they survive between runs). The full suite needs the working
+tree at `/app`. A run without this mount uses the old copy in the image, and
+that copy has no `.git/`. Keep `--init`: without it, a stopped test daemon
+stays as a zombie process and some tests fail or hang.
 
 ```bash
-docker run --rm -v "$PWD":/app -v wmb-vendor:/app/vendor -v wmb-var:/app/var \
+docker run --rm --init -v "$PWD":/app -v wmb-vendor:/app/vendor -v wmb-var:/app/var \
   workerman-bundle-test composer test
 ```
 
@@ -189,9 +193,9 @@ Coverage check runs the same way (lint needs `shellcheck` and `hadolint`, which 
 the image; run `bin/lint.sh` on the host):
 
 ```bash
-docker run --rm -v "$PWD":/app -v wmb-vendor:/app/vendor -v wmb-var:/app/var \
+docker run --rm --init -v "$PWD":/app -v wmb-vendor:/app/vendor -v wmb-var:/app/var \
   workerman-bundle-test composer test:coverage
-docker run --rm -v "$PWD":/app -v wmb-vendor:/app/vendor -v wmb-var:/app/var \
+docker run --rm --init -v "$PWD":/app -v wmb-vendor:/app/vendor -v wmb-var:/app/var \
   workerman-bundle-test composer coverage:check
 ```
 
@@ -237,11 +241,10 @@ Each worktree has its own `var/` (daemon PID file, config cache), so only the
 ports are shared. The helper resolves the same variables for the daemon, the
 wait script and every test client.
 
-Other ports use their own cache directory, `var/cache/ports-<ports>-<address-hash>`.
-So a change of the ports or of `WMB_LISTEN_ADDR` gives a fresh container.
-The default ports use `var/cache/<env>`. If you change only `WMB_LISTEN_ADDR`
-with the default ports, stop the daemon and remove `var/cache/<env>`.
-If not, the server still uses the old address from the cache.
+Other ports, or a set `WMB_LISTEN_ADDR`, use their own cache directory,
+`var/cache/ports-<ports>-<address-hash>`. So a change of the ports or of
+`WMB_LISTEN_ADDR` gives a fresh container. Without these variables, the tests
+use `var/cache/<env>`. Stop the daemon before you change the address.
 
 **In containers**, each run gets its own network namespace — its own loopback.
 `127.0.0.1:8888` in container A is a different stack from `127.0.0.1:8888` in
@@ -261,9 +264,10 @@ git directory read-only at its host path inside the container, so tests that
 shell out to `git ls-files` (`MarkdownLinkTest`, `LintScopeTest`) work. It also
 removes every `var/cache/<env>` (whole env, including the kernel container
 cache) before and after a run, so a container-written cache cannot poison the
-next host run. `var/cache` must be a real directory: the helper refuses a
-symlinked one, so cleanup cannot follow it outside the worktree; a symlinked
-`var/cache/<env>` is removed as a link and its target survives.
+next host run. `var` and `var/cache` must be real directories: the helper
+refuses a symlinked one and deletes nothing through it. A symlinked
+`var/cache/<env>` is removed as a link and its target survives. The path of the
+worktree and of the git directory must not contain `:`.
 
 Two rules keep parallel runs safe:
 
@@ -273,12 +277,13 @@ Two rules keep parallel runs safe:
   Each worktree's `var/` lives inside its own bind mount; do not add a shared
   var volume to a parallel run.
 - **One `vendor/` volume per worktree.** The helper derives
-  `wmb-vendor-<worktree-basename>` per checkout, so a branch that bumps
-  Symfony cannot corrupt another worktree's dependencies. Remove stale ones
-  with `docker volume rm wmb-vendor-<name>`.
+  `wmb-vendor-<worktree-basename>-<path-checksum>` per checkout, so a branch
+  that bumps Symfony cannot corrupt another worktree's dependencies. Find stale
+  ones with `docker volume ls` and remove them with `docker volume rm <name>`.
 
-Container names (`--name wmb-<worktree-basename>`) are likewise unique per
-worktree, so concurrent runs never fight over a name.
+Container names (`wmb-<worktree-basename>-<path-checksum>`) are likewise unique
+per worktree, also when two worktrees have the same basename. Characters that
+Docker does not accept in a basename become `-`.
 
 To `curl` a worktree's test server from the host for manual debugging, use
 the ephemeral publish flow: `bin/docker-test-worktree <path> --publish`
@@ -312,8 +317,12 @@ to `master`, on a weekly schedule (Monday 05:23 UTC), and on demand via `workflo
   merge (`composer audit`) and dependency drift in the unpinned Symfony ranges
 - **tests**: PHPUnit across the supported PHP (8.2-8.5) and Symfony (6.4-8.1) matrix; the
   PHP 8.2 / Symfony 6.4 leg also enforces the line-coverage threshold (80%, defined in
-  `composer.json` -> `coverage:check`)
+  `composer.json` -> `coverage:check`). One more leg installs the lowest Workerman version that
+  `composer.json` allows
 - **tests-root-permissions**: the root-only `ConfigLoader` and `SslContext` permission tests under `sudo`
+- **phar-e2e**: builds a PHAR of the application in `e2e/` and boots it
+- **docker**: builds the Docker test image with an existing GID and runs
+  `bin/docker-test-worktree` for a linked worktree
 - **benchmark**: PHPBench, advisory (does not block merge)
 - **ci-ok**: the aggregator and the only required check; on a failing scheduled run it opens
   a "Scheduled CI run failed" issue (or comments on the existing one)

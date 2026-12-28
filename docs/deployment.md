@@ -98,6 +98,11 @@ What the important lines do:
 - `ExecStart` runs `start` with no `-d`. The command stays in the foreground.
 - `ExecReload` makes `systemctl reload myapp` run the `reload` command.
   It runs as the same `User=`, so it finds the master with the PID file.
+  Do not put a `-` before this command: a reload that fails must be visible.
+- The unit needs no `ExecStop`, because `KillSignal` stops the server.
+  If you add one, write `ExecStop=-/usr/bin/php ...`.
+  `stop` exits with code 1 when no server runs, for example after the server ended on its own.
+  The `-` tells systemd to accept this code.
 - `KillSignal=SIGINT` is the signal that `workerman:server stop` sends to the master process.
   The master stops the workers and ends.
   The default signal of systemd is `SIGTERM`, which the master handles in the same way.
@@ -218,6 +223,10 @@ The unit above starts the server as `www-data`, so no process runs as `root`.
 If you start the server as `root`, read [Root start and runtime files](security.md#root-start-and-runtime-files) first.
 That section also says what the `user` needs to write `log_file`.
 In that case, do not give `var/cache` to the runtime user.
+Warm up the full cache as `root` with `cache:warmup` before the start.
+The start of the server does not make the route cache, and the `user` cannot add it later.
+In that state each request would get status 500, so `start` and `restart` stop with an error that names the cache directory.
+With debug on, they also stop when the route cache is out of date.
 
 ## Restart without downtime
 

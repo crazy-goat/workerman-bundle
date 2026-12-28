@@ -20,7 +20,7 @@ This is a fork of [luzrain/workerman-bundle](https://github.com/luzrain/workerma
 - PHP 8.2 or newer.
 - `ext-pcntl` and `ext-posix`.
 - Symfony 6.4, 7 or 8.
-- Workerman 5.2 or newer.
+- Workerman 5.2.3 or newer.
 - Linux or macOS. Windows is not supported.
 
 Optional: `ext-event`, `ext-inotify`, `ext-zip` and `dragonmantank/cron-expression`.

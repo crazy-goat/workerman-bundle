@@ -47,7 +47,7 @@ In daemon mode (`start -d`), it writes only to the file.
 When `root` starts the server with a `user`, the workers must be able to write to the file.
 See [Root start and runtime files](security.md#root-start-and-runtime-files).
 
-The bundle requires Workerman 5.2 or newer.
+The bundle requires Workerman 5.2.3 or newer.
 Workerman cuts the file by itself when it gets bigger than 10 MB.
 It keeps the second half.
 You cannot change this size in the bundle config.

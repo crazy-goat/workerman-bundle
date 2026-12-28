@@ -134,6 +134,10 @@ class MasterWorker extends Worker
             return true;
         });
 
+        if ($written !== true && !is_dir(\dirname(static::$logFile))) {
+            WorkerLogFile::report(static::$logFile, 'its directory does not exist');
+        }
+
         if ($written !== true && !static::$daemonize) {
             static::safeEcho(trim((string) $msg) . "\n", $decorated);
         }
@@ -226,6 +230,7 @@ class MasterWorker extends Worker
         }
 
         self::refuseRestartWithoutDowntime();
+        self::refuseCommandWithoutServer();
 
         if (self::isStartCommand()) {
             \register_shutdown_function(static function (): void {
@@ -268,6 +273,21 @@ class MasterWorker extends Worker
         }
 
         return '';
+    }
+
+    private static function refuseCommandWithoutServer(): void
+    {
+        if (!self::controlsRunningServer()) {
+            return;
+        }
+
+        $pid = self::pidInFile();
+        if ($pid > 0 && static::checkMasterIsAlive($pid)) {
+            return;
+        }
+
+        static::log(\sprintf('Workerman[%s] not run', \basename(static::$startFile)));
+        exit(1);
     }
 
     private static function refuseRestartWithoutDowntime(): void
@@ -791,9 +811,11 @@ class MasterWorker extends Worker
 
         return RootFile::access($configured . $suffix, static function (string $path) use (&$file, $configured, $action, $suffix): mixed {
             $file = substr($path, 0, strlen($path) - strlen($suffix));
+            set_error_handler(static fn(): bool => false);
             try {
                 return $action();
             } finally {
+                restore_error_handler();
                 $file = $configured;
             }
         });

@@ -44,7 +44,8 @@ final class TestPorts
     public static function cacheDir(string $projectDir): ?string
     {
         $ports = self::all();
-        if ($ports === [self::DEFAULT_HTTP, self::DEFAULT_SECOND, self::DEFAULT_THIRD]) {
+        $isDefault = $ports === [self::DEFAULT_HTTP, self::DEFAULT_SECOND, self::DEFAULT_THIRD];
+        if ($isDefault && (string) \getenv('WMB_LISTEN_ADDR') === '') {
             return null;
         }
 

@@ -9,6 +9,7 @@ use CrazyGoat\WorkermanBundle\Http\AcceptEncoding;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\HeadResponse;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\NotModifiedResponse;
+use CrazyGoat\WorkermanBundle\Http\Response\Strategy\StaticFileResponse;
 use CrazyGoat\WorkermanBundle\Util\PathHash;
 use Workerman\Protocols\Http\Response;
 
@@ -138,7 +139,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
                 return $this->headResponse($filePath, []);
             }
 
-            return (new Response())->withFile($filePath);
+            return (new StaticFileResponse())->withFile($filePath);
         }
 
         [$servePath, $serveMtime, $contentEncoding] = $this->resolveRepresentation($request, $filePath, $fileMtime);
@@ -164,7 +165,7 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
             return $this->headResponse($servePath, $headers);
         }
 
-        $response = (new Response())->withFile($servePath);
+        $response = (new StaticFileResponse())->withFile($servePath);
         foreach ($headers as $name => $value) {
             $response->header($name, $value);
         }
@@ -266,13 +267,12 @@ final readonly class StaticFilesMiddleware implements MiddlewareInterface
 
         $mime = $headers['Content-Type'] ?? (new Response())->getMimeType(pathinfo($filePath, PATHINFO_EXTENSION));
         $headers['Content-Type'] = $mime;
-        $headers['Accept-Ranges'] = 'bytes';
         if ($mime === 'application/octet-stream') {
             $baseName = (string) preg_replace('/["\\\\\x00-\x1F\x7F]/', '', basename($filePath));
             $headers['Content-Disposition'] = 'attachment; filename="' . ($baseName !== '' ? $baseName : 'unknown') . '"';
         }
 
-        return new HeadResponse(200, $headers, $size);
+        return new HeadResponse(200, $headers, $size, ofFile: true);
     }
 
     private function isNotModified(Request $request, string $etag, int $fileMtime): bool

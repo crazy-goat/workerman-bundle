@@ -127,11 +127,24 @@ final class TestPortsTest extends TestCase
 
     public function testDefaultPortsKeepTheHistoricalCacheDir(): void
     {
-        \putenv('WMB_LISTEN_ADDR=0.0.0.0');
-
         self::assertNull(TestPorts::cacheDir(\dirname(__DIR__)));
         TestPorts::applyCacheDir(\dirname(__DIR__));
         self::assertArrayNotHasKey('APP_CACHE_DIR', $_SERVER);
+
+        \putenv('WMB_LISTEN_ADDR=');
+        self::assertNull(TestPorts::cacheDir(\dirname(__DIR__)));
+    }
+
+    public function testDefaultPortsUseAnotherCacheDirForEachSetBindAddress(): void
+    {
+        $projectDir = \dirname(__DIR__);
+
+        \putenv('WMB_LISTEN_ADDR=0.0.0.0');
+
+        self::assertSame(
+            $projectDir . '/var/cache/ports-8888-9999-9991-' . \substr(\sha1('0.0.0.0'), 0, 8),
+            TestPorts::cacheDir($projectDir),
+        );
     }
 
     public function testCacheDirIsIsolatedPerPortSet(): void

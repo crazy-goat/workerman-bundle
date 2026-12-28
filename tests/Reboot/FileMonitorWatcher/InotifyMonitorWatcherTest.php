@@ -103,8 +103,7 @@ final class InotifyMonitorWatcherTest extends TestCase
             $this->markTestSkipped('Inotify is available on this system; this test checks the no-extension path');
         }
 
-        $worker = $this->createMock(Worker::class);
-        $watcher = $this->createWatcherWithSourceDir($worker, sys_get_temp_dir());
+        $watcher = $this->createWatcherInstance();
 
         Worker::$globalEvent = null;
         $watcher->start();
@@ -851,25 +850,10 @@ PHP;
         string $sourceDir,
         array $filePattern = ['*.php'],
     ): InotifyMonitorWatcher {
-        $reflection = new \ReflectionClass(InotifyMonitorWatcher::class);
-        $instance = $reflection->newInstanceWithoutConstructor();
+        $watcher = FileMonitorWatcher::create($worker, [$sourceDir], $filePattern);
+        self::assertInstanceOf(InotifyMonitorWatcher::class, $watcher);
 
-        $parentClass = $reflection->getParentClass();
-        if (!$parentClass instanceof \ReflectionClass) {
-            throw new \RuntimeException('Failed to get parent class reflection');
-        }
-
-        $workerProp = $parentClass->getProperty('worker');
-        $workerProp->setValue($instance, $worker);
-
-        $sourceDirProp = $parentClass->getProperty('sourceDir');
-        $sourceDirProp->setValue($instance, [$sourceDir]);
-
-        $regexProp = $parentClass->getProperty('filePatternRegex');
-        $compilePatterns = new \ReflectionMethod(FileMonitorWatcher::class, 'compilePatterns');
-        $regexProp->setValue($instance, $compilePatterns->invoke($instance, $filePattern));
-
-        return $instance;
+        return $watcher;
     }
 
     private function assertMapsConsistent(InotifyMonitorWatcher $watcher): void

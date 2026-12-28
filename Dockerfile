@@ -69,8 +69,9 @@ RUN getent group "${APP_GID}" >/dev/null \
 
 # Copy the repository and install dependencies. --no-scripts skips the
 # post-install git-hook installer (no host git repo inside the build) and
-# --prefer-dist matches CI. The image is self-contained: no bind mount is
-# required to run the suite, though one is recommended for iteration.
+# --prefer-dist matches CI. The full suite needs the working tree mounted at
+# /app: the copy has no .git/ (tests call 'git ls-files') and is as old as the
+# last 'docker build'.
 COPY --chown="${APP_UID}:${APP_GID}" . /app
 RUN composer install --no-scripts --prefer-dist --no-interaction
 

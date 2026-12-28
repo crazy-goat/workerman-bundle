@@ -113,6 +113,120 @@ final class ServerCommandsE2ETest extends TestCase
     /**
      * @return iterable<string, array{string, list<string>}>
      */
+    public static function stopCommands(): iterable
+    {
+        yield 'console' => [self::CONSOLE, ['workerman:server', 'stop']];
+        yield 'front controller' => [self::APP, ['stop']];
+    }
+
+    /**
+     * @see https://github.com/crazy-goat/workerman-bundle/issues/1368
+     * @param list<string> $arguments
+     */
+    #[DataProvider('stopCommands')]
+    public function testAMissingLogDirectoryDoesNotEndTheMaster(string $script, array $arguments): void
+    {
+        \mkdir($this->dir . '/logs');
+        $this->env['WMB_START_LOG'] = $this->dir . '/logs/workerman.log';
+        $this->startDaemonThroughTheFrontController();
+        $master = (int) \file_get_contents($this->dir . '/workerman.pid');
+        \rename($this->dir . '/logs', $this->dir . '/logs.old');
+        \symlink($this->dir . '/nowhere/logs', $this->dir . '/logs');
+
+        $this->reloadAndWait($master);
+
+        [$code, $output, $errors] = $this->runScript($script, $arguments);
+        self::assertSame(0, $code, $output . $errors);
+        $this->assertNoServerProcess();
+    }
+
+    /**
+     * @return iterable<string, array{int, string}>
+     */
+    public static function unwritableReports(): iterable
+    {
+        yield 'status' => [\SIGIOT, 'workerman.status'];
+        yield 'connections' => [\SIGIO, 'workerman.status.connection'];
+    }
+
+    /**
+     * @see https://github.com/crazy-goat/workerman-bundle/issues/1368
+     */
+    #[DataProvider('unwritableReports')]
+    public function testAReportFileThatCannotBeWrittenDoesNotEndTheMaster(int $signal, string $report): void
+    {
+        $this->startDaemonThroughTheFrontController();
+        $master = (int) \file_get_contents($this->dir . '/workerman.pid');
+        \mkdir($this->dir . '/' . $report);
+
+        \posix_kill($master, $signal);
+        self::assertTrue(
+            Wait::until(fn(): bool => \str_contains((string) \file_get_contents($this->dir . '/stdout.log'), $report), 10),
+            'The master must report the failed write',
+        );
+        $this->reloadAndWait($master);
+        [$code, $output, $errors] = $this->runScript(self::APP, ['stop']);
+        self::assertSame(0, $code, $output . $errors);
+        $this->assertNoServerProcess();
+    }
+
+    /**
+     * @see https://github.com/crazy-goat/workerman-bundle/issues/1368
+     */
+    public function testAMissingLogDirectoryGivesOneWarningUntilAWriteWorksAgain(): void
+    {
+        \mkdir($this->dir . '/logs');
+        $this->env['WMB_START_LOG'] = $this->dir . '/logs/workerman.log';
+        $this->startDaemonThroughTheFrontController();
+        $master = (int) \file_get_contents($this->dir . '/workerman.pid');
+        $warnings = fn(): int => \substr_count((string) \file_get_contents($this->dir . '/stdout.log'), 'Cannot write to the log file');
+
+        foreach ([1, 2] as $loss) {
+            \rename($this->dir . '/logs', $this->dir . '/logs.old');
+            $this->reloadAndWait($master);
+            $this->reloadAndWait($master);
+
+            self::assertSame($loss, $warnings());
+
+            \rename($this->dir . '/logs.old', $this->dir . '/logs');
+            $this->reloadAndWait($master);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     */
+    public static function commandsWithoutServer(): iterable
+    {
+        foreach (['stop', 'reload', 'status', 'connections'] as $action) {
+            yield $action . ' through the console' => [self::CONSOLE, ['workerman:server', $action]];
+            yield $action . ' through the front controller' => [self::APP, [$action]];
+        }
+    }
+
+    /**
+     * @see https://github.com/crazy-goat/workerman-bundle/issues/1369
+     * @param list<string> $arguments
+     */
+    #[DataProvider('commandsWithoutServer')]
+    public function testACommandWithoutAServerExitsWithCodeOne(string $script, array $arguments): void
+    {
+        foreach ([null, '999999999'] as $stalePid) {
+            if ($stalePid !== null) {
+                \file_put_contents($this->dir . '/workerman.pid', $stalePid);
+            }
+
+            [$code, $output, $errors] = $this->runScript($script, $arguments);
+
+            self::assertSame(1, $code, $output . $errors);
+            self::assertMatchesRegularExpression('/not run/i', $output . $errors);
+        }
+        \unlink($this->dir . '/workerman.pid');
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     */
     public static function refusedCommands(): iterable
     {
         yield 'zero downtime through the front controller' => [self::APP, ['restart', '-d', '--zero-downtime']];
@@ -297,6 +411,23 @@ final class ServerCommandsE2ETest extends TestCase
 
         self::assertSame(0, $code, $output . $errors);
         self::assertTrue(Wait::until(fn(): bool => $this->request() !== null, 10), $output . $errors);
+    }
+
+    private function startDaemonThroughTheFrontController(): void
+    {
+        [$code, $output, $errors] = $this->runScript(self::APP, ['start', '-d']);
+
+        self::assertSame(0, $code, $output . $errors);
+        self::assertTrue(Wait::until(fn(): bool => $this->request() !== null, 10), $output . $errors);
+    }
+
+    private function reloadAndWait(int $master): void
+    {
+        $previous = $this->request();
+        \posix_kill($master, \SIGUSR1);
+
+        self::assertTrue(Wait::until(fn(): bool => !\in_array($this->request(), [null, $previous], true), 10), 'The master did not reload its worker');
+        self::assertTrue(\posix_kill($master, 0));
     }
 
     private function log(): string

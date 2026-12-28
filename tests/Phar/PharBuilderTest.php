@@ -57,6 +57,10 @@ final class PharBuilderTest extends TestCase
         file_put_contents($this->tempDir . '/var/cache/garbage', 'x');
         file_put_contents($this->tempDir . '/.env', 'SECRET=1');
         file_put_contents($this->tempDir . '/keep.txt', 'keep');
+        mkdir($this->tempDir . '/config', 0755, true);
+        mkdir($this->tempDir . '/vendor/acme/lib/.git', 0755, true);
+        file_put_contents($this->tempDir . '/config/.env', 'SECRET=2');
+        file_put_contents($this->tempDir . '/vendor/acme/lib/.git/config', '[core]');
 
         $pharPath = $this->tempDir . '/build/test.phar';
         (new PharBuilder($this->tempDir, 'test'))->build([
@@ -74,6 +78,8 @@ final class PharBuilderTest extends TestCase
         self::assertFalse(isset($phar['tests/Skipped.php']));
         self::assertFalse(isset($phar['var/cache/garbage']));
         self::assertFalse(isset($phar['.env']));
+        self::assertFalse(isset($phar['config/.env']));
+        self::assertFalse(isset($phar['vendor/acme/lib/.git/config']));
 
         unset($phar);
         \Phar::unlinkArchive($pharPath);
@@ -133,7 +139,7 @@ final class PharBuilderTest extends TestCase
 
         mkdir($this->tempDir . '/src', 0755, true);
         file_put_contents($this->tempDir . '/src/' . str_repeat('a', 60), 'secret');
-        $pharPath = $this->tempDir . '/build/test.phar';
+        $pharPath = $this->tempDir . '/build/pcre-limit.phar';
 
         try {
             (new PharBuilder($this->tempDir, 'test'))->build([
@@ -417,7 +423,7 @@ final class PharBuilderTest extends TestCase
         $distortedRecursion = ini_get('pcre.recursion_limit');
 
         $threw = false;
-        $pharPath = $this->tempDir . '/build/test.phar';
+        $pharPath = $this->tempDir . '/build/unreadable.phar';
         try {
             (new PharBuilder($this->tempDir, 'test'))->build([
                 'kernel_class' => 'App\\Kernel',
@@ -432,10 +438,6 @@ final class PharBuilderTest extends TestCase
         }
 
         self::assertTrue($threw, 'build() was expected to throw on an unreadable source file.');
-
-        if (file_exists($pharPath)) {
-            \Phar::unlinkArchive($pharPath);
-        }
 
         self::assertSame($distortedBacktrack, ini_get('pcre.backtrack_limit'));
         self::assertSame($distortedRecursion, ini_get('pcre.recursion_limit'));

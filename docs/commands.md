@@ -182,8 +182,13 @@ Code 0 means that the master runs and has started the workers.
 It does not mean that each worker is ready.
 A worker that fails later writes to `log_file`, and the master starts it again.
 
-`stop`, `reload`, `status` and `connections` through `public/index.php` exit with code 0 also when no server runs.
-Use `bin/console` if you need the code of these commands.
+`stop`, `reload`, `status` and `connections` exit with code 1 when no server runs.
+This is the same for `bin/console` and for `public/index.php`.
+A `stop` that cannot end the server in time is different.
+`bin/console` then exits with code 1, but `public/index.php` still exits with code 0.
+
+The master removes its PID file just before it ends.
+A `stop` in this short moment reports that no server runs, and exits with code 1.
 
 ### stop, restart and reload
 

@@ -7,6 +7,7 @@ namespace CrazyGoat\WorkermanBundle\Test;
 use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\Process;
 
 #[CoversNothing]
 final class BinDirectoryTest extends TestCase
@@ -556,6 +557,185 @@ final class BinDirectoryTest extends TestCase
         $this->assertFileExists($outside . '/dev/protected.txt', 'refusing must delete nothing');
     }
 
+    public function testDockerTestWorktreeRefusesASymlinkedVarDirectory(): void
+    {
+        $sandbox = sys_get_temp_dir() . '/docker-wt test-' . bin2hex(random_bytes(6));
+        $this->sandboxes[] = $sandbox;
+        $this->initGitRepository($sandbox);
+
+        $outside = $sandbox . '-out';
+        $this->assertTrue(mkdir($outside . '/cache/dev', 0o775, true));
+        $this->assertNotFalse(file_put_contents($outside . '/cache/dev/protected.txt', 'keep'));
+        $this->assertTrue(symlink($outside, $sandbox . '/var'));
+
+        $binDir = $sandbox . '/fake-bin';
+        $this->makeFakeDocker($binDir);
+
+        [$code, $output] = $this->runDockerTestWorktree($sandbox, $binDir, [
+            'FAKE_DOCKER_ARGS_LOG' => $sandbox . '/docker-args.log',
+            'FAKE_DOCKER_STATE_LOG' => $sandbox . '/docker-state.log',
+            'FAKE_DOCKER_WORKTREE' => $sandbox,
+            'FAKE_DOCKER_WRITE_CACHE' => '0',
+        ]);
+
+        $this->assertNotSame(0, $code, $output);
+        $this->assertStringContainsString('refusing to clean symlinked var: ', $output);
+        $this->assertFileExists($outside . '/cache/dev/protected.txt', 'refusing must delete nothing');
+    }
+
+    public function testDockerTestWorktreeRefusesAPathWithAColon(): void
+    {
+        $sandbox = sys_get_temp_dir() . '/docker-wt:test-' . bin2hex(random_bytes(6));
+        $this->sandboxes[] = $sandbox;
+        $this->initGitRepository($sandbox);
+
+        $binDir = $sandbox . '-fake-bin';
+        $this->sandboxes[] = $binDir;
+        $this->makeFakeDocker($binDir);
+        $argsLog = $sandbox . '/docker-args.log';
+
+        [$code, $output] = $this->runDockerTestWorktreeWithArgs([$sandbox], $binDir, [
+            'FAKE_DOCKER_ARGS_LOG' => $argsLog,
+        ]);
+
+        $this->assertNotSame(0, $code, $output);
+        $this->assertStringContainsString("worktree path must not contain ':'", $output);
+        $this->assertFileDoesNotExist($argsLog, 'the path must be refused before any docker call');
+    }
+
+    public function testDockerTestWorktreeGivesValidAndDistinctNamesPerCheckout(): void
+    {
+        $sandbox = sys_get_temp_dir() . '/docker-wt-names-' . bin2hex(random_bytes(6));
+        $this->sandboxes[] = $sandbox;
+        $binDir = $sandbox . '/fake-bin';
+        $this->makeFakeDocker($binDir);
+
+        $names = [];
+        foreach (['first', 'second', 'first'] as $run => $parent) {
+            $worktree = $sandbox . '/' . $parent . '/my checkout (1)';
+            if (!is_dir($worktree)) {
+                $this->initGitRepository($worktree);
+            }
+            $argsLog = $sandbox . '/args-' . $run . '.log';
+
+            [$code, $output] = $this->runDockerTestWorktree($worktree, $binDir, [
+                'FAKE_DOCKER_ARGS_LOG' => $argsLog,
+                'FAKE_DOCKER_STATE_LOG' => $sandbox . '/docker-state.log',
+                'FAKE_DOCKER_WORKTREE' => $worktree,
+            ]);
+
+            $this->assertSame(0, $code, $output);
+            $args = $this->dockerArguments($argsLog);
+            $names[] = $name = $args[(int) array_search('--name', $args, true) + 1];
+            $this->assertMatchesRegularExpression('/^wmb-my-checkout--1--\d+$/D', $name);
+            $this->assertContains('wmb-vendor-' . substr($name, 4) . ':/app/vendor', $args);
+            $this->assertContains('--init', $args);
+        }
+
+        $this->assertNotSame($names[0], $names[1], 'the same basename in two places must not share a name');
+        $this->assertSame($names[0], $names[2], 'the name must be stable for one checkout');
+    }
+
+    public function testDockerTestRunsTheContainerWithAnInitProcess(): void
+    {
+        $sandbox = sys_get_temp_dir() . '/docker-test-' . bin2hex(random_bytes(6));
+        $this->sandboxes[] = $sandbox;
+        $binDir = $sandbox . '/fake-bin';
+        $argsLog = $sandbox . '/docker-args.log';
+        $this->assertTrue(mkdir($sandbox, 0o775, true));
+        $this->makeFakeDocker($binDir);
+
+        $output = [];
+        exec(
+            'cd ' . escapeshellarg($sandbox) . ' && PATH=' . escapeshellarg($binDir . ':' . getenv('PATH'))
+            . ' FAKE_DOCKER_ARGS_LOG=' . escapeshellarg($argsLog)
+            . ' bash ' . escapeshellarg($this->projectDir . '/bin/docker-test') . ' 2>&1',
+            $output,
+            $code,
+        );
+
+        $this->assertSame(0, $code, implode("\n", $output));
+        $this->assertContains('--init', $this->dockerArguments($argsLog));
+    }
+
+    public function testDockerTestWorktreePublishStartsTheDaemonAndRemovesItOnSigterm(): void
+    {
+        $sandbox = sys_get_temp_dir() . '/docker-wt-publish-' . bin2hex(random_bytes(6));
+        $this->sandboxes[] = $sandbox;
+        $this->initGitRepository($sandbox);
+        $binDir = $sandbox . '/fake-bin';
+        $argsLog = $sandbox . '/docker-args.log';
+        $this->makeFakeDocker($binDir);
+
+        $process = $this->startPublish($sandbox, $binDir, ['FAKE_DOCKER_ARGS_LOG' => $argsLog]);
+        $process->waitUntil(static fn(string $type, string $output): bool => str_contains($output, 'daemon running'));
+        $process->signal(15);
+        $process->wait();
+
+        $this->assertStringContainsString('stopping wmb-', $process->getErrorOutput());
+        $args = $this->dockerArguments($argsLog);
+        $this->assertContains('--init', $args);
+        $this->assertContains('-d', $args);
+        $this->assertContains('127.0.0.1::' . TestPorts::DEFAULT_HTTP, $args);
+        $this->assertContains('rm', $args, 'the detached container must be removed');
+    }
+
+    public function testDockerTestWorktreePublishRemovesAContainerThatNeverGetsReady(): void
+    {
+        $sandbox = sys_get_temp_dir() . '/docker-wt-publish-' . bin2hex(random_bytes(6));
+        $this->sandboxes[] = $sandbox;
+        $this->initGitRepository($sandbox);
+        $binDir = $sandbox . '/fake-bin';
+        $argsLog = $sandbox . '/docker-args.log';
+        $this->makeFakeDocker($binDir);
+        $this->assertNotFalse(file_put_contents($binDir . '/sleep', "#!/bin/sh\nexit 0\n"));
+        $this->assertTrue(chmod($binDir . '/sleep', 0o755));
+
+        $process = $this->startPublish($sandbox, $binDir, [
+            'FAKE_DOCKER_ARGS_LOG' => $argsLog,
+            'FAKE_DOCKER_EXEC_EXIT' => '1',
+        ]);
+        $process->wait();
+
+        $this->assertSame(1, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString('daemon failed to start', $process->getErrorOutput());
+        $this->assertContains('rm', $this->dockerArguments($argsLog));
+    }
+
+    /**
+     * @param array<string, string> $environment
+     */
+    private function startPublish(string $worktree, string $binDir, array $environment): Process
+    {
+        $process = new Process(
+            ['bash', $this->projectDir . '/bin/docker-test-worktree', $worktree, '--publish'],
+            null,
+            $environment + [
+                'PATH' => $binDir . ':' . getenv('PATH'),
+                'GIT_DIR' => false,
+                'GIT_WORK_TREE' => false,
+                'WMB_PORT_HTTP' => false,
+                'WMB_PORT_SECOND' => false,
+                'WMB_PORT_THIRD' => false,
+            ],
+        );
+        $process->setTimeout(30);
+        $process->start();
+
+        return $process;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function dockerArguments(string $argsLog): array
+    {
+        $args = file($argsLog, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        $this->assertIsArray($args, 'fake docker must record its arguments');
+
+        return $args;
+    }
+
     public function testDockerTestWorktreeHelpWorksWithoutDocker(): void
     {
         $sandbox = sys_get_temp_dir() . '/docker-wt test-' . bin2hex(random_bytes(6));
@@ -693,6 +873,9 @@ if [[ "$1" == "run" ]]; then
       : > "${FAKE_DOCKER_WORKTREE}/var/cache/${env}/workerman/config.cache.php"
     done
   fi
+fi
+if [[ "$1" == "exec" ]]; then
+  exit "${FAKE_DOCKER_EXEC_EXIT:-0}"
 fi
 exit "${FAKE_DOCKER_EXIT:-0}"
 SH;

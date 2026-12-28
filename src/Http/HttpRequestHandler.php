@@ -108,14 +108,15 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         return $this->pipeline;
     }
 
-    private function sendResponse(TcpConnection $connection, Http\Response $response, Request $request): void
+    private function sendResponse(TcpConnection $connection, Http\Response $response, Request $request): bool
     {
+        $asksToClose = ConnectionIntent::responseAsksToClose($response->getHeaders());
         $responseAlreadySent = $connection->context instanceof \stdClass
             && isset($connection->context->responseSentDirectly);
         if ($responseAlreadySent) {
             unset($connection->context->responseSentDirectly);
 
-            return;
+            return $asksToClose;
         }
 
         $response = $this->withoutBodyForHead($this->withoutContentForStatus(clone $response), $request);
@@ -134,6 +135,8 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         ) {
             $connection->context->pendingCleanup->release($connection, $this->logger ?? new NullLogger());
         }
+
+        return $asksToClose;
     }
 
     private function withoutContentForStatus(WorkermanResponse $response): WorkermanResponse
@@ -246,12 +249,12 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         $this->sentry?->begin();
 
         try {
-            $this->handle($connection, $request);
+            $asksToClose = $this->handle($connection, $request);
         } finally {
             $this->sentry?->end();
         }
 
-        if ($this->shouldCloseConnection($request)) {
+        if ($asksToClose || $this->shouldCloseConnection($request)) {
             FileStream::closeAfter($connection);
         }
 
@@ -271,8 +274,9 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
         FileStream::closeAfter($connection);
     }
 
-    private function handle(TcpConnection $connection, Request $request): void
+    private function handle(TcpConnection $connection, Request $request): bool
     {
+        $asksToClose = false;
         $this->accessLog?->begin($connection);
         $connection->headers = [];
         $controllerCall = fn(Request $input): Http\Response => ($this->controller)($input, $connection);
@@ -280,7 +284,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
         try {
             $response = $pipeline($request, $controllerCall);
-            $this->sendResponse($connection, $response, $request);
+            $asksToClose = $this->sendResponse($connection, $response, $request);
         } catch (\Throwable $e) {
             $clientError = $this->isClientError($e);
             $this->logThrowable($e, $clientError);
@@ -299,5 +303,7 @@ final class HttpRequestHandler implements StaticFileHandlerInterface, Middleware
 
         $this->accessLog?->write($connection, $request);
         $this->doTerminate();
+
+        return $asksToClose;
     }
 }

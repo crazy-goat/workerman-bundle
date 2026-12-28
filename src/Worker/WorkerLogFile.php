@@ -15,6 +15,8 @@ use Workerman\Worker;
  */
 final class WorkerLogFile
 {
+    private static bool $failing = false;
+
     public static function prepare(string $logFile, string $pidDir): ?string
     {
         $account = RootFile::workerAccount();
@@ -44,13 +46,31 @@ final class WorkerLogFile
             Worker::$logFileMaxSize = 0;
         }
 
+        $failure = null;
+        set_error_handler(static function (int $code, string $message) use (&$failure): bool {
+            if ((error_reporting() & $code) !== 0) {
+                $failure ??= $message;
+            }
+
+            return true;
+        });
         try {
             $write();
         } finally {
+            restore_error_handler();
             Worker::$logFileMaxSize = $limit;
         }
 
+        self::report($path, $failure);
         self::share($path);
+    }
+
+    public static function report(string $path, ?string $failure): void
+    {
+        if ($failure !== null && !self::$failing) {
+            error_log(\sprintf('[WARN] Cannot write to the log file "%s", so lines are lost until a write works again: %s', $path, $failure));
+        }
+        self::$failing = $failure !== null;
     }
 
     private static function share(string $path): void

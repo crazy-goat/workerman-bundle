@@ -4,7 +4,10 @@
 declare(strict_types=1);
 
 $exitCode = 0;
-$appDir = __DIR__ . '/../e2e';
+$appDir = dirname(__DIR__) . '/e2e';
+
+putenv('APP_CACHE_DIR');
+putenv('APP_LOG_DIR');
 
 /**
  * @return array{0: list<string>, 1: int}
@@ -46,6 +49,18 @@ function assertEq(mixed $expected, mixed $actual, string $msg): void
     }
 }
 
+function assertRuntimeDirs(string $body, string $runtimeDir): void
+{
+    $data = json_decode($body, true);
+    $cacheDir = (string) ($data['cache_dir'] ?? '');
+    $logDir = (string) ($data['log_dir'] ?? '');
+
+    if (preg_match('#^' . preg_quote($runtimeDir, '#') . '/var/cache/build-[0-9a-f]+-[0-9a-f]+/test$#', $cacheDir) !== 1) {
+        throw new \RuntimeException('The kernel does not use the cache directory of the PHAR build: ' . $cacheDir);
+    }
+    assertEq($runtimeDir . '/var/log', $logDir, 'Log directory of the kernel');
+}
+
 /**
  * @param array{0: list<string>, 1: int} $result
  */
@@ -77,24 +92,19 @@ try {
     echo "=== PHAR E2E Integration Test ===\n\n";
 
     echo "1) Installing dependencies...\n";
+    foreach (['vendor/crazy-goat', 'var', 'build'] as $stale) {
+        exec('rm -rf ' . escapeshellarg($appDir . '/' . $stale), $out, $ret);
+        if ($ret !== 0) {
+            throw new \RuntimeException('Cannot remove ' . $appDir . '/' . $stale);
+        }
+    }
     $out = [];
     exec('composer update --no-interaction --working-dir=' . escapeshellarg($appDir) . ' 2>&1', $out, $ret);
     if ($ret !== 0) {
-        throw new \RuntimeException('Composer install failed');
+        throw new \RuntimeException('Composer install failed (exit ' . $ret . '): ' . implode("\n", $out));
     }
 
     echo "\n2) Building PHAR...\n";
-    $bundleDir = $appDir . '/vendor/crazy-goat/workerman-bundle';
-    $rootDir = dirname($appDir);
-    foreach (['src', 'resources'] as $bundlePath) {
-        exec('rm -rf ' . escapeshellarg($bundleDir . '/' . $bundlePath));
-        exec('cp -a ' . escapeshellarg($rootDir . '/' . $bundlePath) . ' ' . escapeshellarg($bundleDir . '/' . $bundlePath));
-    }
-
-    $cacheDir = $appDir . '/var/cache';
-    if (is_dir($cacheDir)) {
-        exec('rm -rf ' . escapeshellarg($cacheDir));
-    }
     $pharPath = $appDir . '/build/test-app.phar';
     $out = [];
     exec(sprintf(
@@ -118,6 +128,7 @@ try {
     assertEq(200, $code, 'HTTP status');
     $data = json_decode($body, true);
     assertEq('ok', $data['status'] ?? null, 'Response status');
+    assertRuntimeDirs($body, $appDir . '/build');
     echo "   HTTP/{$code}: {$body}\n";
 
     echo "\n5) Server status...\n";

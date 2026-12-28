@@ -25,6 +25,64 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.39
+
+### Front controller commands exit with code 1 when no server runs
+
+`php public/index.php stop`, `reload`, `status` and `connections` printed `not run` and exited with code 0.
+They now exit with code 1, as `bin/console workerman:server` does.
+This is the same for the PHAR and BIN files when they run through the front controller.
+
+A script that stops a server that can be down must accept the code, for example:
+
+```bash
+php public/index.php stop || true
+```
+
+### The PHAR build leaves out nested `.env` and `.git`
+
+Before, the build left out `.env*` and `.git/` only at the project root.
+Now it also leaves out, at each depth, `.env`, each name that starts with `.env.`, and `.git` (directory or file).
+
+If your application reads such a file from the archive, for example `config/.env.dist`, give the file another name.
+The `exclude_patterns` option cannot put a file back.
+
+### `Connection: close` of the application closes the connection
+
+Before, the server sent this header of the response but kept the connection open. A `StreamedResponse` lost the header.
+Now the server sends the whole response, then it closes the connection.
+If your code sets `Connection: close` but the connection must stay open, remove the header.
+
+### Static files have no `Accept-Ranges` header
+
+The static files middleware sent `Accept-Ranges: bytes`, but it answered a `Range` request with `200` and the whole file.
+It now sends no `Accept-Ranges` header. The answer to a `Range` request does not change.
+
+### A root start without a route cache stops
+
+This applies when `root` starts the server with a `user`.
+Before, the server started with a cold cache, and each request got status 500.
+The reason: the start as `root` does not make the route cache, and the `user` cannot add it later.
+Now `start` and `restart` stop with an error that names the cache directory.
+With debug on, they also stop when the route cache is out of date and the `user` cannot write it.
+A `restart` does not stop the running server.
+
+Warm up the full cache as `root` before the start:
+
+```bash
+APP_ENV=prod php bin/console cache:warmup
+```
+
+The check needs a configuration cache of this version, so warm up the cache again after the update.
+
+### Workerman 5.2.3 or newer is required
+
+The bundle now requires `workerman/workerman: ^5.2.3`. The bundle calls `Worker::signalHandler()`. Workerman 5.2.0 to 5.2.2 declare this method `protected`, so a worker that waits for a restart, or a Messenger consumer that gets a signal, ends with an `Error`.
+
+**Migration:** run `composer update workerman/workerman`.
+
+---
+
 ## Upgrading to 0.38
 
 ### A scheduler or a process that cannot boot waits before the next start

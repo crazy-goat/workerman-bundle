@@ -84,8 +84,9 @@ Read why they matter in [Connection timeouts](security.md#connection-timeouts-sl
 The server keeps a connection open after a response, so that the client can send the next request.
 The server closes the connection after the response when:
 
-- the request uses HTTP/1.0, or
-- the request has the header `Connection: close`.
+- the request uses HTTP/1.0,
+- the request has the header `Connection: close`, or
+- the response of the application has the header `Connection: close`.
 
 The response then has the header `Connection: close`.
 A file of 2 MB or more is sent in parts. The server closes the connection after the last part.

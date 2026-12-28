@@ -96,6 +96,7 @@ Notes:
   Use a cron expression for a long plan.
 - A cron expression needs the package `dragonmantank/cron-expression`. Install it with `composer require dragonmantank/cron-expression`. Without it, the text is read as a relative date, and it is most likely not valid.
 - Cron uses the PHP default time zone of the server. Set it with `date.timezone` in `php.ini` or with `date_default_timezone_set()`. An ISO 8601 date and time has its own offset.
+- When daylight saving time ends, the clock shows one hour two times. A cron expression with a time in that hour can then run two times. For example, `30 2 * * *` in `Europe/Warsaw` runs at 02:30 summer time and again at 02:30 winter time. Use the time zone `UTC` when a task must run one time.
 
 ## A timer that fires early
 
@@ -108,6 +109,27 @@ So a restart or a reload before the planned time does not repeat the run.
 
 If the clock is set back by 60 seconds or more, the scheduler counts from the current time, as before.
 A run can then repeat. This can happen with an event loop whose timers do not follow the wall clock, such as `ext-event`.
+
+## A clock that is set back
+
+The timers of the default event loop follow the wall clock.
+When the clock is set back, the pending timer of a task waits until the old planned time.
+
+For an interval task, the scheduler checks the clock each 5 seconds.
+It acts only when the clock is more than 5 seconds behind the time at which it set the timer.
+Then, when the planned time is more than one interval away, it counts one interval from the current time.
+So the task waits at most one interval, its jitter and a few seconds.
+
+The check runs only with the `select` event loop. It uses `SIGALRM` in the scheduler process, not in the processes of the tasks.
+With an event loop whose timers do not follow the wall clock, such as `ext-event`, the run comes on time.
+The next run then counts from the current time.
+
+A cron expression or a date keeps its planned time.
+So the task does not run two times, but it waits until the clock reaches that time.
+Restart the server after a large correction, if the task must not wait.
+
+For an interval task with `'lock' => 'shared'`, the check also moves the end of the lock hold.
+The lock then ends just before the new planned time.
 
 ## Fixed-rate runs
 

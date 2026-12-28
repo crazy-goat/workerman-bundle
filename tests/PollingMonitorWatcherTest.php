@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
-use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\PollingMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Test\Fixtures\PollingMonitorWatcher\CountingPollingMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Test\Fixtures\PollingMonitorWatcher\CountingRecursiveDirectoryIterator;
@@ -61,18 +60,8 @@ final class PollingMonitorWatcherTest extends TestCase
         int $maxFilesPerTick = PollingMonitorWatcher::DEFAULT_MAX_FILES_PER_TICK,
     ): PollingMonitorWatcher {
         $class ??= PollingMonitorWatcher::class;
-        $reflection = new \ReflectionClass($class);
-        $instance = $reflection->newInstanceWithoutConstructor();
-
-        $this->findProperty($reflection, 'worker')->setValue($instance, $worker);
-        $this->findProperty($reflection, 'sourceDir')->setValue($instance, $sourceDir);
-        $this->findProperty($reflection, 'lastMTime')->setValue($instance, \time());
-        $this->findProperty($reflection, 'pollingInterval')->setValue($instance, $pollingInterval);
-        $this->findProperty($reflection, 'maxFilesPerTick')->setValue($instance, $maxFilesPerTick);
-
-        $regexProp = $this->findProperty($reflection, 'filePatternRegex');
-        $compilePatterns = new \ReflectionMethod(FileMonitorWatcher::class, 'compilePatterns');
-        $regexProp->setValue($instance, $compilePatterns->invoke($instance, $filePattern));
+        $instance = new $class($worker, $sourceDir, $filePattern, $pollingInterval, $maxFilesPerTick);
+        $this->setLastMTime($instance, \time());
 
         return $instance;
     }

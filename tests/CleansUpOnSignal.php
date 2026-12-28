@@ -9,8 +9,8 @@ namespace CrazyGoat\WorkermanBundle\Test;
  */
 trait CleansUpOnSignal
 {
-    /** @var list<int> */
-    private array $handledSignals = [];
+    /** @var array<int, callable|int> */
+    private array $replacedHandlers = [];
 
     private bool $asyncSignals = false;
 
@@ -20,24 +20,30 @@ trait CleansUpOnSignal
     {
         $this->asyncSignals = \pcntl_async_signals(true);
         foreach ([SIGINT, SIGTERM] as $signal) {
-            if (\pcntl_signal_get_handler($signal) !== SIG_DFL) {
+            $previous = \pcntl_signal_get_handler($signal);
+            if ($previous === SIG_IGN) {
                 continue;
             }
-            \pcntl_signal($signal, function (int $signal): void {
+            \pcntl_signal($signal, function (int $signal) use ($previous): void {
                 $this->cleanUp();
+                if (\is_callable($previous)) {
+                    (new \ReflectionFunction(\Closure::fromCallable($previous)))->invoke($signal);
+
+                    return;
+                }
                 \pcntl_signal($signal, SIG_DFL);
                 \posix_kill((int) \getmypid(), $signal);
             });
-            $this->handledSignals[] = $signal;
+            $this->replacedHandlers[$signal] = $previous;
         }
     }
 
     private function restoreSignalHandlers(): void
     {
-        foreach ($this->handledSignals as $signal) {
-            \pcntl_signal($signal, SIG_DFL);
+        foreach ($this->replacedHandlers as $signal => $handler) {
+            \pcntl_signal($signal, $handler);
         }
-        $this->handledSignals = [];
+        $this->replacedHandlers = [];
 
         if (\extension_loaded('pcntl')) {
             \pcntl_async_signals($this->asyncSignals);

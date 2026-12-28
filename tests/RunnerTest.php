@@ -224,41 +224,7 @@ final class RunnerTest extends TestCase
 
     public function testWarmupFastChildObservedQuickly(): void
     {
-        $tmpDir = sys_get_temp_dir() . '/workerman_warmup_fast_' . uniqid();
-        mkdir($tmpDir, 0700, true);
-
-        try {
-            $configLoader = new ConfigLoader(
-                projectDir: $tmpDir,
-                cacheDir: $tmpDir . '/var/cache/test',
-                isDebug: false,
-            );
-
-            if ($configLoader->isFresh()) {
-                $this->fail('ConfigLoader must not be fresh (cache file should not exist)');
-            }
-
-            $kernelFactory = new KernelFactory(
-                static fn(): KernelInterface => throw new \RuntimeException('not used'),
-                [],
-            );
-
-            $runner = new FastChildRunner($kernelFactory, 5);
-
-            $start = microtime(true);
-            $this->invokeRunnerMethod($runner, 'warmUpCache', $configLoader);
-            $elapsed = microtime(true) - $start;
-
-            $this->assertLessThan(
-                0.1,
-                $elapsed,
-                sprintf('Fast child should be observed quickly, expected <100 ms, got %.1f ms', $elapsed * 1000),
-            );
-        } finally {
-            if (is_dir($tmpDir)) {
-                $this->removeDir($tmpDir);
-            }
-        }
+        $this->runIsolatedTest('warmup_fast_child');
     }
 
     public function testGrpcWarningRecommendsForkSupportWhenNotSet(): void
@@ -1977,20 +1943,6 @@ final readonly class ForkFailureRunner extends Runner
     protected function fork(): int
     {
         return -1;
-    }
-}
-
-final readonly class FastChildRunner extends Runner
-{
-    protected function fork(): int
-    {
-        $pid = \pcntl_fork();
-        if ($pid === 0) {
-            \posix_kill((int) \getmypid(), \SIGKILL);
-            exit(0);
-        }
-
-        return $pid;
     }
 }
 

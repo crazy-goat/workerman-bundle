@@ -7,6 +7,7 @@ namespace CrazyGoat\WorkermanBundle\Worker;
 use CrazyGoat\WorkermanBundle\Integration\TelemetryFlusher;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Scheduler\ForeignTaskFile;
+use CrazyGoat\WorkermanBundle\Scheduler\IntervalTimers;
 use CrazyGoat\WorkermanBundle\Scheduler\SharedTaskLocks;
 use CrazyGoat\WorkermanBundle\Scheduler\TaskHandler;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\JitterTrigger;
@@ -48,6 +49,8 @@ final class SchedulerWorker
     private ?SharedTaskLocks $sharedLocks = null;
 
     private ?TelemetryFlusher $telemetry = null;
+
+    private ?IntervalTimers $intervalTimers = null;
 
     private ?string $runtimeDir = null;
 
@@ -112,8 +115,10 @@ final class SchedulerWorker
             );
 
             $this->scheduleTasks($schedulerConfig, $handler);
+            $this->intervalTimers()->watch($this->worker::$globalEvent, fn() => $this->rearmOvertakenIntervals(new \DateTimeImmutable()));
         };
         $this->worker->onWorkerStop = function (): void {
+            $this->intervalTimers()->stopWatching();
             $this->telemetry?->shutdown();
         };
         $this->worker->onWorkerReload = function () use ($backoff): void {
@@ -153,6 +158,11 @@ final class SchedulerWorker
         if (\function_exists('posix_geteuid') && posix_geteuid() === 0) {
             RootStateDirectory::runForScheduler(rtrim($runtimeDir, '/'), static fn() => $delete('./workerman.task'));
         }
+    }
+
+    private function intervalTimers(): IntervalTimers
+    {
+        return $this->intervalTimers ??= new IntervalTimers();
     }
 
     private function runtimeDir(): string
@@ -313,6 +323,9 @@ final class SchedulerWorker
         }
 
         if ($scheduleTrigger instanceof PeriodicalTrigger) {
+            if ($this->intervalTimers()->isOvertaken($key, $this->nextRunDates[$key] ?? null, $currentDate)) {
+                unset($this->nextRunDates[$key]);
+            }
             if (!isset($this->nextRunDates[$key]) && isset($this->immediateTasks[$key])) {
                 $nextRunDate = $this->firstImmediateRunDate($scheduleTrigger, $service, $currentDate);
             } else {
@@ -345,7 +358,21 @@ final class SchedulerWorker
                 [$trigger, $service, $taskName, $handler],
             ];
         }
-        $this->worker::$globalEvent?->delay(max(0.001, $interval), $tickCallbacks[$key][0], $tickCallbacks[$key][1]);
+        $timerId = $this->worker::$globalEvent?->delay(max(0.001, $interval), $tickCallbacks[$key][0], $tickCallbacks[$key][1]);
+        if ($scheduleTrigger instanceof PeriodicalTrigger && $timerId !== null) {
+            $this->intervalTimers()->armed($key, $scheduleTrigger, $currentDate, $timerId, [$trigger, $service, $taskName, $handler]);
+        }
+    }
+
+    private function rearmOvertakenIntervals(\DateTimeImmutable $now): void
+    {
+        foreach ($this->intervalTimers()->overtaken($this->nextRunDates, $now) as $key => $timer) {
+            $this->worker::$globalEvent?->offDelay($timer['id']);
+            $this->scheduleCallback(...[...$timer['arguments'], $now]);
+            if (isset($this->nextRunDates[$key])) {
+                $this->sharedLocks?->rebase($key, (float) $this->nextRunDates[$key]->format('U.u') - self::SHARED_LOCK_MARGIN_SECONDS);
+            }
+        }
     }
 
     private function endOfStartedRun(string $key, \DateTimeImmutable $now): \DateTimeImmutable
@@ -444,7 +471,7 @@ final class SchedulerWorker
             $this->handleForkError($trigger, $service, $taskName, $handler);
         } elseif ($pid > 0) {
             if ($lock instanceof LockInterface) {
-                $this->sharedLocks?->watch($pid, $lock, $holdUntil, $taskName);
+                $this->sharedLocks?->watch($pid, $lock, $holdUntil, $taskName, $service->toString());
             }
             $this->handleParent($trigger, $service, $taskName, $handler);
         } else {
@@ -478,8 +505,9 @@ final class SchedulerWorker
         }
 
         $now = new \DateTimeImmutable();
+        $planned = $this->intervalTimers()->isOvertaken($key, $this->nextRunDates[$key] ?? null, $now) ? null : $this->nextRunDates[$key] ?? null;
         $next = $trigger instanceof PeriodicalTrigger
-            ? $trigger->getNextRunDate($this->nextRunDates[$key] ?? $now)
+            ? $trigger->getNextRunDate($planned ?? $now)
             : $trigger->getNextRunDate($this->endOfStartedRun($key, $now));
         if (!$next instanceof \DateTimeImmutable) {
             return null;
@@ -619,6 +647,7 @@ final class SchedulerWorker
         }
 
         $this->worker::$globalEvent?->deleteAllTimer();
+        $this->intervalTimers()->stopWatching();
         $title = str_replace(self::PROCESS_TITLE, sprintf('%s %s', self::PROCESS_TITLE, $taskName), strval(cli_get_process_title()));
         cli_set_process_title($title);
 

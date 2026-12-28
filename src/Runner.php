@@ -28,6 +28,7 @@ use CrazyGoat\WorkermanBundle\Worker\MiddlewareCheck;
 use CrazyGoat\WorkermanBundle\Worker\ProxyProtocol;
 use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
 use CrazyGoat\WorkermanBundle\Worker\RootFile;
+use CrazyGoat\WorkermanBundle\Worker\RouteCacheCheck;
 use CrazyGoat\WorkermanBundle\Worker\SchedulerWorker;
 use CrazyGoat\WorkermanBundle\Worker\ServerWorker;
 use CrazyGoat\WorkermanBundle\Worker\StartReport;
@@ -95,6 +96,7 @@ readonly class Runner implements RunnerInterface
 
         if ($this->isStartOrRestart()) {
             WorkerAccount::assertUsable($config['user'] ?? null, $config['group'] ?? null);
+            RouteCacheCheck::assertUsable($config, $this->kernelFactory->isDebug());
         }
         $consumers = $this->messengerConsumers($config);
         $this->checkStaticRoots($config);
@@ -144,12 +146,14 @@ readonly class Runner implements RunnerInterface
      * @param mixed[] $config
      * @throws InvalidStaticRootException
      * @throws InvalidMessengerConfigException
+     * @throws InvalidCacheDirectoryException
      */
     public function assertStartable(#[\SensitiveParameter] array $config): void
     {
         $this->messengerConsumers($config);
         $this->checkStaticRoots($config);
         $this->checkXSendfileRoots($config);
+        RouteCacheCheck::assertUsable($config, $this->kernelFactory->isDebug());
     }
 
     /**
@@ -531,7 +535,7 @@ readonly class Runner implements RunnerInterface
             dirname($logFile),
             dirname($stdoutFile),
         ] as $runtimeDir) {
-            if (!is_dir($runtimeDir) && !mkdir(directory: $runtimeDir, permissions: 0700, recursive: true) && !is_dir($runtimeDir)) {
+            if (!is_dir($runtimeDir) && !@mkdir(directory: $runtimeDir, permissions: 0700, recursive: true) && !is_dir($runtimeDir) && $this->isStartOrRestart()) {
                 throw new InvalidCacheDirectoryException(\sprintf('Unable to create directory "%s".', $runtimeDir));
             }
         }

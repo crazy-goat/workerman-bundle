@@ -10,6 +10,7 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\WebLink\Link;
 
@@ -102,6 +103,22 @@ final class ResponseTestController extends AbstractController
         return new StreamedBinaryFileResponse($testFile, Response::HTTP_OK, [
             'Content-Type' => 'text/plain',
         ]);
+    }
+
+    #[Route('/response_test_close', name: 'app_response_test_close')]
+    public function closingResponse(Request $request): Response
+    {
+        $value = $request->query->getString('value', 'close');
+        $response = match ($request->query->getString('kind')) {
+            'streamed' => new StreamedResponse(static function (): void {
+                echo str_repeat('0123456789abcdef', 4096);
+            }),
+            'file' => $this->bigFileResponse(),
+            default => new Response('closing body'),
+        };
+        $response->headers->set('Connection', $value);
+
+        return $response;
     }
 
     #[Route('/response_test_temp_file', name: 'app_response_test_temp_file')]

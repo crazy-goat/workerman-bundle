@@ -15,6 +15,7 @@ final class HeadResponse extends WorkermanResponse
         int $status,
         array $headers,
         public readonly int $contentLength,
+        public readonly bool $ofFile = false,
     ) {
         parent::__construct($status, $headers);
     }
