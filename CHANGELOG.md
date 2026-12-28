@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `file_monitor` with `inotify` now watches a `source_dir` again after its parent directory, or a higher one, is deleted and created again. Before, changes in it did not reload the workers (#1390)
+
+## [0.40.0] - 2026-12-28
+
 ### Added
 
 - At `start` and `restart`, the server now writes a warning when `max_connections` of a server does not fit the file descriptor limits (#1268)

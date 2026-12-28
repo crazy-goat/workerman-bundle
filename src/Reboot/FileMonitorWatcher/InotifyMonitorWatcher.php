@@ -23,6 +23,8 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
     /** @var array<int, array<string, true>> */
     private array $fileNamesByWd = [];
     /** @var array<int, array<string, true>> */
+    private array $awaitedNamesByWd = [];
+    /** @var array<int, array<string, true>> */
     private array $matchingFilesByWd = [];
     /** @var array<string, true> */
     private array $loggedWatchFailures = [];
@@ -81,6 +83,51 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
         }
     }
 
+    private function rewatchSources(): void
+    {
+        clearstatcache();
+
+        foreach ([...$this->sourceDir, ...$this->sourceFiles] as $entry) {
+            $parentWd = $this->watchedPaths[dirname($entry)] ?? null;
+            $wasWatched = $parentWd !== null && isset($this->fileNamesByWd[$parentWd][basename($entry)]);
+
+            if (!$this->watchNearestAncestor($entry) || $wasWatched || !file_exists($entry)) {
+                continue;
+            }
+
+            if (in_array($entry, $this->sourceDir, true)) {
+                $this->watchDirTree($entry);
+            }
+            $this->scheduleReload();
+        }
+    }
+
+    private function watchNearestAncestor(string $entry): bool
+    {
+        do {
+            $child = $entry;
+            while (!is_dir($path = dirname($child)) && $path !== $child) {
+                $child = $path;
+            }
+
+            $wd = is_dir($path) ? $this->watchDir($path) : null;
+            if ($wd === null) {
+                return false;
+            }
+
+            if ($child === $entry) {
+                $this->fileNamesByWd[$wd][basename($entry)] = true;
+
+                return true;
+            }
+
+            $this->awaitedNamesByWd[$wd][basename($child)] = true;
+            clearstatcache();
+        } while (is_dir($child));
+
+        return false;
+    }
+
     private function watchTreeDir(string $path): bool
     {
         $wd = $this->watchDir($path);
@@ -108,12 +155,20 @@ final class InotifyMonitorWatcher extends FileMonitorWatcher
         foreach ($events as $event) {
             if ($this->isFlagSet($event['mask'], IN_IGNORED)) {
                 $path = $this->pathByWd[$event['wd']] ?? null;
-                unset($this->pathByWd[$event['wd']], $this->treeWds[$event['wd']], $this->fileNamesByWd[$event['wd']], $this->matchingFilesByWd[$event['wd']]);
+                $heldSource = isset($this->fileNamesByWd[$event['wd']]) || isset($this->awaitedNamesByWd[$event['wd']]);
+                unset($this->pathByWd[$event['wd']], $this->treeWds[$event['wd']], $this->fileNamesByWd[$event['wd']], $this->matchingFilesByWd[$event['wd']], $this->awaitedNamesByWd[$event['wd']]);
                 if ($path !== null) {
                     unset($this->watchedPaths[$path]);
                     unset($this->loggedWatchFailures[$path]);
                 }
+                if ($heldSource) {
+                    $this->rewatchSources();
+                }
                 continue;
+            }
+
+            if (($event['mask'] & (IN_CREATE | IN_MOVED_TO)) !== 0 && isset($this->awaitedNamesByWd[$event['wd']][$event['name']])) {
+                $this->rewatchSources();
             }
 
             $parentPath = $this->pathByWd[$event['wd']] ?? null;
