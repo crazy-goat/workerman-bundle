@@ -170,7 +170,10 @@ final class RestartBackoffTest extends TestCase
 
     #[RequiresPhpExtension('pcntl')]
     #[RequiresPhpExtension('posix')]
-    public function testStopSignalEndsTheWaitEarly(): void
+    #[TestWith([\SIGTERM, 1])]
+    #[TestWith([\SIGUSR1, 0])]
+    #[TestWith([\SIGUSR2, 0])]
+    public function testASignalEndsTheWaitAndOnlyAReloadForgetsTheFailures(int $signal, int $stateFiles): void
     {
         $readyFile = $this->tempDir . '/ready';
         $descriptor = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
@@ -192,8 +195,8 @@ final class RestartBackoffTest extends TestCase
             $pid = proc_get_status($process)['pid'];
             $this->assertGreaterThan(0, $pid);
             $status = 0;
-            $stopped = \CrazyGoat\WorkermanBundle\Util\Wait::until(static function () use ($pid, &$status): bool {
-                posix_kill($pid, SIGTERM);
+            $stopped = \CrazyGoat\WorkermanBundle\Util\Wait::until(static function () use ($pid, $signal, &$status): bool {
+                posix_kill($pid, $signal);
 
                 return \CrazyGoat\WorkermanBundle\Util\Wait::until(
                     static function () use ($pid, &$status): bool {
@@ -208,12 +211,35 @@ final class RestartBackoffTest extends TestCase
                 pcntl_wifexited($status) ? pcntl_wexitstatus($status) === 0 : pcntl_wtermsig($status) === SIGKILL,
                 'The temporary stop handler must end the child cleanly (SIGKILL on grpc hosts)',
             );
+            $this->assertCount($stateFiles, glob($this->tempDir . '/restart/*.json') ?: []);
         } finally {
             if (is_resource($process)) {
                 proc_terminate($process, SIGKILL);
                 proc_close($process);
             }
         }
+    }
+
+    public function testFailuresThatAReloadDeletesDuringTheWaitDoNotComeBack(): void
+    {
+        $sleeps = [];
+        $backoff = new RestartBackoff(
+            runtimeDir: $this->tempDir,
+            delay: 1,
+            sleep: function (int $seconds) use (&$sleeps): void {
+                $sleeps[] = $seconds;
+                if (\count($sleeps) === 3) {
+                    RestartBackoff::reset($this->tempDir);
+                }
+            },
+            now: static fn(): int => 1_000,
+        );
+
+        for ($i = 0; $i < 5; $i++) {
+            $backoff->beforeStart('slot', 'Process', 'worker', $this->noopLog());
+        }
+
+        $this->assertSame([1, 2, 4, 1], $sleeps);
     }
 
     public function testHealthyAfterZeroNeverWaits(): void
