@@ -242,12 +242,22 @@ final readonly class RestartBackoff
 
     public static function reset(string $runtimeDir): void
     {
+        self::deleteStateFiles($runtimeDir, '*');
+    }
+
+    public static function resetFailures(string $runtimeDir): void
+    {
+        self::deleteStateFiles($runtimeDir, '*.json*');
+    }
+
+    private static function deleteStateFiles(string $runtimeDir, string $pattern): void
+    {
         if ($runtimeDir === '') {
             return;
         }
 
-        $delete = static function (string $prefix): void {
-            foreach (glob($prefix . '*') ?: [] as $file) {
+        $delete = static function (string $prefix) use ($pattern): void {
+            foreach (glob($prefix . $pattern) ?: [] as $file) {
                 if (is_file($file)) {
                     @unlink($file);
                 }

@@ -1054,8 +1054,10 @@ final class RunnerTest extends TestCase
         mkdir($tmpDir . '/restart', 0700, true);
         $stateFile = $tmpDir . '/restart/state.json';
         $temporaryFile = $tmpDir . '/restart/state.json.123.tmp';
+        $turnFile = $tmpDir . '/restart/turn.lock';
         file_put_contents($stateFile, '{}');
         file_put_contents($temporaryFile, '{}');
+        file_put_contents($turnFile, '0 1.5');
 
         try {
             Worker::$command = 'start';
@@ -1087,13 +1089,18 @@ final class RunnerTest extends TestCase
 
             $this->assertFileDoesNotExist($stateFile);
             $this->assertFileDoesNotExist($temporaryFile);
+            $this->assertFileDoesNotExist($turnFile);
             $this->assertDirectoryExists($tmpDir . '/restart');
 
             file_put_contents($stateFile, '{}');
+            file_put_contents($temporaryFile, '{}');
+            file_put_contents($turnFile, '0 1.5');
             $onMasterReload = Worker::$onMasterReload;
             $this->assertInstanceOf(\Closure::class, $onMasterReload);
             $onMasterReload();
             $this->assertFileDoesNotExist($stateFile);
+            $this->assertFileDoesNotExist($temporaryFile);
+            $this->assertStringEqualsFile($turnFile, '0 1.5');
         } finally {
             Worker::$command = $command;
             Worker::$onMasterReload = $previousOnMasterReload;

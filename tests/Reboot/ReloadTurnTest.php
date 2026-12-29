@@ -79,6 +79,31 @@ final class ReloadTurnTest extends TestCase
         self::assertTrue($third->acquire());
     }
 
+    public function testAServerReloadKeepsTheTurnAndAStartDeletesIt(): void
+    {
+        self::assertTrue($this->turn(0)->acquire());
+
+        RestartBackoff::resetFailures($this->dir);
+        self::assertFalse($this->turn(1)->acquire());
+
+        RestartBackoff::reset($this->dir);
+        self::assertTrue($this->turn(1)->acquire());
+    }
+
+    public function testTheReplacementOfTheHolderGivesTheTurnBackAfterAServerReload(): void
+    {
+        self::assertTrue($this->turn(0)->acquire());
+        RestartBackoff::resetFailures($this->dir);
+        $replacement = $this->worker();
+        $replacement->id = 0;
+        $replacement->reusePort = true;
+        $replacement->count = 2;
+
+        ReloadTurn::join($replacement, $this->state(), 'server');
+
+        self::assertTrue($this->turn(1)->acquire());
+    }
+
     public function testALinkAtTheTurnFileIsNotOpened(): void
     {
         self::assertTrue($this->turn(0)->acquire());

@@ -543,7 +543,7 @@ readonly class Runner implements RunnerInterface
         Worker::$statusFile = StatusFileReader::pathFor($pidFile);
         $clearOpcache = Utils::clearOpcache(...);
         Worker::$onMasterReload = static function () use ($pidDir, $clearOpcache): void {
-            RestartBackoff::reset($pidDir);
+            RestartBackoff::resetFailures($pidDir);
             $clearOpcache();
         };
         if ($logWarning !== null) {
