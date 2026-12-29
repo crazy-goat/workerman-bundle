@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A worker that cannot boot no longer keeps its old restart wait after a reload that arrives while it starts or waits (#1404)
+
 ## [0.44.0] - 2026-12-28
 
 ### Changed
