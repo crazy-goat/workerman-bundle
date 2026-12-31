@@ -93,6 +93,32 @@ final class RootFileTest extends TestCase
         $this->assertFileDoesNotExist($this->dir . '/victim/log/workerman.log');
     }
 
+    public function testRootMakesAMissingDirectoryWithTheRightsOfTheOwnerOfItsParent(): void
+    {
+        $run = $this->directoryOf('nobody', 'run');
+        symlink($this->dir . '/victim', $run . '/link');
+        lchown($run . '/link', 'nobody');
+
+        $this->assertFalse(RootFile::createDirectory($run . '/link/made/deep'));
+        $this->assertSame(['.', '..'], scandir($this->dir . '/victim'));
+
+        $this->assertTrue(RootFile::createDirectory($run . '/made/deep'));
+        clearstatcache();
+        $this->assertSame($this->uid('nobody'), fileowner($run . '/made'));
+        $this->assertSame($this->uid('nobody'), fileowner($run . '/made/deep'));
+        $this->assertSame(0700, fileperms($run . '/made/deep') & 0777);
+
+        chmod($this->dir . '/victim', 01777);
+        $this->assertTrue(RootFile::createDirectory($this->dir . '/victim/sticky/deep'));
+        clearstatcache();
+        $this->assertSame(0, fileowner($this->dir . '/victim/sticky'));
+        $this->assertSame(0, fileowner($this->dir . '/victim/sticky/deep'));
+
+        $this->assertTrue(RootFile::createDirectory($this->dir . '/own/deep'));
+        $this->assertSame(0, fileowner($this->dir . '/own/deep'));
+        $this->assertSame(0, posix_geteuid());
+    }
+
     public function testRootReplacesAHardLinkWithACopy(): void
     {
         $run = $this->directoryOf('nobody', 'run');

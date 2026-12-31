@@ -10,7 +10,7 @@ final readonly class Chunk
      * @param list<string> $files
      * @param list<string> $methods
      */
-    public function __construct(public array $files, public int $seconds, public array $methods = [])
+    public function __construct(public array $files, public int $seconds, public array $methods = [], public bool $alone = false)
     {
     }
 

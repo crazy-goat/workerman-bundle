@@ -14,7 +14,7 @@ final readonly class RestartBackoff
 
     private const SLEEP_SLICE_MICROSECONDS = 100_000;
 
-    /** @var \Closure(int): void */
+    /** @var \Closure(int, \Closure(): mixed): void */
     private \Closure $sleep;
 
     /** @var \Closure(): int */
@@ -23,7 +23,7 @@ final readonly class RestartBackoff
     private int $maxDelay;
 
     /**
-     * @param \Closure(int): void|null $sleep
+     * @param \Closure(int, \Closure(): mixed): void|null $sleep
      * @param \Closure(): int|null     $now
      */
     public function __construct(
@@ -111,7 +111,11 @@ final readonly class RestartBackoff
                 'startedAt' => 0,
                 'unhealthyLogged' => $state['unhealthyLogged'],
             ]);
-            ($this->sleep)($wait);
+            ($this->sleep)($wait, fn() => $this->forget($key));
+            if ($this->read($key)['failures'] === 0) {
+                $failures = 0;
+                $state['unhealthyLogged'] = false;
+            }
         }
 
         $unhealthyLogged = $state['unhealthyLogged'];
@@ -129,7 +133,7 @@ final readonly class RestartBackoff
 
     public function waitWithoutState(): void
     {
-        ($this->sleep)(self::UNSAVED_WAIT);
+        ($this->sleep)(self::UNSAVED_WAIT, static fn(): null => null);
     }
 
     public function forget(string $key): void
@@ -300,7 +304,10 @@ final readonly class RestartBackoff
         return new WorkerStartException($reason);
     }
 
-    private function interruptibleSleep(int $seconds): void
+    /**
+     * @param \Closure(): mixed $onReload
+     */
+    private function interruptibleSleep(int $seconds, \Closure $onReload): void
     {
         if (!function_exists('pcntl_signal') || !function_exists('pcntl_signal_dispatch')) {
             usleep($seconds * 1_000_000);
@@ -312,7 +319,11 @@ final readonly class RestartBackoff
         $previous = [];
         foreach ($signals as $signal) {
             $previous[$signal] = pcntl_signal_get_handler($signal);
-            pcntl_signal($signal, static function (): never {
+            pcntl_signal($signal, static function (int $signal) use ($onReload): never {
+                if ($signal === SIGUSR1 || $signal === SIGUSR2) {
+                    $onReload();
+                }
+
                 ProcessTerminator::terminate(0);
             }, false);
         }
