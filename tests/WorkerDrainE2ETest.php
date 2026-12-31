@@ -457,6 +457,7 @@ final class WorkerDrainE2ETest extends TestCase
         $this->assertStoppedOnce($old, ['boot', 'request', 'request', 'stopping', 'shutdown']);
     }
 
+    #[Group('alone')]
     public function testTheKernelShutsDownOnceWhenTheDrainReachesItsLimit(): void
     {
         $this->start(stopTimeout: 2);
@@ -479,6 +480,7 @@ final class WorkerDrainE2ETest extends TestCase
         $this->assertStoppedOnce($old, ['boot', 'request', 'stopping', 'shutdown']);
     }
 
+    #[Group('alone')]
     public function testAForegroundStopShutsTheKernelDownBeforeTheMasterKillsTheWorker(): void
     {
         $this->start(stopTimeout: 3);

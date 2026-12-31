@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Worker;
 
+use CrazyGoat\WorkermanBundle\MasterFingerprint;
 use CrazyGoat\WorkermanBundle\Test\App\TestPorts;
 use CrazyGoat\WorkermanBundle\Test\CleansUpOnSignal;
 use CrazyGoat\WorkermanBundle\Test\Fixtures\RuntimeFilesTask;
@@ -425,6 +426,32 @@ final class RuntimeFilesStartTest extends TestCase
         self::assertStringContainsString('[WARN] The workers cannot write to "' . $log . '"', (string) file_get_contents($log));
     }
 
+    #[TestWith(['runtime_files_app.php', 'stop'])]
+    #[TestWith(['runtime_files_app.php', 'reload'])]
+    #[TestWith(['runtime_files_console.php', 'stop'])]
+    #[TestWith(['runtime_files_console.php', 'reload'])]
+    public function testRootSignalsNoOtherProcessThatThePidFileNames(string $script, string $command): void
+    {
+        $this->needRoot();
+        $this->user = 'nobody';
+        mkdir($this->run, 0755);
+        chown($this->run, 'nobody');
+        $victim = proc_open([\PHP_BINARY, '-r', 'sleep(60);'], [], $pipes);
+        self::assertIsResource($victim);
+        $pid = proc_get_status($victim)['pid'];
+        file_put_contents($this->run . '/workerman.pid', (string) $pid);
+        file_put_contents($this->run . '/workerman.pid.fingerprint', (new MasterFingerprint($pid, MasterFingerprint::readStartTimeForPid($pid), 0))->toString());
+
+        [$code, $output] = $this->console($script === 'runtime_files_app.php' ? [$command] : ['workerman:server', $command], $script);
+        $running = proc_get_status($victim)['running'];
+        proc_terminate($victim, SIGKILL);
+        proc_close($victim);
+        unlink($this->run . '/workerman.pid');
+
+        self::assertTrue($running, $output);
+        self::assertSame(1, $code, $output);
+    }
+
     private function assertWorkerWrote(string $log, string $worker): void
     {
         self::assertTrue(
@@ -502,7 +529,7 @@ final class RuntimeFilesStartTest extends TestCase
             [1 => ['file', $output, 'a'], 2 => ['file', $output, 'a']],
             $pipes,
             null,
-            [...getenv(), 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_FILES_DIR' => $this->run, 'WMB_FILES_USER' => $this->user, 'WMB_FILES_PORT' => (string) $this->port, 'WMB_FILES_PID' => $this->pidFile, 'WMB_FILES_EXTRA' => $this->extra, 'WMB_FILES_LOGS' => $this->logs, 'WMB_FILES_LISTEN' => $this->listen, ...($this->logMax === null ? [] : ['WMB_FILES_LOG_MAX' => (string) $this->logMax])],
+            [...getenv(), 'WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE' => '1', 'APP_CACHE_DIR' => $this->dir . '/cache', 'WMB_FILES_DIR' => $this->run, 'WMB_FILES_USER' => $this->user, 'WMB_FILES_PORT' => (string) $this->port, 'WMB_FILES_PID' => $this->pidFile, 'WMB_FILES_EXTRA' => $this->extra, 'WMB_FILES_LOGS' => $this->logs, 'WMB_FILES_LISTEN' => $this->listen, ...($this->logMax === null ? [] : ['WMB_FILES_LOG_MAX' => (string) $this->logMax])],
         );
         self::assertIsResource($process);
         $code = -1;

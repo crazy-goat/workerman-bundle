@@ -81,13 +81,18 @@ final class ParallelRun
                     $this->finished[] = $job;
                     $job->report();
                 }
-                if (!isset($this->running[$slot]) && isset($queue[$next])) {
+                if (!isset($this->running[$slot]) && isset($queue[$next]) && $this->mayStart($queue[$next])) {
                     $this->running[$slot] = new Job($next, $queue[$next], $this->slots()[$slot], $this->environment($slot), $this->coverage);
                     ++$next;
                 }
             }
             usleep(20_000);
         } while ($this->running !== [] || isset($queue[$next]));
+    }
+
+    private function mayStart(Chunk $chunk): bool
+    {
+        return !$chunk->alone || $this->running === [];
     }
 
     private function stopOnSignal(): void

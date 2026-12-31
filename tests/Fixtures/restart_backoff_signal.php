@@ -10,7 +10,9 @@ $runtimeDir = $argv[1] ?? '';
 $readyFile = $argv[2] ?? '';
 
 pcntl_async_signals(false);
-pcntl_signal(SIGTERM, SIG_IGN, false);
+foreach ([SIGTERM, SIGUSR1, SIGUSR2] as $signal) {
+    pcntl_signal($signal, SIG_IGN, false);
+}
 
 $backoff = new RestartBackoff(
     runtimeDir: $runtimeDir,

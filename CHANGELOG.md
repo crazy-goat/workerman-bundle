@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A worker that cannot boot no longer keeps its old restart wait after a reload that arrives while it starts or waits (#1404)
+
+## [0.44.0] - 2026-12-28
+
+### Changed
+
+- **Breaking**: `root` no longer starts the server when another user can change the cache directory, the container files in it or a directory above it. With debug on, it only writes a warning. See [UPGRADE.md](UPGRADE.md#a-root-start-refuses-a-cache-that-another-user-can-change) (#1402)
+
+### Fixed
+
+- When `root` runs a server command and another user can change the directory of `pid_file`, the command checks on Linux that the process is a Workerman master before it sends a signal (#1402)
+- `root` creates missing runtime directories with the same rules as the runtime files (#1402)
+
+### Internal
+
+- CI splits each leg with end-to-end tests over two runners, and the coverage leg over three, so each test job ends in 5 minutes. Tests with the group `alone` run after all others, without parallel tests (#1398) (#1400)
+
+## [0.43.0] - 2026-12-28
+
 ### Internal
 
 - `composer test` runs the tests in parallel and needs less than 5 minutes, not about 30. `composer test:serial` runs them one after the other. Four CI matrix legs run the end-to-end tests on pull requests and pushes, and the weekly run still uses all tests in every leg (#1394)

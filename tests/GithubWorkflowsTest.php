@@ -277,21 +277,21 @@ final class GithubWorkflowsTest extends TestCase
     {
         $content = $this->jobContent('tests');
         preg_match_all(
-            "/- php-version: '([^']+)'\n            symfony-version: '([^']+)'\n(?:            workerman: (lowest)\n)?            e2e: true\n            shard: (\d+\/\d+)\n/",
+            "/- php-version: '([^']+)'\n            symfony-version: '([^']+)'\n(?:            workerman: (lowest)\n)?            e2e: true\n(?:            shard: (\d+\/\d+)\n)?/",
             $content,
             $legs,
-            \PREG_SET_ORDER,
+            \PREG_SET_ORDER | \PREG_UNMATCHED_AS_NULL,
         );
         $shards = [];
         foreach ($legs as $leg) {
-            $shards[trim($leg[1] . ' ' . $leg[2] . ' ' . $leg[3])][] = $leg[4];
+            $shards[trim($leg[1] . ' ' . $leg[2] . ' ' . $leg[3])][] = $leg[4] ?? '';
         }
 
         $this->assertSame([
             '8.2 6.4.*' => ['1/3', '2/3', '3/3'],
-            '8.2 6.4.* lowest' => ['1/3', '2/3', '3/3'],
-            '8.4 7.4.*' => ['1/3', '2/3', '3/3'],
-            '8.5 8.1.*' => ['1/3', '2/3', '3/3'],
+            '8.2 6.4.* lowest' => ['1/2', '2/2'],
+            '8.4 7.4.*' => ['1/2', '2/2'],
+            '8.5 8.1.*' => ['1/2', '2/2'],
         ], $shards);
         $all = "matrix.e2e || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'";
         $this->assertStringContainsString("- name: Run tests without the end-to-end tests\n        if: \${{ !({$all}) }}\n", $content);

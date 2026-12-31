@@ -11,6 +11,7 @@ use CrazyGoat\WorkermanBundle\Handover\Predecessor;
 use CrazyGoat\WorkermanBundle\MasterFingerprint;
 use CrazyGoat\WorkermanBundle\Metrics\MetricsEndpoint;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
+use CrazyGoat\WorkermanBundle\Util\ServerProcess;
 use CrazyGoat\WorkermanBundle\Util\SharedRecord;
 use Workerman\Events\EventInterface;
 use Workerman\Events\Select;
@@ -246,6 +247,12 @@ class MasterWorker extends Worker
         } finally {
             self::$parsingStartCommand = false;
         }
+    }
+
+    protected static function checkMasterIsAlive(int $masterPid): bool
+    {
+        return parent::checkMasterIsAlive($masterPid)
+            && (!HandoverState::otherUsersCanChange(self::$pidFile) || ServerProcess::isMaster($masterPid));
     }
 
     private static function isStartCommand(): bool

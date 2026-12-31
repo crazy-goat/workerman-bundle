@@ -27,6 +27,7 @@ use CrazyGoat\WorkermanBundle\Status\StatusReport;
 use CrazyGoat\WorkermanBundle\Status\StatusText;
 use CrazyGoat\WorkermanBundle\Util\LogFileMaxSize;
 use CrazyGoat\WorkermanBundle\Util\PidFilePath;
+use CrazyGoat\WorkermanBundle\Util\ServerProcess;
 use CrazyGoat\WorkermanBundle\Worker\EventLoop;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
 use CrazyGoat\WorkermanBundle\Worker\MasterWorker;
@@ -81,6 +82,7 @@ final readonly class ServerManager
         $masterPid = $this->getRunningMasterPid();
         $parentPid = $this->processInspector->getParentPid($masterPid);
         $fingerprint = $this->loadMasterFingerprint();
+        $filesAreTrusted = !HandoverState::otherUsersCanChange($this->getConfiguredPidFile());
 
         posix_kill($masterPid, $graceful ? \SIGQUIT : \SIGINT);
 
@@ -94,7 +96,7 @@ final readonly class ServerManager
             return false;
         }
 
-        $this->processInspector->killOrphanedIntermediateFork($parentPid, $fingerprint, $parentPid);
+        $this->processInspector->killOrphanedIntermediateFork($parentPid, $filesAreTrusted ? $fingerprint : null, $parentPid);
         $this->cleanupMasterFingerprint();
 
         return true;
@@ -406,7 +408,7 @@ final readonly class ServerManager
         $masterPid = $this->getMasterPid(true);
         $fingerprint = $this->loadMasterFingerprint();
 
-        return $this->processInspector->isMasterRunning($masterPid, $fingerprint);
+        return $this->isVerifiedMaster($masterPid, $fingerprint);
     }
 
     /**
@@ -466,9 +468,7 @@ final readonly class ServerManager
         $line = \sprintf("[%s] [WARN] The master keeps the code of the console command, so a reload can keep old code, configuration and env values: %s. Restart the server after a change.\n", \date('Y-m-d H:i:s'), $reason);
         $this->configureRootFiles();
         WorkerLogFile::prepare($logFile, \dirname($this->getConfiguredPidFile()));
-        if (!is_dir(\dirname($logFile))) {
-            @mkdir(\dirname($logFile), 0700, true);
-        }
+        RootFile::createDirectory(\dirname($logFile));
         RootFile::access($logFile, static fn(string $path): int|false => @\file_put_contents($path, $line, \FILE_APPEND | \LOCK_EX));
     }
 
@@ -480,11 +480,17 @@ final readonly class ServerManager
         $masterPid = $this->getMasterPid();
         $fingerprint = $this->loadMasterFingerprint();
 
-        if (!$this->processInspector->isMasterRunning($masterPid, $fingerprint)) {
+        if (!$this->isVerifiedMaster($masterPid, $fingerprint)) {
             throw $this->notRunningException($masterPid, $fingerprint);
         }
 
         return $masterPid;
+    }
+
+    private function isVerifiedMaster(int $masterPid, ?MasterFingerprint $fingerprint): bool
+    {
+        return $this->processInspector->isMasterRunning($masterPid, $fingerprint)
+            && (!HandoverState::otherUsersCanChange($this->getConfiguredPidFile()) || ServerProcess::isMaster($masterPid));
     }
 
     private function notRunningException(int $masterPid, ?MasterFingerprint $fingerprint): ServerNotRunningException

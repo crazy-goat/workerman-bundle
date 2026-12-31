@@ -25,6 +25,25 @@ forward-looking view; past migrations live in the sections below.
 
 ---
 
+## Upgrading to 0.44
+
+### A root start refuses a cache that another user can change
+
+When `root` starts the server, only `root` may be able to change the cache directory, the container files in it and each directory above it.
+With debug off, the server now stops with an error if this is not so. With debug on, it writes a `[WARN]` line.
+
+This concerns you when `root` starts the server and, for example, `var/` belongs to `www-data`. It does not matter if you set `user`.
+
+Stop the running server before the upgrade. Then do one of these:
+
+- Start the server as the user that owns the files.
+- Make `root` the owner of the project and of all files in the cache (`chown -R`), and warm up the cache as `root`. Give the `user` only `var/log` and `var/run`.
+- If you trust each user that can change the directory, set `WORKERMAN_TRUST_UNSAFE_CONFIG_CACHE=1`.
+
+See [docs/security.md](docs/security.md#root-start-and-the-cache).
+
+---
+
 ## Upgrading to 0.42
 
 ### A missing static files root no longer cancels a reload
