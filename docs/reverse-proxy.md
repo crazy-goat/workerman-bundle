@@ -276,7 +276,7 @@ Think about this before you use the socket:
 - Symfony then trusts the `X-Forwarded-*` headers of each process that can open the socket. Keep `socket_mode` and `socket_group` narrow.
 - Without `trusted_proxies`, each client has the address `127.0.0.1`. A rule in your app that allows `127.0.0.1` then allows each client. This is also true for a proxy that connects over TCP on the same host.
 - Symfony also has the value `REMOTE_ADDR` for `trusted_proxies`. It trusts each direct peer. On a Unix socket, write `127.0.0.1` instead. Symfony 6.4 reads `REMOTE_ADDR` once, before there is a request, so it then trusts no proxy.
-- In a middleware, do not call `getRemotePort()` on the Workerman connection of a Unix socket. It throws a `TypeError`. `getRemoteIp()` returns an empty string.
+- In a middleware, the Workerman connection of a Unix socket has no client address. `getRemoteIp()` returns an empty string and `getRemotePort()` returns `0`.
 
 In Docker, share the directory of the socket with a named volume between the two containers.
 On macOS, a bind mount does not carry a Unix socket.
