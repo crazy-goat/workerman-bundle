@@ -101,7 +101,6 @@ final class HealthCheckE2ETest extends TestCase
         $client = $this->connect();
         self::assertStringStartsWith('HTTP/1.1 200 ', $this->request('GET', '/_health', client: $client)['head']);
         $server = $this->server;
-        self::assertNotNull($server);
 
         \proc_terminate($server, \SIGQUIT);
 

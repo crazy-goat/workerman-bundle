@@ -35,7 +35,7 @@ final class MessengerConsumerE2ETest extends TestCase
             self::markTestSkipped('pcntl and posix extensions are required.');
         }
 
-        $this->directory = \dirname(__DIR__) . '/var/messenger-e2e-' . \bin2hex(\random_bytes(4));
+        $this->directory = __DIR__ . '/../var/messenger-e2e-' . \bin2hex(\random_bytes(4));
         foreach (['async', 'other', 'failed'] as $queue) {
             \mkdir($this->directory . '/queue/' . $queue, 0700, true);
         }

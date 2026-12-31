@@ -17,7 +17,7 @@ final class ProcessTest extends KernelTestCase
 
     protected function setUp(): void
     {
-        $this->varDir = dirname(__DIR__) . '/var';
+        $this->varDir = __DIR__ . '/../var';
 
         @unlink($this->varDir . '/' . ProcessMarkerPaths::START_MARKER);
         @unlink($this->varDir . '/' . ProcessMarkerPaths::ERROR_MARKER);

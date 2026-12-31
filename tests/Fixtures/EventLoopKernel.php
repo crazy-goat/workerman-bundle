@@ -45,7 +45,7 @@ final class EventLoopKernel extends Kernel
 
     public function loop(): Response
     {
-        return new Response(!Worker::$globalEvent instanceof \Workerman\Events\EventInterface ? 'none' : Worker::$globalEvent::class);
+        return new Response(Worker::$globalEvent instanceof \Workerman\Events\EventInterface ? Worker::$globalEvent::class : 'none');
     }
 
     private function configureContainer(ContainerConfigurator $container): void

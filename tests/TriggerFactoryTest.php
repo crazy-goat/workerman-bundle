@@ -210,7 +210,7 @@ final class TriggerFactoryTest extends TestCase
             }
             PHP;
         $process = proc_open(
-            [PHP_BINARY, '-r', $code, '--', \dirname(__DIR__) . '/vendor/autoload.php'],
+            [PHP_BINARY, '-r', $code, '--', __DIR__ . '/../vendor/autoload.php'],
             [1 => ['pipe', 'w']],
             $pipes,
         );

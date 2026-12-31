@@ -17,7 +17,7 @@ final class ApcuSharedMemoryTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->dir = \dirname(__DIR__) . '/var/apcu-1012-' . \bin2hex(\random_bytes(4));
+        $this->dir = __DIR__ . '/../var/apcu-1012-' . \bin2hex(\random_bytes(4));
         \mkdir($this->dir, 0700, true);
     }
 

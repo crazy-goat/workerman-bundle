@@ -436,7 +436,7 @@ final class CompressionMiddlewareTest extends TestCase
     {
         $code = sprintf(
             'require %s; try { new %s(); } catch (%s $e) { echo $e->getMessage(); }',
-            var_export(\dirname(__DIR__) . '/vendor/autoload.php', true),
+            var_export(__DIR__ . '/../vendor/autoload.php', true),
             CompressionMiddleware::class,
             CompressionMiddlewareException::class,
         );

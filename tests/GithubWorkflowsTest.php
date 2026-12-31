@@ -179,7 +179,7 @@ final class GithubWorkflowsTest extends TestCase
 
     public function testRootOnlyTestsHaveANameThatTheCiFilterSelects(): void
     {
-        $workflow = (string) file_get_contents(dirname(__DIR__) . '/.github/workflows/tests.yaml');
+        $workflow = (string) file_get_contents(__DIR__ . '/../.github/workflows/tests.yaml');
         $unselected = [];
         $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(__DIR__, \FilesystemIterator::SKIP_DOTS));
         foreach ($files as $file) {

@@ -274,10 +274,6 @@ function testSchedulerWorkerHandler(): void
         'handleSigchld',
     ))->getClosure($schedulerWorker);
 
-    if (!$handleSigchld instanceof \Closure) {
-        fail('handleSigchld must be accessible via reflection');
-    }
-
     pcntl_signal(SIGCHLD, $handleSigchld);
 
     $readLogs = function () use ($logFilePath): array {
@@ -419,10 +415,6 @@ function testSchedulerWorkerExceptionLogging(): void
         'handleChild',
     ))->getClosure($schedulerWorker);
 
-    if (!$handleChild instanceof \Closure) {
-        fail('handleChild must be accessible via reflection');
-    }
-
     $service = new \CrazyGoat\WorkermanBundle\Util\ServiceMethod('test.exception.service', '__invoke');
     $taskName = 'test_exception_task';
 
@@ -533,10 +525,6 @@ function testSchedulerWorkerChildSkipsShutdown(): void
         \CrazyGoat\WorkermanBundle\Worker\SchedulerWorker::class,
         'handleChild',
     ))->getClosure($schedulerWorker);
-
-    if (!$handleChild instanceof \Closure) {
-        fail('handleChild must be accessible via reflection');
-    }
 
     $service = new \CrazyGoat\WorkermanBundle\Util\ServiceMethod('test.shutdown.service', '__invoke');
     $taskName = 'shutdown_task';
@@ -689,10 +677,6 @@ function testSigkillNormalWhenGrpc(): void
         \CrazyGoat\WorkermanBundle\Worker\SchedulerWorker::class,
         'handleSigchld',
     ))->getClosure($schedulerWorker);
-
-    if (!$handleSigchld instanceof \Closure) {
-        fail('handleSigchld must be accessible via reflection');
-    }
 
     pcntl_signal(SIGCHLD, $handleSigchld);
 

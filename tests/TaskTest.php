@@ -13,7 +13,7 @@ final class TaskTest extends KernelTestCase
 
     public function testTaskIsRunning(): void
     {
-        $path = dirname(__DIR__) . '/var/task_status.log';
+        $path = __DIR__ . '/../var/task_status.log';
 
         $found = Wait::until(
             static fn(): bool => ($content = @file_get_contents($path)) !== false
@@ -26,7 +26,7 @@ final class TaskTest extends KernelTestCase
 
     public function testSlowTaskRunsDoNotOverlap(): void
     {
-        $path = dirname(__DIR__) . '/var/slow_task.log';
+        $path = __DIR__ . '/../var/slow_task.log';
         @unlink($path);
 
         $enough = Wait::until(

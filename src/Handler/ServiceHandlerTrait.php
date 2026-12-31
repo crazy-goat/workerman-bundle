@@ -36,9 +36,7 @@ trait ServiceHandlerTrait
             $method = $serviceMethod->method;
             $cacheKey = $class . '::' . $method;
 
-            if (!isset($methodExistsCache[$cacheKey])) {
-                $methodExistsCache[$cacheKey] = \method_exists($serviceInstance, $method);
-            }
+            $methodExistsCache[$cacheKey] ??= \method_exists($serviceInstance, $method);
 
             if (!$methodExistsCache[$cacheKey]) {
                 throw new \InvalidArgumentException(

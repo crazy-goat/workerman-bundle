@@ -190,7 +190,7 @@ final class RuntimeTest extends TestCase
         $code = sprintf(
             'require %s; $kernel = new class("test", false) extends \\Symfony\\Component\\HttpKernel\\Kernel { public function registerBundles(): iterable { return []; } public function registerContainerConfiguration(\\Symfony\\Component\\Config\\Loader\\LoaderInterface $loader): void {} };'
             . ' $app = %s; exit((new \\CrazyGoat\\WorkermanBundle\\Runtime(["disable_dotenv" => true]))->getRunner(new \\CrazyGoat\\WorkermanBundle\\KernelFactory(static fn() => $app, []))->run());',
-            var_export(dirname(__DIR__) . '/vendor/autoload.php', true),
+            var_export(__DIR__ . '/../vendor/autoload.php', true),
             $type === HttpCache::class
                 ? 'new \\Symfony\\Component\\HttpKernel\\HttpCache\\HttpCache($kernel, new \\Symfony\\Component\\HttpKernel\\HttpCache\\Store(sys_get_temp_dir() . "/wmb1378-store"))'
                 : 'new \\Symfony\\Component\\HttpFoundation\\Response("MAINTENANCE")',

@@ -18,7 +18,7 @@ final class EarlyHints
     {
         self::$enabled = $enabled;
         if ($enabled) {
-            require_once \dirname(__DIR__) . '/polyfill_headers_send.php';
+            require_once __DIR__ . '/../polyfill_headers_send.php';
         }
     }
 

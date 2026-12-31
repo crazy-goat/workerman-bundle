@@ -20,7 +20,7 @@ abstract class LintScriptTestCase extends TestCase
     {
         parent::setUp();
 
-        $this->script = \dirname(__DIR__) . '/bin/' . $this->getScriptName();
+        $this->script = __DIR__ . '/../bin/' . $this->getScriptName();
         self::assertFileExists($this->script);
 
         $sandbox = sys_get_temp_dir() . '/' . $this->getSandboxPrefix() . bin2hex(random_bytes(6));

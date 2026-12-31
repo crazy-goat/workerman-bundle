@@ -122,7 +122,7 @@ final class ParallelRunnerTest extends TestCase
     {
         foreach ((new TestPlan(__DIR__, true))->chunks() as $chunk) {
             foreach ($chunk->files as $file) {
-                self::assertStringNotContainsString("\n#[Group('e2e')]\n", (string) file_get_contents(\dirname(__DIR__) . '/' . $file), $file);
+                self::assertStringNotContainsString("\n#[Group('e2e')]\n", (string) file_get_contents(__DIR__ . '/../' . $file), $file);
             }
         }
     }
@@ -187,7 +187,7 @@ final class ParallelRunnerTest extends TestCase
      */
     private function methods(string $file): array
     {
-        preg_match_all('/^    public function (test\w+)\(/m', (string) file_get_contents(\dirname(__DIR__) . '/' . $file), $matches);
+        preg_match_all('/^    public function (test\w+)\(/m', (string) file_get_contents(__DIR__ . '/../' . $file), $matches);
 
         return $matches[1];
     }

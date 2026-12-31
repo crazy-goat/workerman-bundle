@@ -161,7 +161,7 @@ final readonly class BinaryFileResponseStrategy implements RequestMethodAwareRes
         if ($tempFileObject instanceof \SplTempFileObject) {
             $stat = $tempFileObject->fstat();
 
-            return is_array($stat) && isset($stat['size']) ? $stat['size'] : 0;
+            return $stat['size'] ?? 0;
         }
 
         $size = $response->getFile()->getSize();

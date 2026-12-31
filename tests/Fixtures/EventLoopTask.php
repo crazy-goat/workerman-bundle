@@ -16,6 +16,6 @@ final readonly class EventLoopTask
 
     public function __invoke(): void
     {
-        file_put_contents($this->dir . '/task.loop', !Worker::$globalEvent instanceof \Workerman\Events\EventInterface ? 'none' : Worker::$globalEvent::class);
+        file_put_contents($this->dir . '/task.loop', Worker::$globalEvent instanceof \Workerman\Events\EventInterface ? Worker::$globalEvent::class : 'none');
     }
 }

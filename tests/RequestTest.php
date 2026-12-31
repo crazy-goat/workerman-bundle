@@ -203,7 +203,7 @@ final class RequestTest extends TestCase
 
     public function testSecurityDocsWarnAboutForwardedHeaderReInjection(): void
     {
-        $security = (string) file_get_contents(\dirname(__DIR__) . '/docs/security.md');
+        $security = (string) file_get_contents(__DIR__ . '/../docs/security.md');
 
         $this->assertStringContainsString('## Middleware Header Re-Injection (Trusted-Proxy Bypass)', $security);
         foreach (['`Request::setHeader()`', '`withHeader()`', '`X-Forwarded-For`', '`Forwarded`', 'setTrustedProxies()'] as $needle) {

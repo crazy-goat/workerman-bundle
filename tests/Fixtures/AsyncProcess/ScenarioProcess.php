@@ -22,13 +22,13 @@ final class ScenarioProcess
     public function timerError(Worker $worker): void
     {
         $this->start($worker);
-        Timer::add(0.1, static fn() => throw new \RuntimeException('from a timer'), [], false);
+        Timer::add(0.1, static fn(): never => throw new \RuntimeException('from a timer'), [], false);
     }
 
     public function connectionError(Worker $worker): void
     {
         $this->start($worker);
-        $this->connect(static fn() => throw new \RuntimeException('from a connection'));
+        $this->connect(static fn(): never => throw new \RuntimeException('from a connection'));
     }
 
     public function errorBeforeReturn(Worker $worker): never
@@ -42,7 +42,7 @@ final class ScenarioProcess
     public function stopError(Worker $worker): void
     {
         $this->start($worker);
-        $worker->onWorkerStop = static fn() => throw new \RuntimeException('from the stop callback');
+        $worker->onWorkerStop = static fn(): never => throw new \RuntimeException('from the stop callback');
         $this->connect(fn() => $this->journal->write('connected'));
     }
 
@@ -54,7 +54,6 @@ final class ScenarioProcess
         $this->connect(function (): void {
             $this->journal->write('connected');
         });
-        \assert($this->client instanceof AsyncTcpConnection);
         $this->client->onClose = function (): void {
             $this->journal->write('closed');
             $this->client?->reconnect(1);
@@ -65,7 +64,7 @@ final class ScenarioProcess
     {
         $this->start($worker);
         $worker->onWorkerStop = fn() => $this->journal->write('stop');
-        Timer::add(0.1, static fn() => throw new \RuntimeException('from a timer'), [], false);
+        Timer::add(0.1, static fn(): never => throw new \RuntimeException('from a timer'), [], false);
     }
 
     public function slowStart(Worker $worker): void

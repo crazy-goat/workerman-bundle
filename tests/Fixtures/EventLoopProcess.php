@@ -16,7 +16,7 @@ final readonly class EventLoopProcess
 
     public function __invoke(): void
     {
-        file_put_contents($this->dir . '/process.loop', !Worker::$globalEvent instanceof \Workerman\Events\EventInterface ? 'none' : Worker::$globalEvent::class);
+        file_put_contents($this->dir . '/process.loop', Worker::$globalEvent instanceof \Workerman\Events\EventInterface ? Worker::$globalEvent::class : 'none');
 
         do {
             sleep(1);

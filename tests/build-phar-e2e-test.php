@@ -4,7 +4,7 @@
 declare(strict_types=1);
 
 $exitCode = 0;
-$appDir = dirname(__DIR__) . '/e2e';
+$appDir = __DIR__ . '/../e2e';
 
 putenv('APP_CACHE_DIR');
 putenv('APP_LOG_DIR');
