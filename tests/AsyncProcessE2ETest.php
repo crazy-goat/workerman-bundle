@@ -33,7 +33,7 @@ final class AsyncProcessE2ETest extends TestCase
             self::markTestSkipped('pcntl and posix extensions are required.');
         }
 
-        $this->directory = __DIR__ . '/../var/async-process-e2e-' . \bin2hex(\random_bytes(4));
+        $this->directory = \dirname(__DIR__) . '/var/async-process-e2e-' . \bin2hex(\random_bytes(4));
         \mkdir($this->directory, 0700, true);
         $this->cleanUpOnSignal();
     }

@@ -83,7 +83,7 @@ final class MasterAccessTest extends TestCase
         \posix_mkfifo($pipe, 0600);
         $code = \sprintf(
             'require %s; exit(%s::denial(%s, true) === null ? 0 : 1);',
-            \var_export(__DIR__ . '/../vendor/autoload.php', true),
+            \var_export(\dirname(__DIR__) . '/vendor/autoload.php', true),
             '\\' . MasterAccess::class,
             \var_export($pipe, true),
         );

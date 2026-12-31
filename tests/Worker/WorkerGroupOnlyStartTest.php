@@ -98,7 +98,7 @@ final class WorkerGroupOnlyStartTest extends TestCase
     private function execute(array $arguments): void
     {
         $process = proc_open(
-            [\PHP_BINARY, __DIR__ . '/../Fixtures/group_only_app.php', ...$arguments],
+            [\PHP_BINARY, \dirname(__DIR__) . '/Fixtures/group_only_app.php', ...$arguments],
             [1 => ['file', $this->dir . '/command.log', 'a'], 2 => ['file', $this->dir . '/command.log', 'a']],
             $pipes,
             null,

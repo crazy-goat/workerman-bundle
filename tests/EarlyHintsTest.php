@@ -101,7 +101,7 @@ final class EarlyHintsTest extends TestCase
 
     public function testComposerAutoloadDoesNotLoadThePolyfill(): void
     {
-        $composer = (string) file_get_contents(__DIR__ . '/../composer.json');
+        $composer = (string) file_get_contents(\dirname(__DIR__) . '/composer.json');
 
         self::assertStringNotContainsString('polyfill_headers_send', $composer);
     }

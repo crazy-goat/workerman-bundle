@@ -16,7 +16,7 @@ final class ChangelogStructureTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->script = __DIR__ . '/../bin/check-changelog.php';
+        $this->script = \dirname(__DIR__) . '/bin/check-changelog.php';
         self::assertFileExists($this->script);
 
         $sandbox = sys_get_temp_dir() . '/check-changelog-test-' . bin2hex(random_bytes(6));

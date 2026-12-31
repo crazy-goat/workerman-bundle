@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Rector\CodeQuality\Rector\Concat\DirnameDirConcatStringToDirectStringPathRector;
 use Rector\Config\RectorConfig;
 use Rector\PHPUnit\Set\PHPUnitSetList;
 use Rector\Symfony\CodeQuality\Rector\MethodCall\CanonicalResponseHeaderNameRector;
@@ -12,4 +13,7 @@ return RectorConfig::configure()
     ->withPhpSets(php82: true)
     ->withSets([PHPUnitSetList::ANNOTATIONS_TO_ATTRIBUTES])
     ->withPreparedSets(deadCode: true, codeQuality: true, typeDeclarations: true, symfonyCodeQuality: true)
-    ->withSkip([CanonicalResponseHeaderNameRector::class => [__DIR__ . '/tests', __DIR__ . '/benchmarks']]);
+    ->withSkip([
+        CanonicalResponseHeaderNameRector::class => [__DIR__ . '/tests', __DIR__ . '/benchmarks'],
+        DirnameDirConcatStringToDirectStringPathRector::class,
+    ]);
