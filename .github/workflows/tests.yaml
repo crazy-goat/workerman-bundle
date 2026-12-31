@@ -70,16 +70,45 @@ jobs:
         run: bin/lint.sh
 
   tests:
-    name: Tests
+    name: Tests (${{ matrix.php-version }}, ${{ matrix.symfony-version }}${{ matrix.workerman && ', lowest Workerman' || '' }}${{ matrix.shard && format(', all tests {0}', matrix.shard) || '' }})
     runs-on: ubuntu-latest
     needs: [changes, lint]
     if: needs.changes.outputs.code == 'true'
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
+        # Legs without `e2e` skip the PHPUnit group `e2e` on pull requests and pushes.
+        # The scheduled run and a manual run use all tests in every leg.
+        # `shard` splits the tests of a leg over several runners: a test job must end in 5 minutes.
         include:
           - php-version: '8.2'
             symfony-version: '6.4.*'
+            e2e: true
+            shard: 1/3
+            coverage: true
+          - php-version: '8.2'
+            symfony-version: '6.4.*'
+            e2e: true
+            shard: 2/3
+            coverage: true
+          - php-version: '8.2'
+            symfony-version: '6.4.*'
+            e2e: true
+            shard: 3/3
+            coverage: true
+
+          # The lowest Workerman version that composer.json allows.
+          - php-version: '8.2'
+            symfony-version: '6.4.*'
+            workerman: lowest
+            e2e: true
+            shard: 1/2
+          - php-version: '8.2'
+            symfony-version: '6.4.*'
+            workerman: lowest
+            e2e: true
+            shard: 2/2
 
           - php-version: '8.3'
             symfony-version: '6.4.*'
@@ -90,6 +119,12 @@ jobs:
             symfony-version: '6.4.*'
           - php-version: '8.4'
             symfony-version: '7.4.*'
+            e2e: true
+            shard: 1/2
+          - php-version: '8.4'
+            symfony-version: '7.4.*'
+            e2e: true
+            shard: 2/2
           - php-version: '8.4'
             symfony-version: '8.1.*'
 
@@ -99,6 +134,12 @@ jobs:
             symfony-version: '7.4.*'
           - php-version: '8.5'
             symfony-version: '8.1.*'
+            e2e: true
+            shard: 1/2
+          - php-version: '8.5'
+            symfony-version: '8.1.*'
+            e2e: true
+            shard: 2/2
 
     steps:
       - name: Checkout
@@ -108,7 +149,7 @@ jobs:
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
         with:
           php-version: ${{ matrix.php-version }}
-          extensions: zip, inotify, pcntl, posix
+          extensions: zip, inotify, pcntl, posix, sockets, apcu
           coverage: pcov
           ini-values: pcov.directory=src,phar.readonly=0
 
@@ -127,37 +168,156 @@ jobs:
       - name: Update dependencies
         run: composer update --no-interaction --prefer-dist
 
-      - name: Run tests with coverage
+      - name: Install the lowest supported Workerman
+        if: matrix.workerman == 'lowest'
+        run: |
+          set -euo pipefail
+          composer update --no-interaction --prefer-dist --prefer-lowest workerman/workerman
+          constraint="$(jq -r '.require["workerman/workerman"]' composer.json)"
+          installed="$(composer show workerman/workerman --format=json | jq -r '.versions[0]')"
+          echo "composer.json: $constraint, installed: $installed"
+          [ "$installed" = "v${constraint#^}" ]
+
+      - name: Run tests without the end-to-end tests
+        if: ${{ !(matrix.e2e || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         env:
           WORKERMAN_REQUIRE_LIVE_SERVER: '1'
-        run: composer test:coverage
+        run: composer test:no-e2e
 
-      - name: Check coverage threshold
-        # Gate on the lowest supported matrix leg only. The threshold is
-        # defined once in composer.json (coverage:check) and per-leg coverage
-        # is stable within ~0.1pp, so nine identical gates are wasted signal.
-        if: matrix.php-version == '8.2' && matrix.symfony-version == '6.4.*'
-        run: composer coverage:check
+      - name: Run tests
+        if: (matrix.e2e || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !matrix.coverage
+        env:
+          WORKERMAN_REQUIRE_LIVE_SERVER: '1'
+        run: composer test -- --shard=${{ matrix.shard || '1/1' }}
+
+      - name: Run tests with coverage
+        if: matrix.coverage
+        env:
+          WORKERMAN_REQUIRE_LIVE_SERVER: '1'
+        run: composer test:coverage -- --shard=${{ matrix.shard }}
 
       - name: Sanitize artifact name
-        if: always()
+        if: always() && matrix.coverage
         id: artifact
         run: |
-          name="coverage-${{ matrix.php-version }}-${{ matrix.symfony-version }}"
-          name="${name//\*/x}"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
+          shard="${{ matrix.shard }}"
+          echo "name=coverage-part-${shard%/*}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload coverage part
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always() && matrix.coverage
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: var/coverage.cov
+          if-no-files-found: error
+
+  # The coverage legs run on the lowest supported PHP and Symfony. The threshold is defined
+  # once in composer.json (coverage:check).
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [changes, tests]
+    if: needs.changes.outputs.code == 'true'
+    env:
+      GH_TOKEN: ${{ github.token }}
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.2'
+          extensions: zip, pcntl, posix
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Merge the coverage parts
+        run: |
+          set -euo pipefail
+          mkdir -p var
+          gh run download "$GITHUB_RUN_ID" --pattern 'coverage-part-*' --dir var/coverage-parts
+          test "$(find var/coverage-parts -name coverage.cov | wc -l)" -eq 3
+          php bin/test-parallel.php --merge-coverage=var/coverage-parts
+
+      - name: Check coverage threshold
+        run: composer coverage:check
 
       - name: Upload coverage report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: ${{ steps.artifact.outputs.name }}
+          name: coverage
           path: var/coverage.xml
           if-no-files-found: ignore
+
+  phar-e2e:
+    name: PHAR E2E
+    runs-on: ubuntu-latest
+    needs: [changes, lint]
+    if: needs.changes.outputs.code == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.2'
+          extensions: zip, pcntl, posix
+          ini-values: phar.readonly=0
+          tools: composer:v2
+
+      - name: Create var directory
+        run: mkdir -p var
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Build and boot the PHAR
+        run: composer test:build:phar
+
+  docker:
+    name: Docker test image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [changes, lint]
+    if: needs.changes.outputs.code == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # GID 20 is the group of macOS users; the Debian base image already has a group with it.
+      - name: Build the image with an existing GID
+        run: |
+          set -euo pipefail
+          docker build -t workerman-bundle-test --build-arg APP_UID=1000 --build-arg APP_GID=20 .
+          docker run --rm --entrypoint sh workerman-bundle-test -c \
+            'set -eu; getent group 20; test "$(id -u app)" = 1000; test "$(id -g app)" = 20'
+
+      # The helper builds the image again, with the UID and GID of the runner. The test
+      # script of the linked worktree is narrowed: git in the container, and a test
+      # that restarts a daemon and so needs the init process.
+      - name: Run a linked worktree in the container
+        run: |
+          set -euo pipefail
+          docker image rm workerman-bundle-test
+          worktree="$RUNNER_TEMP/linked-worktree"
+          git worktree add --detach "$worktree"
+          jq '.scripts.test = "php -d phar.readonly=0 vendor/bin/phpunit --no-coverage tests/LintScopeTest.php tests/UnixSocketE2ETest.php"' \
+            composer.json > "$worktree/composer.json"
+          bin/docker-test-worktree "$worktree"
 
   tests-root-permissions:
     name: Tests (root-only cache permissions)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: [changes, lint]
     if: needs.changes.outputs.code == 'true'
     steps:
@@ -181,25 +341,48 @@ jobs:
       - name: Run root-only permission tests and reject skips
         run: |
           set -euo pipefail
-          filter='testLoadFromCacheRefusesGroupWritableCacheDirectoryOfForeignGroup|testLoadFromCacheRefusesCacheFileOwnedByAnotherUser|testLoadFromCacheProceedsWithWarningForForeignOwnedFileWhenTrustSet'
           php_bin="$(command -v php)"
-          output="$(sudo "$php_bin" vendor/bin/phpunit --no-coverage --filter="$filter" tests/ConfigLoaderTest.php 2>&1)" || {
-            printf '%s\n' "$output"
-            exit 1
-          }
-          printf '%s\n' "$output"
           # PHPUnit 10 prints "OK (3 tests, N assertions)" when clean and
           # "Tests: 3, Assertions: 0, Skipped: 3." when the tests skipped
           # (chgrp/chown failed). A skip here means the root leg lost its
           # privileges, which must fail the job rather than pass silently.
-          if grep -Eq 'some tests were skipped|Skipped: [1-9]' <<<"$output"; then
-            echo 'Root-only cache permission tests were skipped; the leg must run as root.' >&2
-            exit 1
-          fi
-          if ! grep -Eq 'OK \(3 tests|Tests: 3,' <<<"$output"; then
-            echo 'Expected exactly the three root-only cache permission tests to run.' >&2
-            exit 1
-          fi
+          run_root_tests() {
+            local expected="$1" output
+            shift
+            output="$(sudo "$php_bin" vendor/bin/phpunit --no-coverage "$@" 2>&1)" || {
+              printf '%s\n' "$output"
+              exit 1
+            }
+            printf '%s\n' "$output"
+            if grep -Eq 'some tests were skipped|Skipped: [1-9]' <<<"$output"; then
+              echo 'Root-only permission tests were skipped; the leg must run as root.' >&2
+              exit 1
+            fi
+            if ! grep -Eq "OK \($expected tests?,|Tests: $expected," <<<"$output"; then
+              echo "Expected exactly $expected root-only tests from: $*" >&2
+              exit 1
+            fi
+          }
+          filter='testLoadFromCacheRefusesGroupWritableCacheDirectoryOfForeignGroup|testLoadFromCacheRefusesCacheFileOwnedByAnotherUser|testLoadFromCacheProceedsWithWarningForForeignOwnedFileWhenTrustSet'
+          run_root_tests 3 --filter="$filter" tests/ConfigLoaderTest.php
+          run_root_tests 4 --filter='testRoot' tests/Worker/SslContextTest.php
+          run_root_tests 33 --filter='testRoot' tests/Worker/RestartBackoffTest.php
+          run_root_tests 1 --filter='testRoot' tests/ServerCommandsPermissionE2ETest.php
+          run_root_tests 1 --filter='testRoot' tests/RouteCacheStartE2ETest.php
+          run_root_tests 6 --filter='testRoot' tests/Worker/RouteCacheCheckTest.php
+          run_root_tests 1 --filter='testRoot' tests/Util/DirectoryTrustTest.php
+          run_root_tests 2 --filter='testRoot' tests/Worker/UnixSocketWorkerTest.php
+          run_root_tests 11 --filter='testRoot' tests/Worker/WorkerAccountTest.php
+          run_root_tests 1 --filter='testRoot' tests/Worker/WorkerGroupOnlyStartTest.php
+          run_root_tests 14 --filter='testRoot' tests/Worker/RootFileTest.php
+          run_root_tests 11 --filter='testRoot' tests/RootCacheGuardTest.php
+          run_root_tests 25 --filter='testRoot' tests/Worker/RuntimeFilesStartTest.php
+          run_root_tests 1 --filter='testRoot' tests/ServerManagerTest.php
+          run_root_tests 3 --filter='testRoot' tests/Handover/HandoverFilesTest.php
+          run_root_tests 6 --filter='testRoot' tests/ZeroDowntimeRestartE2ETest.php
+          run_root_tests 1 --filter='testRoot' tests/HardExecutionTimeE2ETest.php
+          run_root_tests 13 --filter='testRoot' tests/Worker/SchedulerRootDirectoryTest.php
+          run_root_tests 9 --filter='testRoot' tests/Phar/PharRuntimeE2ETest.php
 
   benchmark:
     name: Benchmark
@@ -226,7 +409,7 @@ jobs:
   # not part of `needs`.
   ci-ok:
     name: ci-ok
-    needs: [changes, docs, lint, tests, tests-root-permissions]
+    needs: [changes, docs, lint, tests, coverage, tests-root-permissions, phar-e2e, docker]
     if: always()
     runs-on: ubuntu-latest
     permissions:

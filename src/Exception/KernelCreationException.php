@@ -4,13 +4,10 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Exception;
 
-/**
- * Exception thrown when kernel creation fails.
- */
 final class KernelCreationException extends KernelException
 {
-    public function __construct()
+    public function __construct(?string $returned = null)
     {
-        parent::__construct('Error creating Kernel instance');
+        parent::__construct('Error creating Kernel instance' . ($returned === null ? '' : sprintf(': the application returned "%s", not a KernelInterface', $returned)));
     }
 }

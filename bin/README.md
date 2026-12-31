@@ -44,6 +44,25 @@ is below a threshold. Usage: `php bin/check-coverage.php <clover.xml> <threshold
 The threshold is required (a number from 0 to 100); without it the script exits 2 and
 never passes. Used by `composer coverage:check`.
 
+### `test-parallel.php`
+
+Runs the PHPUnit suite in parallel. `composer test`, `composer test:no-e2e` and
+`composer test:coverage` use it. Usage:
+`php bin/test-parallel.php [--workers=N] [--shard=1/2] [--without-e2e] [--coverage]`.
+
+- It makes one copy of the checkout per worker in `var/parallel/`. Each copy has its own ports,
+  `var/` directory and test daemon.
+- The workers take test files from one queue. The slowest files start first.
+- `tests/Parallel/slow-tests.txt` lists the slow files with their time in seconds. The runner
+  splits a file of more than 40 seconds by test method.
+- The run fails if a chunk fails, or if the number of tests is not the number that PHPUnit lists.
+- `var/test-times.json` holds the time of each test class after a run. Use it to update the list.
+- `--coverage` merges the coverage of all copies into `var/coverage.xml` and `var/coverage.cov`.
+- `--shard=1/2` runs the first of two halves of the tests. CI uses it to share a leg between runners.
+- `--merge-coverage=<dir>` merges `<dir>/*/coverage.cov` of the shards into `var/coverage.xml`.
+
+The default is 8 workers. Set `WMB_TEST_WORKERS` to change it.
+
 ### `check-changelog.php`
 
 Structurally validates `CHANGELOG.md`: exactly one `[Unreleased]` heading and
@@ -100,6 +119,44 @@ Exit codes: 0 = every type is referenced, 1 = one or more unused types,
 does not match `InvalidCacheDirectoryException`; a `use` import counts as a
 reference, and a self-reference inside the class's own file does not.
 
+### `check-sentence-length.php`
+
+Warns about sentences over 25 words in the user pages: `README.md` and `docs/*.md`,
+without `docs/workflow.md` and `docs/release-workflow.md`. It skips code blocks,
+tables, headings, comments and link targets. `CHANGELOG.md` and `UPGRADE.md` are not
+checked. It prints the number of long sentences and the 10 longest ones. It is a
+warning only: a long sentence never fails `composer lint`. It fails only on an error of the
+script itself, for example a wrong argument or a PHP error.
+
+**Usage:**
+```bash
+php bin/check-sentence-length.php               # what composer lint runs
+php bin/check-sentence-length.php --all         # list every long sentence
+php bin/check-sentence-length.php --root=/path/to/checkout
+```
+
+Exit codes: 0 = always after a check, 2 = usage error.
+
+### `check-test-annotations.php`
+
+Fails when a PHPUnit or PHPBench doc annotation (`@requires`, `@dataProvider`,
+`@group`, `@covers`, `@Revs`, `@Bench\Revs`, …) is left in a docblock under
+`src/`, `tests/`, `benchmarks/`, `bin/`, `e2e/` or `tools/`. The
+`CrazyGoat/no_narrative_comments` PHP-CS-Fixer rule leaves such docblocks alone so
+the annotation is never lost silently (#1194); this check makes sure it is
+converted to the matching attribute. The tag list is shared with the rule
+(`tools/php-cs-fixer/TestAnnotationTags.php`). Wired into `composer lint`;
+`tests/TestAnnotationsLintTest.php` drives the script as a subprocess against
+synthetic fixtures.
+
+**Usage:**
+```bash
+php bin/check-test-annotations.php               # what composer lint runs
+php bin/check-test-annotations.php --root=/path/to/checkout
+```
+
+Exit codes: 0 = no doc annotations, 1 = one or more found, 2 = usage error.
+
 ### `check-upgrade-exceptions.php`
 
 Verifies that the exception-hierarchy tree in `UPGRADE.md` (the `text` fenced
@@ -112,10 +169,14 @@ and every explicit `(extends X)` annotation must match the declaration.
 Since #1045 it also verifies every exception type named in `UPGRADE.md`
 outside the tree — the `| Before | After |` table, per-version prose and the
 `use` / `catch` / `new` references in the PHP examples — against
-`src/Exception/`, so the table cannot drift the way the tree did. A leading
-backslash marks an external type (PHP built-ins like `\InvalidArgumentException`)
-and is skipped; inline code spans are matched fence-aware so a fenced block's
-closing fence cannot shift the span pairing.
+`src/Exception/`, so the table cannot drift the way the tree did. A name
+whose namespace is not `CrazyGoat\WorkermanBundle\...` marks an external
+type (PHP built-ins like `\InvalidArgumentException`, third-party types
+like `Symfony\...\NotFoundHttpException`) and is skipped; inline code
+spans are matched only when their backticks are not adjacent to another
+backtick, so a fenced block's closing fence cannot pair with an inline
+span. `use X as Y;` aliases and every type of a multi-catch clause are
+checked (issue #1105).
 Wired into `composer lint`, so the pre-push hook and the CI Lint job run it
 too; `tests/UpgradeExceptionsLintTest.php` drives the same script as a
 subprocess against synthetic fixtures.
@@ -134,7 +195,7 @@ missing root, missing/unreadable `UPGRADE.md` or `src/Exception/`).
 
 Runs every static analysis, linter and formatter check: `composer validate --strict`,
 `composer audit`, PHP-CS-Fixer (dry run), PHPStan, Rector (dry run), `kb-lint.php`,
-`check-changelog.php`, `check-exception-usage.php`, `check-upgrade-exceptions.php`, `shellcheck` on every shell script
+`check-changelog.php`, `check-exception-usage.php`, `check-upgrade-exceptions.php`, `check-test-annotations.php`, `check-sentence-length.php` (warning only), `shellcheck` on every shell script
 (including extensionless ones such as `docker-test`) and `hadolint` on the Dockerfile.
 It runs every step, even after one failed, and exits non-zero if any failed. A missing
 tool (`shellcheck`, `hadolint`) is a failure. `composer lint` calls this script.

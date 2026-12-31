@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle;
 
 use CrazyGoat\WorkermanBundle\Exception\KernelCreationException;
+use CrazyGoat\WorkermanBundle\Util\DotenvReloader;
 use Symfony\Component\HttpKernel\KernelInterface;
 
 final class KernelFactory
 {
-    private ?KernelInterface $kernel = null;
+    private ?object $application = null;
 
     /**
      * @param mixed[] $args
@@ -20,15 +21,59 @@ final class KernelFactory
 
     public function createKernel(): KernelInterface
     {
-        if (!$this->kernel instanceof KernelInterface) {
-            $this->kernel = ($this->app)(...$this->args);
+        $application = $this->application();
+
+        if (!$application instanceof KernelInterface) {
+            throw new KernelCreationException($application === null ? null : get_debug_type($application));
         }
 
-        if (!$this->kernel instanceof KernelInterface) {
-            throw new KernelCreationException();
+        return $application;
+    }
+
+    /**
+     * @internal
+     */
+    public function otherApplication(): ?object
+    {
+        $application = $this->application();
+
+        return $application instanceof KernelInterface ? null : $application;
+    }
+
+    private function application(): ?object
+    {
+        return $this->application ??= ($this->app)(...$this->args);
+    }
+
+    public function bootKernel(?string $defaultRuntimeMode = null): KernelInterface
+    {
+        $kernel = $this->createKernel();
+        if ($kernel->isDebug()) {
+            DotenvReloader::reload($kernel->getProjectDir());
+        }
+        if ($defaultRuntimeMode !== null) {
+            $kernel = $this->useRuntimeMode($kernel, $defaultRuntimeMode);
+        }
+        $kernel->boot();
+
+        return $kernel;
+    }
+
+    private function useRuntimeMode(KernelInterface $kernel, string $mode): KernelInterface
+    {
+        if (isset($_SERVER['APP_RUNTIME_MODE']) || isset($_ENV['APP_RUNTIME_MODE']) || getenv('APP_RUNTIME_MODE') !== false) {
+            return $kernel;
         }
 
-        return $this->kernel;
+        $_SERVER['APP_RUNTIME_MODE'] = $mode;
+
+        try {
+            $kernel->getContainer();
+        } catch (\LogicException) {
+            return $kernel;
+        }
+
+        return $this->application = clone $kernel;
     }
 
     public function getEnvironment(): string
@@ -48,9 +93,7 @@ final class KernelFactory
 
     public function getCacheDir(): string
     {
-        $runtimeDir = PharHelper::getRuntimeDir($this->getProjectDir());
-
-        return $runtimeDir . '/var/cache/' . $this->getEnvironment();
+        return $this->createKernel()->getCacheDir();
     }
 
     public function getLogDir(): string

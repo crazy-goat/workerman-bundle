@@ -13,6 +13,7 @@ Everything is written in **English**: code, comments, commits, docs, issues, PRs
 - Every open issue in a milestone has one `type:*` and one `priority:*` label.
 - Merge with **squash** only, and only when CI (`ci-ok`) is green on a branch that is up to date with the default branch.
 - Update `CHANGELOG.md` in every PR that changes user-visible behaviour.
+- A change that users do not notice (tests, CI, lint, refactoring) goes under `### Internal`, the last subheading of a version.
 - The coder and the reviewer are **subagents** with a fresh context. They talk through
   two scratch files, `findings.md` and `review.md`, in the worktree root. Both are
   gitignored and never committed.

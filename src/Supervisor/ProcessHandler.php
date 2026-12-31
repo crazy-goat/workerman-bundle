@@ -10,6 +10,7 @@ use CrazyGoat\WorkermanBundle\Handler\ServiceHandlerTrait;
 use CrazyGoat\WorkermanBundle\Util\ServiceMethod;
 use Psr\Container\ContainerInterface;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Workerman\Worker;
 
 final readonly class ProcessHandler
 {
@@ -21,8 +22,22 @@ final readonly class ProcessHandler
     ) {
     }
 
-    public function __invoke(ServiceMethod $serviceMethod, string $processName): void
+    public function __invoke(ServiceMethod $serviceMethod, string $processName, ?Worker $worker = null): bool
     {
-        $this->dispatchAndInvoke($serviceMethod, $processName, ProcessStartEvent::class, ProcessErrorEvent::class);
+        return $this->dispatchAndInvoke(
+            $serviceMethod,
+            $processName,
+            ProcessStartEvent::class,
+            ProcessErrorEvent::class,
+            $worker instanceof Worker ? [$worker] : [],
+        );
+    }
+
+    public function reportError(ServiceMethod $serviceMethod, string $processName, \Throwable $error): void
+    {
+        $service = $this->locator->get($serviceMethod->serviceId);
+        \assert(\is_object($service));
+
+        $this->eventDispatcher->dispatch(new ProcessErrorEvent($error, $service::class, $processName));
     }
 }

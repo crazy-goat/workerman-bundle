@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Exception\InvalidListenAddressException;
 use CrazyGoat\WorkermanBundle\Exception\InvalidMiddlewareException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
+use CrazyGoat\WorkermanBundle\Exception\WorkerStartException;
 use CrazyGoat\WorkermanBundle\Http\HttpRequestHandler;
 use CrazyGoat\WorkermanBundle\Http\MiddlewareDispatchInterface;
+use CrazyGoat\WorkermanBundle\Http\OutputCapture;
 use CrazyGoat\WorkermanBundle\Http\Request;
 use CrazyGoat\WorkermanBundle\Http\Response\ResponseConverter;
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\DefaultResponseStrategy;
@@ -16,8 +19,13 @@ use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Middleware\MiddlewareInterface;
 use CrazyGoat\WorkermanBundle\Middleware\SymfonyController;
 use CrazyGoat\WorkermanBundle\Reboot\Strategy\RebootStrategyInterface;
+use CrazyGoat\WorkermanBundle\Util\PathHash;
+use CrazyGoat\WorkermanBundle\Utils;
 use CrazyGoat\WorkermanBundle\Worker\ServerWorker;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\DependencyInjection\Container;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Workerman\Connection\TcpConnection;
@@ -51,6 +59,7 @@ final class ServerWorkerTest extends TestCase
 
     protected function tearDown(): void
     {
+        OutputCapture::stop();
         Timer::delAll();
 
         if (is_dir($this->tempDir)) {
@@ -110,6 +119,10 @@ final class ServerWorkerTest extends TestCase
 
     public function testUnreadableCertThrowsException(): void
     {
+        if (\function_exists('posix_getuid') && \posix_getuid() === 0) {
+            $this->markTestSkipped('Permission test cannot work as root');
+        }
+
         $certFile = $this->tempDir . '/unreadable_cert.pem';
         touch($certFile);
         chmod($certFile, 0000);
@@ -134,6 +147,10 @@ final class ServerWorkerTest extends TestCase
 
     public function testUnreadableKeyThrowsException(): void
     {
+        if (\function_exists('posix_getuid') && \posix_getuid() === 0) {
+            $this->markTestSkipped('Permission test cannot work as root');
+        }
+
         $certFile = $this->tempDir . '/cert.pem';
         touch($certFile);
         $keyFile = $this->tempDir . '/unreadable_key.pem';
@@ -156,51 +173,98 @@ final class ServerWorkerTest extends TestCase
         );
     }
 
-    public function testReusePortTrueDoesNotThrow(): void
+    public function testReusePortTrueIsAppliedToWorker(): void
     {
-        $serverWorker = new ServerWorker(
+        new ServerWorker(
             $this->createKernelFactory(),
             null,
             null,
             [
-                'name' => 'test-server',
+                'name' => 'reuse-port-true-935',
                 'listen' => 'http://127.0.0.1:8081',
                 'reuse_port' => true,
             ],
         );
 
-        $this->assertInstanceOf(ServerWorker::class, $serverWorker, 'ServerWorker should accept reuse_port=true');
+        $worker = $this->findWorkerByName('[Server] reuse-port-true-935');
+        $this->assertNotNull($worker, 'ServerWorker should accept reuse_port=true');
+        $this->assertTrue($worker->reusePort, 'reuse_port=true must be copied to the Worker');
     }
 
-    public function testReusePortFalseDoesNotThrow(): void
+    public function testReusePortFalseIsAppliedToWorker(): void
     {
-        $serverWorker = new ServerWorker(
+        new ServerWorker(
             $this->createKernelFactory(),
             null,
             null,
             [
-                'name' => 'test-server',
+                'name' => 'reuse-port-false-935',
                 'listen' => 'http://127.0.0.1:8082',
                 'reuse_port' => false,
             ],
         );
 
-        $this->assertInstanceOf(ServerWorker::class, $serverWorker, 'ServerWorker should accept reuse_port=false');
+        $worker = $this->findWorkerByName('[Server] reuse-port-false-935');
+        $this->assertNotNull($worker, 'ServerWorker should accept reuse_port=false');
+        $this->assertFalse($worker->reusePort, 'reuse_port=false must be copied to the Worker');
     }
 
     public function testReusePortDefaultsToFalse(): void
     {
-        $serverWorker = new ServerWorker(
+        new ServerWorker(
             $this->createKernelFactory(),
             null,
             null,
             [
-                'name' => 'test-server',
+                'name' => 'reuse-port-default-935',
                 'listen' => 'http://127.0.0.1:8083',
             ],
         );
 
-        $this->assertInstanceOf(ServerWorker::class, $serverWorker, 'ServerWorker should work without reuse_port key');
+        $worker = $this->findWorkerByName('[Server] reuse-port-default-935');
+        $this->assertNotNull($worker, 'ServerWorker should work without reuse_port key');
+        $this->assertFalse($worker->reusePort, 'reuse_port must default to false');
+    }
+
+    public function testWorkerCopiesUserGroupCountTransportAndListenAddress(): void
+    {
+        new ServerWorker(
+            $this->createKernelFactory(),
+            'www-data',
+            'www-data',
+            [
+                'name' => 'worker-settings-935',
+                'listen' => 'http://127.0.0.1:8088',
+                'processes' => 4,
+            ],
+        );
+
+        $worker = $this->findWorkerByName('[Server] worker-settings-935');
+        $this->assertNotNull($worker);
+        $this->assertSame('www-data', $worker->user);
+        $this->assertSame('www-data', $worker->group);
+        $this->assertSame(4, $worker->count);
+        $this->assertSame('tcp', $worker->transport);
+        $this->assertSame('http://127.0.0.1:8088', $worker->getSocketName());
+    }
+
+    public function testWorkerDefaultsProcessesToDoubleCpuCount(): void
+    {
+        new ServerWorker(
+            $this->createKernelFactory(),
+            null,
+            null,
+            [
+                'name' => 'worker-defaults-935',
+                'listen' => 'http://127.0.0.1:8089',
+            ],
+        );
+
+        $worker = $this->findWorkerByName('[Server] worker-defaults-935');
+        $this->assertNotNull($worker);
+        $this->assertSame(Utils::cpuCount() * 2, $worker->count, 'processes must default to twice the CPU count');
+        $this->assertSame('', $worker->user, 'a missing user must become an empty string');
+        $this->assertSame('', $worker->group, 'a missing group must become an empty string');
     }
 
     public function testNonRegularCertPathThrowsException(): void
@@ -290,14 +354,162 @@ final class ServerWorkerTest extends TestCase
         );
     }
 
-    public function testCorrectSslConfigurationDoesNotThrow(): void
+    public function testHttpsWorkerUsesSslTransportAndTlsContext(): void
     {
         $certFile = $this->tempDir . '/cert.pem';
         $keyFile = $this->tempDir . '/key.pem';
 
         $this->generateSelfSignedCert($certFile, $keyFile);
 
-        $serverWorker = new ServerWorker(
+        new ServerWorker(
+            $this->createKernelFactory(),
+            null,
+            null,
+            [
+                'name' => 'ssl-context-935',
+                'listen' => 'https://0.0.0.0:8443',
+                'local_cert' => $certFile,
+                'local_pk' => $keyFile,
+                'processes' => 2,
+            ],
+        );
+
+        $worker = $this->findWorkerByName('[Server] ssl-context-935');
+        $this->assertNotNull($worker);
+        $this->assertSame('ssl', $worker->transport);
+        $this->assertSame('http://0.0.0.0:8443', $worker->getSocketName());
+        $this->assertSame(2, $worker->count);
+
+        $sslOptions = $this->getWorkerSocketContextOptions($worker)['ssl'] ?? null;
+        if (!\is_array($sslOptions)) {
+            $this->fail('An HTTPS worker must create an SSL stream context');
+        }
+
+        $this->assertSame(
+            ['local_cert' => $certFile, 'local_pk' => $keyFile, 'passphrase' => ''],
+            $sslOptions,
+            'The TLS context must contain only the configured certificate and key, and no passphrase prompt',
+        );
+        $this->assertArrayNotHasKey(
+            'verify_peer',
+            $sslOptions,
+            'ServerWorker must not enable client-certificate verification',
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function socketOptionListens(): iterable
+    {
+        yield 'http' => ['http://[::]:8080'];
+        yield 'https' => ['https://[::]:8443'];
+        yield 'unix socket' => ['http+unix:///run/socket-1016.sock'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('socketOptionListens')]
+    public function testSocketOptionsAreInTheContextNextToTheTlsOptions(string $listen): void
+    {
+        $certFile = $this->tempDir . '/cert.pem';
+        $keyFile = $this->tempDir . '/key.pem';
+        $this->generateSelfSignedCert($certFile, $keyFile);
+
+        new ServerWorker(
+            $this->createKernelFactory(),
+            null,
+            null,
+            [
+                'name' => 'socket-1016 ' . $listen,
+                'listen' => $listen,
+                'local_cert' => $certFile,
+                'local_pk' => $keyFile,
+                'socket' => ['backlog' => 64, 'ipv6_v6only' => false],
+            ],
+        );
+
+        $worker = $this->findWorkerByName('[Server] socket-1016 ' . $listen);
+        $this->assertNotNull($worker);
+        $options = $this->getWorkerSocketContextOptions($worker);
+        $this->assertSame(['backlog' => 64, 'ipv6_v6only' => false], $options['socket'] ?? null);
+        $this->assertSame(
+            str_starts_with($listen, 'https://') ? ['local_cert' => $certFile, 'local_pk' => $keyFile, 'passphrase' => ''] : null,
+            $options['ssl'] ?? null,
+        );
+    }
+
+    public function testWithoutSocketOptionsWorkermanSetsItsBacklog(): void
+    {
+        new ServerWorker($this->createKernelFactory(), null, null, ['name' => 'plain-1016', 'listen' => 'http://0.0.0.0:8080', 'socket' => []]);
+
+        $worker = $this->findWorkerByName('[Server] plain-1016');
+        $this->assertNotNull($worker);
+        $this->assertSame(['socket' => ['backlog' => Worker::DEFAULT_BACKLOG]], $this->getWorkerSocketContextOptions($worker));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, string}>
+     */
+    public static function invalidSocketOptionsAtRuntime(): iterable
+    {
+        yield 'zero backlog' => [['backlog' => 0], 'socket.backlog'];
+        yield 'negative backlog' => [['backlog' => -1], 'socket.backlog'];
+        yield 'backlog that PHP would truncate' => [['backlog' => 2_147_483_648], 'socket.backlog'];
+        yield 'string backlog' => [['backlog' => '10'], 'socket.backlog'];
+        yield 'string ipv6_v6only' => [['ipv6_v6only' => '0'], 'socket.ipv6_v6only'];
+    }
+
+    /**
+     * @param array<string, mixed> $socket
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidSocketOptionsAtRuntime')]
+    public function testInvalidSocketOptionFromAnEnvVarStopsTheStart(array $socket, string $option): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage(sprintf('The "%s" option of the server "test-server"', $option));
+
+        new ServerWorker($this->createKernelFactory(), null, null, ['name' => 'test-server', 'listen' => 'http://0.0.0.0:8080', 'socket' => $socket]);
+    }
+
+    public function testMismatchedCertAndKeyThrowsException(): void
+    {
+        $certFile = $this->tempDir . '/cert.pem';
+        $keyFile = $this->tempDir . '/key.pem';
+        $otherKeyFile = $this->tempDir . '/other-key.pem';
+
+        $this->generateSelfSignedCert($certFile, $keyFile);
+        $this->generatePrivateKey($otherKeyFile);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('do not match');
+        $this->expectExceptionMessage($certFile);
+        $this->expectExceptionMessage($otherKeyFile);
+
+        new ServerWorker(
+            $this->createKernelFactory(),
+            null,
+            null,
+            [
+                'name' => 'test-server',
+                'listen' => 'https://0.0.0.0:8443',
+                'local_cert' => $certFile,
+                'local_pk' => $otherKeyFile,
+            ],
+        );
+    }
+
+    public function testUnparseableCertThrowsException(): void
+    {
+        $certFile = $this->tempDir . '/cert.pem';
+        $keyFile = $this->tempDir . '/key.pem';
+
+        file_put_contents($certFile, "this is not a certificate\n");
+        $this->generatePrivateKey($keyFile);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('not a valid X.509 certificate');
+        $this->expectExceptionMessage($certFile);
+
+        new ServerWorker(
             $this->createKernelFactory(),
             null,
             null,
@@ -308,11 +520,34 @@ final class ServerWorkerTest extends TestCase
                 'local_pk' => $keyFile,
             ],
         );
-
-        $this->assertInstanceOf(ServerWorker::class, $serverWorker);
     }
 
-    /** @dataProvider provideWebSocketListenAddresses */
+    public function testUnparseableKeyThrowsException(): void
+    {
+        $certFile = $this->tempDir . '/cert.pem';
+        $keyFile = $this->tempDir . '/key.pem';
+
+        $this->generateSelfSignedCert($certFile, $keyFile);
+        file_put_contents($keyFile, "this is not a private key\n");
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('not a valid private key');
+        $this->expectExceptionMessage($keyFile);
+
+        new ServerWorker(
+            $this->createKernelFactory(),
+            null,
+            null,
+            [
+                'name' => 'test-server',
+                'listen' => 'https://0.0.0.0:8443',
+                'local_cert' => $certFile,
+                'local_pk' => $keyFile,
+            ],
+        );
+    }
+
+    #[DataProvider('provideWebSocketListenAddresses')]
     public function testWebSocketListenIsRejected(string $listen): void
     {
         $this->expectException(UnsupportedListenSchemeException::class);
@@ -337,6 +572,35 @@ final class ServerWorkerTest extends TestCase
     {
         yield 'ws' => ['ws://0.0.0.0:8080'];
         yield 'wss' => ['wss://0.0.0.0:8443'];
+    }
+
+    #[DataProvider('provideInvalidListenAddresses')]
+    public function testInvalidListenAddressIsRejected(string $listen): void
+    {
+        $this->expectException(InvalidListenAddressException::class);
+        $this->expectExceptionMessage(sprintf('Invalid listen address "%s" for server "web"', $listen));
+
+        new ServerWorker(
+            $this->createKernelFactory(),
+            null,
+            null,
+            [
+                'name' => 'web',
+                'listen' => $listen,
+            ],
+        );
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function provideInvalidListenAddresses(): iterable
+    {
+        yield 'text port' => ['http://127.0.0.1:abc'];
+        yield 'port over the maximum' => ['http://127.0.0.1:70000'];
+        yield 'no port' => ['http://127.0.0.1'];
+        yield 'empty port' => ['http://127.0.0.1:'];
+        yield 'empty host' => ['http://:8080'];
+        yield 'wildcard host' => ['http://*:8080'];
+        yield 'ipv6 without brackets' => ['http://::1:9000'];
     }
 
     public function testRestartBackoffRunsBeforeKernelBoot(): void
@@ -369,16 +633,16 @@ final class ServerWorkerTest extends TestCase
         try {
             $callable($worker);
             $this->fail('The kernel boot exception must escape the worker start callback');
-        } catch (\RuntimeException $e) {
-            $this->assertSame('boot failed', $e->getMessage());
+        } catch (WorkerStartException $e) {
+            $this->assertStringStartsWith('RuntimeException: boot failed in ', $e->getMessage());
         }
 
         $start = microtime(true);
         try {
             $callable($worker);
             $this->fail('The kernel boot exception must escape the second start too');
-        } catch (\RuntimeException $e) {
-            $this->assertSame('boot failed', $e->getMessage());
+        } catch (WorkerStartException $e) {
+            $this->assertStringStartsWith('RuntimeException: boot failed in ', $e->getMessage());
         }
         $elapsed = microtime(true) - $start;
         $this->assertGreaterThan(0.8, $elapsed, 'The second start must wait before booting the kernel');
@@ -716,7 +980,7 @@ final class ServerWorkerTest extends TestCase
 
     public function testOnWorkerStartThrowsForInvalidMiddleware(): void
     {
-        $this->expectException(InvalidMiddlewareException::class);
+        $this->expectException(WorkerStartException::class);
         $this->expectExceptionMessage('Service "app.middleware.invalid" must implement');
 
         $handler = $this->getMockBuilder(StaticFileHandlerInterface::class)
@@ -881,6 +1145,15 @@ final class ServerWorkerTest extends TestCase
         $worker = $this->findWorkerByName('[Server] ows-body-cap');
         $this->assertNotNull($worker);
         $this->assertNotNull($worker->onConnect, 'onConnect should be set when body_size_cap is configured');
+
+        $connection = (new \ReflectionClass(TcpConnection::class))->newInstanceWithoutConstructor();
+        $defaultMaxPackageSize = $connection->maxPackageSize;
+        $this->assertNotSame(8192, $defaultMaxPackageSize);
+
+        $onConnect = $worker->onConnect;
+        $onConnect($connection);
+
+        $this->assertSame(8192, $connection->maxPackageSize);
     }
 
     public function testOnConnectWithoutBodySizeCapDoesNotCrash(): void
@@ -899,15 +1172,6 @@ final class ServerWorkerTest extends TestCase
         $this->assertNotNull($worker->onConnect, 'onConnect should always be set for timeout handling');
     }
 
-    // ──────────────────────────────────────────────
-    // Issue #577 — defence-in-depth: $connection->errorHandler backstop
-    //
-    // Even if HttpRequestHandler's own try/catch misses a throw site added
-    // in the future, the TcpConnection error handler must be set so that
-    // Workerman closes the connection instead of calling Worker::stopAll()
-    // and killing the whole worker process.
-    // ──────────────────────────────────────────────
-
     public function testOnConnectSetsErrorHandlerBackstop(): void
     {
         $kernelFactory = $this->createKernelFactory();
@@ -923,9 +1187,6 @@ final class ServerWorkerTest extends TestCase
         $this->assertNotNull($worker);
         $this->assertNotNull($worker->onConnect, 'onConnect must be set');
 
-        // Instantiate TcpConnection without invoking the constructor so we
-        // don't need a real EventLoop / readable socket. onConnect only
-        // touches $maxPackageSize, $context and $errorHandler.
         $connection = (new \ReflectionClass(TcpConnection::class))->newInstanceWithoutConstructor();
         $connection->context = new \stdClass();
 
@@ -941,8 +1202,6 @@ final class ServerWorkerTest extends TestCase
 
     public function testErrorHandlerBackstopClosesConnectionInsteadOfKillingWorker(): void
     {
-        // The errorHandler installed by onConnect must close the connection
-        // when invoked with a throwable, NOT rethrow or call Worker::stopAll().
         $kernelFactory = $this->createKernelFactory();
 
         new ServerWorker(
@@ -965,8 +1224,6 @@ final class ServerWorkerTest extends TestCase
         $handler = $connection->errorHandler;
         $this->assertNotNull($handler);
 
-        // The backstop logs by design. Capture that expected log output so
-        // this behavioral test does not make the test suite look failed.
         $logFile = tempnam(sys_get_temp_dir(), 'test_backstop_');
         $this->assertNotFalse($logFile);
         ini_set('error_log', $logFile);
@@ -987,10 +1244,6 @@ final class ServerWorkerTest extends TestCase
 
     public function testErrorHandlerBackstopLogsToErrorLog(): void
     {
-        // Major finding from review: the backstop must not silently swallow
-        // throwables — operators need visibility when the defence-in-depth
-        // backstop fires. We assert it writes to error_log with the
-        // exception message.
         $kernelFactory = $this->createKernelFactory();
 
         new ServerWorker(
@@ -1130,6 +1383,8 @@ final class ServerWorkerTest extends TestCase
             $this->assertSame($baseline, $eventLoop->getTimerCount(), 'closing after a request must not remove the shared sweeper');
             $this->assertNull($keepaliveConnection->context, 'worker-level onClose should clear connection context after keepalive close');
         } finally {
+            $idleConnection->destroy();
+            $keepaliveConnection->destroy();
             Timer::delAll();
             @fclose($idlePeer);
             @fclose($keepalivePeer);
@@ -1184,8 +1439,43 @@ final class ServerWorkerTest extends TestCase
             $this->assertNull($connection->context);
             $this->assertSame(0, $eventLoop->getTimerCount(), 'stopping the test event loop clears its timers');
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
+        }
+    }
+
+    public function testSweeperLeavesConnectionsWithoutContextOrLastActivityOpen(): void
+    {
+        $eventLoop = new Select();
+        $worker = $this->createStartedWorkerForTimerTests('ows-sweeper-skips', 1, 1, $eventLoop);
+
+        [$withoutContext, $firstPeer] = $this->createRealConnection($eventLoop);
+        [$withoutActivity, $secondPeer] = $this->createRealConnection($eventLoop);
+        $this->bindConnectionToWorker($withoutContext, $worker);
+        $this->bindConnectionToWorker($withoutActivity, $worker);
+
+        try {
+            $onConnect = $worker->onConnect;
+            $this->assertNotNull($onConnect);
+            $onConnect($withoutActivity);
+            $this->assertInstanceOf(\stdClass::class, $withoutActivity->context);
+            $withoutActivity->context->lastActivity = null;
+            $withoutContext->context = null;
+            (new \ReflectionProperty(TcpConnection::class, 'sendBuffer'))->setValue($withoutContext, 'pending');
+            (new \ReflectionMethod(ServerWorker::class, 'sweepConnection'))->invoke(null, $withoutContext, time() + 10, 1, 1);
+            $this->assertNull($withoutContext->context);
+
+            $this->runEventLoopFor($eventLoop, 2.2);
+
+            $this->assertSame(TcpConnection::STATUS_ESTABLISHED, $withoutContext->getStatus());
+            $this->assertSame(TcpConnection::STATUS_ESTABLISHED, $withoutActivity->getStatus());
+        } finally {
+            $withoutContext->destroy();
+            $withoutActivity->destroy();
+            Timer::delAll();
+            @fclose($firstPeer);
+            @fclose($secondPeer);
         }
     }
 
@@ -1212,15 +1502,12 @@ final class ServerWorkerTest extends TestCase
             $this->assertNull($connection->context);
             $this->assertSame(0, $eventLoop->getTimerCount(), 'stopping the test event loop clears its timers');
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
     }
 
-    /**
-     * Issue #899: a download that takes longer than keepalive_timeout, but keeps
-     * sending data, must not be closed.
-     */
     public function testKeepaliveTimeoutDoesNotCloseConnectionThatKeepsSending(): void
     {
         $eventLoop = new Select();
@@ -1241,9 +1528,6 @@ final class ServerWorkerTest extends TestCase
             $this->startBigFileDownload($connection);
             $this->assertGreaterThan(0, $connection->getSendBufferQueueSize());
 
-            // A slow client: it reads 256 KB every 0.2 s, so the connection makes progress.
-            // It reads in several calls because one fread() returns 8 KB at most, and a
-            // Linux unix socket becomes writable again only after most of its buffer is free.
             $eventLoop->repeat(0.2, static function () use ($peer): void {
                 for ($i = 0; $i < 32; ++$i) {
                     fread($peer, 8192);
@@ -1254,12 +1538,13 @@ final class ServerWorkerTest extends TestCase
 
             $this->assertSame(TcpConnection::STATUS_ESTABLISHED, $connection->getStatus());
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
     }
 
-    public function testKeepaliveTimeoutClosesConnectionWhoseSendIsStalled(): void
+    public function testKeepaliveTimeoutDestroysConnectionWhoseSendIsStalled(): void
     {
         $eventLoop = new Select();
         $worker = $this->createStartedWorkerForTimerTests('ows-keepalive-stalled', 5, 1, $eventLoop);
@@ -1268,31 +1553,111 @@ final class ServerWorkerTest extends TestCase
         $this->bindConnectionToWorker($connection, $worker);
 
         try {
-            $onConnect = $worker->onConnect;
-            $onMessage = $worker->onMessage;
-            $this->assertNotNull($onConnect);
-            $this->assertNotNull($onMessage);
+            $fileHandleId = $this->startStalledDownload($worker, $connection);
 
-            $onConnect($connection);
-            $onMessage($connection, new Request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"));
-            $this->startBigFileDownload($connection);
-            $this->assertGreaterThan(0, $connection->getSendBufferQueueSize());
+            $this->runEventLoopFor($eventLoop, 5.5);
 
-            // The client never reads: no byte moves, so the timeout still applies.
-            $this->runEventLoopFor($eventLoop, 3.5);
-
-            // close() with unsent data leaves the connection in CLOSING until the buffer is flushed.
-            $this->assertContains($connection->getStatus(), [TcpConnection::STATUS_CLOSING, TcpConnection::STATUS_CLOSED]);
+            $this->assertConnectionWasDestroyed($worker, $connection, $fileHandleId);
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
     }
 
     /**
-     * Issue #907: a slow body of the second request on a keep-alive connection gets
-     * connection_timeout, not keepalive_timeout.
+     * @return iterable<string, array{int, int}>
      */
+    public static function provideTimeoutsForClosedConnection(): iterable
+    {
+        yield 'keepalive_timeout' => [5, 1];
+        yield 'keepalive_timeout turned off' => [1, 0];
+    }
+
+    #[DataProvider('provideTimeoutsForClosedConnection')]
+    public function testStalledConnectionClosedByTheApplicationIsDestroyed(int $connectionTimeout, int $keepaliveTimeout): void
+    {
+        $eventLoop = new Select();
+        $worker = $this->createStartedWorkerForTimerTests(
+            sprintf('ows-closing-stalled-%d-%d', $connectionTimeout, $keepaliveTimeout),
+            $connectionTimeout,
+            $keepaliveTimeout,
+            $eventLoop,
+        );
+
+        [$connection, $peer] = $this->createRealConnection($eventLoop);
+        $this->bindConnectionToWorker($connection, $worker);
+
+        try {
+            $fileHandleId = $this->startStalledDownload($worker, $connection);
+            $connection->close();
+
+            $this->runEventLoopFor($eventLoop, 3.5);
+
+            $this->assertConnectionWasDestroyed($worker, $connection, $fileHandleId);
+        } finally {
+            $connection->destroy();
+            Timer::delAll();
+            @fclose($peer);
+        }
+    }
+
+    public function testClosedConnectionThatKeepsSendingIsNotDestroyed(): void
+    {
+        $eventLoop = new Select();
+        $worker = $this->createStartedWorkerForTimerTests('ows-closing-sending', 5, 1, $eventLoop);
+
+        [$connection, $peer] = $this->createRealConnection($eventLoop);
+        $this->bindConnectionToWorker($connection, $worker);
+        stream_set_blocking($peer, false);
+
+        try {
+            $this->startStalledDownload($worker, $connection);
+            $connection->close();
+
+            $eventLoop->repeat(0.2, static function () use ($peer): void {
+                for ($i = 0; $i < 8; ++$i) {
+                    fread($peer, 8192);
+                }
+            });
+
+            $this->runEventLoopFor($eventLoop, 3.5);
+
+            $this->assertSame(TcpConnection::STATUS_CLOSING, $connection->getStatus());
+        } finally {
+            $connection->destroy();
+            Timer::delAll();
+            @fclose($peer);
+        }
+    }
+
+    private function startStalledDownload(Worker $worker, TcpConnection $connection): int
+    {
+        $onConnect = $worker->onConnect;
+        $onMessage = $worker->onMessage;
+        $this->assertNotNull($onConnect);
+        $this->assertNotNull($onMessage);
+
+        $onConnect($connection);
+        $onMessage($connection, new Request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"));
+        $streamsBefore = get_resources('stream');
+        $this->startBigFileDownload($connection);
+        $this->assertGreaterThan(0, $connection->getSendBufferQueueSize());
+
+        $openedIds = array_keys(array_diff_key(get_resources('stream'), $streamsBefore));
+        $this->assertCount(1, $openedIds);
+
+        return $openedIds[0];
+    }
+
+    private function assertConnectionWasDestroyed(Worker $worker, TcpConnection $connection, int $fileHandleId): void
+    {
+        $this->assertSame(TcpConnection::STATUS_CLOSED, $connection->getStatus());
+        $this->assertNull($connection->context);
+        $this->assertArrayNotHasKey($connection->id, $worker->connections);
+        $this->assertArrayNotHasKey($fileHandleId, get_resources('stream'), 'the file handle of the download must be released');
+    }
+
     public function testSlowSecondRequestGetsConnectionTimeoutNotKeepaliveTimeout(): void
     {
         $eventLoop = new Select();
@@ -1305,11 +1670,11 @@ final class ServerWorkerTest extends TestCase
         try {
             $this->startSlowSecondRequest($worker, $connection, $peer, $eventLoop);
 
-            // keepalive_timeout is 1 s. The upload is still slow after 2.5 s, but connection_timeout is 5 s.
             $this->runEventLoopFor($eventLoop, 2.5);
 
             $this->assertSame(TcpConnection::STATUS_ESTABLISHED, $connection->getStatus());
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
@@ -1327,20 +1692,17 @@ final class ServerWorkerTest extends TestCase
         try {
             $this->startSlowSecondRequest($worker, $connection, $peer, $eventLoop);
 
-            // The body never ends, so connection_timeout (2 s) closes the connection.
             $this->runEventLoopFor($eventLoop, 4.5);
 
             $this->assertSame(TcpConnection::STATUS_CLOSED, $connection->getStatus());
         } finally {
+            $connection->destroy();
             Timer::delAll();
             @fclose($peer);
         }
     }
 
     /**
-     * Completes a first request, then starts a second request with a body that is
-     * never completed: the peer sends 1 KB of a 100 KB body every 0.3 s.
-     *
      * @param resource $peer
      */
     private function startSlowSecondRequest(Worker $worker, TcpConnection $connection, $peer, Select $eventLoop): void
@@ -1453,9 +1815,18 @@ final class ServerWorkerTest extends TestCase
     }
 
     /**
-     * Sends a 6 MB file the way a BinaryFileResponse does: Http::encode() streams a
-     * file of 2 MB or more with sendStream(), so the data is not all queued at once.
+     * @return array<string, array<string, mixed>>
      */
+    private function getWorkerSocketContextOptions(Worker $worker): array
+    {
+        $context = (new \ReflectionProperty(Worker::class, 'socketContext'))->getValue($worker);
+        if (!\is_resource($context)) {
+            $this->fail('The Worker must have a stream context when a listen address is configured');
+        }
+
+        return stream_context_get_options($context);
+    }
+
     private function startBigFileDownload(TcpConnection $connection): void
     {
         $file = $this->tempDir . '/big_download.bin';
@@ -1527,8 +1898,6 @@ final class ServerWorkerTest extends TestCase
 
     private function bindConnectionToWorker(TcpConnection $connection, Worker $worker): void
     {
-        // Mirrors Workerman\Worker::acceptTcpConnection(), which copies the worker-level
-        // callbacks onto each accepted connection. Keep in sync if Workerman changes this.
         $connection->worker = $worker;
         $worker->connections[$connection->id] = $connection;
         $connection->onClose = $worker->onClose;
@@ -1544,6 +1913,74 @@ final class ServerWorkerTest extends TestCase
             $eventLoop->stop();
         });
         $eventLoop->run();
+    }
+
+    public function testConfigureHandlerKeysThePathHashWithTheKernelSecret(): void
+    {
+        $container = $this->createMock(Container::class);
+        $container->method('get')->willReturn(static function (): void {
+        });
+        $container->method('hasParameter')->willReturnCallback(static fn(string $name): bool => $name === 'kernel.secret');
+        $container->method('getParameter')->willReturn('the secret');
+        $kernel = $this->createMock(KernelInterface::class);
+        $kernel->method('getContainer')->willReturn($container);
+        $serverWorker = (new \ReflectionClass(ServerWorker::class))->newInstanceWithoutConstructor();
+
+        $keyed = static fn(string $secret): string => substr(hash_hmac('sha256', "workerman-bundle:path\0/a/file", $secret), 0, 16);
+
+        try {
+            PathHash::useSecret(null);
+
+            $this->invokeConfigureHandler($serverWorker, $kernel, ['name' => 'test'], null);
+
+            self::assertSame($keyed('the secret'), PathHash::of('/a/file'));
+            self::assertNotSame($keyed('another secret'), PathHash::of('/a/file'));
+        } finally {
+            PathHash::useSecret(null);
+        }
+    }
+
+    public function testAConnectionThatSomethingElsePausedIsNotResumed(): void
+    {
+        [$connection, $peer] = $this->pairedConnection();
+        (new \ReflectionProperty(TcpConnection::class, 'sendBuffer'))->setValue($connection, 'waiting');
+        $connection->pauseRecv();
+        $serverWorker = (new \ReflectionClass(ServerWorker::class))->newInstanceWithoutConstructor();
+        $handler = (new \ReflectionMethod(ServerWorker::class, 'messageHandler'))->invoke($serverWorker, static function (): void {
+        });
+
+        $handler($connection, new \CrazyGoat\WorkermanBundle\Http\Request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"));
+
+        self::assertNull($connection->onBufferDrain);
+        self::assertTrue((new \ReflectionProperty(TcpConnection::class, 'isPaused'))->getValue($connection));
+        fclose($peer);
+    }
+
+    #[TestWith(['[::1]:5', '::1:5'])]
+    #[TestWith(['[::ffff:10.0.0.1]:5', '10.0.0.1:5'])]
+    #[TestWith(['[fe80::1%eth0]:5', 'fe80::1:5'])]
+    #[TestWith(['10.0.0.1:5', '10.0.0.1:5'])]
+    public function testThePeerAddressLosesBracketsMappedFormAndZone(string $peer, string $expected): void
+    {
+        [$connection, $other] = $this->pairedConnection();
+        (new \ReflectionProperty(TcpConnection::class, 'remoteAddress'))->setValue($connection, $peer);
+        $serverWorker = (new \ReflectionClass(ServerWorker::class))->newInstanceWithoutConstructor();
+
+        (new \ReflectionMethod(ServerWorker::class, 'usePlainPeerAddress'))->invoke($serverWorker, $connection);
+
+        self::assertSame($expected, $connection->getRemoteAddress());
+        fclose($other);
+    }
+
+    /**
+     * @return array{TcpConnection, resource}
+     */
+    private function pairedConnection(): array
+    {
+        $pair = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
+        self::assertIsArray($pair);
+
+        return [new TcpConnection(new Select(), $pair[0]), $pair[1]];
     }
 
     /**
@@ -1581,6 +2018,18 @@ final class ServerWorkerTest extends TestCase
 
         if (!\openssl_x509_export_to_file($x509, $certFile)) {
             throw new \RuntimeException('Failed to export certificate');
+        }
+    }
+
+    private function generatePrivateKey(string $keyFile): void
+    {
+        $privkey = \openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+        if ($privkey === false) {
+            throw new \RuntimeException('Failed to generate private key');
+        }
+
+        if (!\openssl_pkey_export_to_file($privkey, $keyFile)) {
+            throw new \RuntimeException('Failed to export private key');
         }
     }
 }

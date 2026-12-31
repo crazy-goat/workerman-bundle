@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
 
-/**
- * @coversNothing
- */
+#[CoversNothing]
 final class ComposerConfigTest extends TestCase
 {
     private const COMPOSER_JSON = __DIR__ . '/../composer.json';
@@ -31,18 +30,20 @@ final class ComposerConfigTest extends TestCase
         $this->composerConfig = $config;
     }
 
-    public function testTestScriptsWaitForAllTestPorts(): void
+    public function testTheSerialTestScriptWaitsForAllTestPorts(): void
     {
-        foreach (['test', 'test:coverage'] as $script) {
-            self::assertArrayHasKey($script, $this->composerConfig['scripts']);
-            $commands = $this->composerConfig['scripts'][$script];
-            self::assertIsArray($commands);
-            self::assertContains(
-                'php bin/wait-for-ports.php 8888 9999 9991',
-                $commands,
-                sprintf('The %s script must wait for all three test ports', $script),
-            );
-        }
+        $commands = $this->composerConfig['scripts']['test:serial'] ?? null;
+
+        self::assertIsArray($commands);
+        self::assertContains('php bin/wait-for-test-ports.php', $commands);
+        self::assertNotContains('php bin/wait-for-ports.php 8888 9999 9991', $commands);
+    }
+
+    public function testTheTestScriptsUseTheParallelRunner(): void
+    {
+        self::assertSame(['php bin/test-parallel.php'], $this->composerConfig['scripts']['test'] ?? null);
+        self::assertSame(['php bin/test-parallel.php --without-e2e'], $this->composerConfig['scripts']['test:no-e2e'] ?? null);
+        self::assertSame(['php bin/test-parallel.php --coverage'], $this->composerConfig['scripts']['test:coverage'] ?? null);
     }
 
     public function testAbandonedPackagesReportedNotIgnored(): void
@@ -83,19 +84,6 @@ final class ComposerConfigTest extends TestCase
         self::assertIsArray($this->composerConfig['config']['audit']['ignore']);
     }
 
-    /**
-     * The audit.ignore list must be empty. Suppressing Composer audit
-     * advisories globally shadows real risk: if a transitive non-dev
-     * dependency ever pulls in the affected package, the suppression
-     * hides the warning. Any advisory that affects only require-dev
-     * dependencies is already excluded from `composer audit --no-dev`,
-     * which is the audit mode used in CI and production.
-     *
-     * If an advisory must be suppressed temporarily, add it to the
-     * audit.ignore list AND document the justification in docs/security.md
-     * under "Composer Audit Advisory Suppression Policy". Remove the entry
-     * as soon as the underlying package is patched.
-     */
     public function testAuditIgnoreListIsEmpty(): void
     {
         self::assertArrayHasKey('config', $this->composerConfig);
@@ -113,11 +101,6 @@ final class ComposerConfigTest extends TestCase
         );
     }
 
-    /**
-     * `composer audit --no-dev` (the mode used by CI and production)
-     * must report zero advisories. This guards against vulnerabilities
-     * shipped to production users via the `require` dependency set.
-     */
     public function testComposerAuditNoDevIsClean(): void
     {
         $output = $this->runComposerAuditNoDev();
@@ -171,7 +154,6 @@ final class ComposerConfigTest extends TestCase
         $stdout = \is_string($stdout) ? $stdout : '';
         $stderr = \is_string($stderr) ? $stderr : '';
 
-        // composer audit exits 0 (clean) or 1 (advisories/abandoned found)
         if ($exitCode !== 0 && $exitCode !== 1) {
             self::fail(\sprintf(
                 "composer audit --no-dev failed unexpectedly (exit code %d):\nstdout: %s\nstderr: %s",
@@ -192,13 +174,6 @@ final class ComposerConfigTest extends TestCase
         return $stdout;
     }
 
-    /**
-     * Benchmark numbers are unreliable with Xdebug enabled (per-call
-     * overhead and variance). The bench script must disable it via
-     * XDEBUG_MODE=off, matching the unix env-prefix convention of the
-     * test scripts. Coverage workflows are separate (test:coverage
-     * uses pcov), so this does not affect coverage.
-     */
     public function testBenchScriptDisablesXdebug(): void
     {
         self::assertArrayHasKey('scripts', $this->composerConfig);

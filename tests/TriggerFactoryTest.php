@@ -4,16 +4,17 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use CrazyGoat\WorkermanBundle\Exception\InvalidCronExpressionException;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\CronExpressionTrigger;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\DateTimeTrigger;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\JitterTrigger;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\PeriodicalTrigger;
 use CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerFactory;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-/**
- * @covers \CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerFactory
- */
+#[CoversClass(\CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerFactory::class)]
 final class TriggerFactoryTest extends TestCase
 {
     public function testCreateFromInteger(): void
@@ -45,7 +46,6 @@ final class TriggerFactoryTest extends TestCase
 
         $this->assertInstanceOf(DateTimeTrigger::class, $trigger);
 
-        // Verify the trigger's date is correctly parsed
         $now = new \DateTimeImmutable('2024-12-20 12:00:00');
         $nextRun = $trigger->getNextRunDate($now);
         $this->assertInstanceOf(\DateTimeImmutable::class, $nextRun);
@@ -110,9 +110,7 @@ final class TriggerFactoryTest extends TestCase
         $this->assertInstanceOf(PeriodicalTrigger::class, $trigger);
     }
 
-    /**
-     * @dataProvider cronExpressionProvider
-     */
+    #[DataProvider('cronExpressionProvider')]
     public function testCronExpressionDetection(string $expression): void
     {
         $trigger = TriggerFactory::create($expression);
@@ -145,10 +143,10 @@ final class TriggerFactoryTest extends TestCase
         ];
     }
 
-    public function testFivePartNonCronExpressionThrowsException(): void
+    public function testSixFieldsThatAreNoIntervalAreReadAsACronExpression(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Invalid interval');
+        $this->expectExceptionMessage('Invalid cron expression "1 2 3 4 5 6"');
 
         TriggerFactory::create('1 2 3 4 5 6');
     }
@@ -166,7 +164,6 @@ final class TriggerFactoryTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('Invalid interval');
 
-        // A string that is neither valid ISO8601 datetime, nor cron, nor valid interval
         TriggerFactory::create('not-a-date-or-interval');
     }
 
@@ -175,8 +172,54 @@ final class TriggerFactoryTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('Invalid interval');
 
-        // Zero/negative intervals fall through to PeriodicalTrigger, which
-        // rejects them at construction time (issue #667).
         TriggerFactory::create(0);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function wrongCronExpressions(): iterable
+    {
+        yield 'five fields' => ['61 * * * *'];
+        yield 'six fields' => ['* * * * * nope'];
+    }
+
+    #[DataProvider('wrongCronExpressions')]
+    public function testAWrongCronExpressionIsNamed(string $expression): void
+    {
+        $this->expectException(InvalidCronExpressionException::class);
+        $this->expectExceptionMessage(sprintf('Invalid cron expression "%s"', $expression));
+
+        TriggerFactory::create($expression);
+    }
+
+    public function testAnIntervalOfSixWordsStaysAnInterval(): void
+    {
+        $this->assertInstanceOf(PeriodicalTrigger::class, TriggerFactory::create('1 day 2 hours 3 minutes'));
+    }
+
+    public function testAMissingCronPackageIsNamed(): void
+    {
+        $code = <<<'PHP'
+            $loader = require $argv[1];
+            $loader->setPsr4('Cron\\', []);
+            try {
+                CrazyGoat\WorkermanBundle\Scheduler\Trigger\TriggerFactory::create('*/5 * * * *');
+            } catch (InvalidArgumentException $e) {
+                echo $e::class, ': ', $e->getMessage();
+            }
+            PHP;
+        $process = proc_open(
+            [PHP_BINARY, '-r', $code, '--', \dirname(__DIR__) . '/vendor/autoload.php'],
+            [1 => ['pipe', 'w']],
+            $pipes,
+        );
+        $this->assertIsResource($process);
+        $output = (string) stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        proc_close($process);
+
+        $this->assertStringContainsString('InvalidCronExpressionException: Cannot use the cron expression "*/5 * * * *"', $output);
+        $this->assertStringContainsString('"dragonmantank/cron-expression" is not installed', $output);
     }
 }

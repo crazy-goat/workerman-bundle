@@ -9,7 +9,10 @@ use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Resolver;
 use CrazyGoat\WorkermanBundle\Runner;
 use CrazyGoat\WorkermanBundle\Runtime;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\HttpCache\HttpCache;
 use Symfony\Component\HttpKernel\KernelInterface;
 use Symfony\Component\Runtime\RunnerInterface;
 
@@ -104,11 +107,6 @@ final class RuntimeTest extends TestCase
         self::assertSame(45, $ref->getValue($runner));
     }
 
-    /**
-     * Issue #759: on the Runner path Runtime::getRunner() runs pre-kernel-boot
-     * (no set() from WorkermanBundle::loadExtension() has run), so the env var
-     * must flow into the Runner without any prior set() call.
-     */
     public function testGetRunnerReadsTimeoutFromEnvWithoutPriorSet(): void
     {
         $_SERVER[CacheWarmupTimeoutConfig::ENV_VAR] = '77';
@@ -185,4 +183,27 @@ final class RuntimeTest extends TestCase
         self::assertInstanceOf(KernelFactory::class, $kernelFactory);
     }
 
+    #[TestWith([HttpCache::class])]
+    #[TestWith([Response::class])]
+    public function testAnObjectThatIsNotAKernelOrAConsoleApplicationEndsWithItsType(string $type): void
+    {
+        $code = sprintf(
+            'require %s; $kernel = new class("test", false) extends \\Symfony\\Component\\HttpKernel\\Kernel { public function registerBundles(): iterable { return []; } public function registerContainerConfiguration(\\Symfony\\Component\\Config\\Loader\\LoaderInterface $loader): void {} };'
+            . ' $app = %s; exit((new \\CrazyGoat\\WorkermanBundle\\Runtime(["disable_dotenv" => true]))->getRunner(new \\CrazyGoat\\WorkermanBundle\\KernelFactory(static fn() => $app, []))->run());',
+            var_export(dirname(__DIR__) . '/vendor/autoload.php', true),
+            $type === HttpCache::class
+                ? 'new \\Symfony\\Component\\HttpKernel\\HttpCache\\HttpCache($kernel, new \\Symfony\\Component\\HttpKernel\\HttpCache\\Store(sys_get_temp_dir() . "/wmb1378-store"))'
+                : 'new \\Symfony\\Component\\HttpFoundation\\Response("MAINTENANCE")',
+        );
+        $process = proc_open([PHP_BINARY, '-r', $code, 'start'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($process);
+        $output = (string) stream_get_contents($pipes[1]);
+        $error = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+
+        self::assertSame(1, proc_close($process), $output . $error);
+        self::assertSame('', $output);
+        self::assertSame(sprintf('Error creating Kernel instance: the application returned "%s", not a KernelInterface', $type) . "\n", $error);
+    }
 }

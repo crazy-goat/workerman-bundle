@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Test\Strategy;
 
 use CrazyGoat\WorkermanBundle\Http\Response\Strategy\StreamedResponseStrategy;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Response;
@@ -216,10 +217,6 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertStringContainsString('Transfer-Encoding: chunked', $sendCalls[0]['data']);
     }
 
-    /**
-     * Header injection guard (#929): a header value with CR/LF must never
-     * reach the response head.
-     */
     public function testConvertDropsHeaderValueWithCrlf(): void
     {
         $head = $this->convertAndGetHead([
@@ -233,9 +230,6 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertSame(1, substr_count($head, "\r\n\r\n"), 'The head must have exactly one blank-line separator');
     }
 
-    /**
-     * Header injection guard (#929): a bare LF is as dangerous as CRLF.
-     */
     public function testConvertDropsHeaderValueWithBareLf(): void
     {
         $head = $this->convertAndGetHead([
@@ -249,10 +243,6 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertSame(1, substr_count($head, "\r\n\r\n"), 'The head must have exactly one blank-line separator');
     }
 
-    /**
-     * Header injection guard (#929): a header name with a colon or CR/LF
-     * must be skipped, including a bare LF.
-     */
     public function testConvertDropsHeaderNameWithColonOrCrlf(): void
     {
         $head = $this->convertAndGetHead([
@@ -268,10 +258,6 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertSame(1, substr_count($head, "\r\n\r\n"), 'The head must have exactly one blank-line separator');
     }
 
-    /**
-     * Header injection guard (#929): Content-Length and Transfer-Encoding are
-     * owned by the strategy, and the comparison is case-insensitive.
-     */
     public function testConvertDropsAppContentLengthAndTransferEncoding(): void
     {
         $head = $this->convertAndGetHead([
@@ -365,12 +351,6 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertSame($initialLevel, ob_get_level(), 'OB level should be restored after exception');
     }
 
-    /**
-     * A HEAD request must not carry a body (RFC 9110 §9.3.2). The strategy
-     * sends only the head (the same status line and Transfer-Encoding: chunked
-     * header the GET would carry) — no chunks and no chunked terminator — and
-     * never executes the stream callback (issue #683).
-     */
     public function testHeadRequestSendsHeadOnlyWithNoBody(): void
     {
         $this->connection->context = new \stdClass();
@@ -408,11 +388,6 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertTrue($this->connection->context->responseSentDirectly);
     }
 
-    /**
-     * HTTP/1.0 variant of the HEAD test: the head carries Connection: close
-     * instead of Transfer-Encoding: chunked (the same framing the GET sends),
-     * with no body (issue #683).
-     */
     public function testHeadRequestHttp10SendsHeadOnlyWithNoBody(): void
     {
         $this->connection->context = new \stdClass();
@@ -450,13 +425,78 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertTrue($this->connection->context->responseSentDirectly);
     }
 
-    /**
-     * Issue #621: an HTTP/1.1 streamed response to a client that sent
-     * `Connection: close` must echo `Connection: close` in the head (alongside
-     * `Transfer-Encoding: chunked`). The socket is closed anyway by
-     * HttpRequestHandler::shouldCloseConnection(); this is protocol-politeness
-     * so a close-delimited client gets an explicit signal beyond EOF.
-     */
+    public function testBodylessStatus304SendsHeadOnlyWithNoTransferEncoding(): void
+    {
+        $this->connection->context = new \stdClass();
+
+        $sendCalls = [];
+        $this->connection
+            ->expects($this->exactly(1))
+            ->method('send')
+            ->willReturnCallback(function (mixed $data, bool $raw = false) use (&$sendCalls): void {
+                $sendCalls[] = ['data' => $data, 'raw' => $raw];
+            });
+
+        $callbackRan = false;
+        $streamedResponse = new StreamedResponse(function () use (&$callbackRan): void {
+            $callbackRan = true;
+            echo 'must not run for 304';
+        }, Response::HTTP_NOT_MODIFIED);
+
+        $strategy = new StreamedResponseStrategy();
+
+        $workermanResponse = $strategy->convert($streamedResponse, [], $this->connection, '1.1');
+
+        $this->assertFalse($callbackRan, '304 must not execute the stream callback');
+        $this->assertSame('', $workermanResponse->rawBody());
+        $this->assertSame(304, $workermanResponse->getStatusCode());
+
+        $this->assertCount(1, $sendCalls, '304 must send only the head — no chunks, no chunked terminator');
+        $this->assertStringStartsWith('HTTP/1.1 304 Not Modified', $sendCalls[0]['data']);
+        $this->assertStringNotContainsString('Transfer-Encoding', $sendCalls[0]['data']);
+        $this->assertTrue($sendCalls[0]['raw']);
+        $this->assertSame('', explode("\r\n\r\n", (string) $sendCalls[0]['data'], 2)[1] ?? '', '304 must not emit a body after the head terminator');
+
+        $this->assertInstanceOf(\stdClass::class, $this->connection->context);
+        $this->assertTrue($this->connection->context->responseSentDirectly);
+    }
+
+    public function testBodylessStatus204SendsHeadOnlyWithNoTransferEncoding(): void
+    {
+        $this->connection->context = new \stdClass();
+
+        $sendCalls = [];
+        $this->connection
+            ->expects($this->exactly(1))
+            ->method('send')
+            ->willReturnCallback(function (mixed $data, bool $raw = false) use (&$sendCalls): void {
+                $sendCalls[] = ['data' => $data, 'raw' => $raw];
+            });
+
+        $callbackRan = false;
+        $streamedResponse = new StreamedResponse(function () use (&$callbackRan): void {
+            $callbackRan = true;
+            echo 'must not run for 204';
+        }, Response::HTTP_NO_CONTENT);
+
+        $strategy = new StreamedResponseStrategy();
+
+        $workermanResponse = $strategy->convert($streamedResponse, [], $this->connection, '1.1');
+
+        $this->assertFalse($callbackRan, '204 must not execute the stream callback');
+        $this->assertSame('', $workermanResponse->rawBody());
+        $this->assertSame(204, $workermanResponse->getStatusCode());
+
+        $this->assertCount(1, $sendCalls, '204 must send only the head — no chunks, no chunked terminator');
+        $this->assertStringStartsWith('HTTP/1.1 204 No Content', $sendCalls[0]['data']);
+        $this->assertStringNotContainsString('Transfer-Encoding', $sendCalls[0]['data']);
+        $this->assertTrue($sendCalls[0]['raw']);
+        $this->assertSame('', explode("\r\n\r\n", (string) $sendCalls[0]['data'], 2)[1] ?? '', '204 must not emit a body after the head terminator');
+
+        $this->assertInstanceOf(\stdClass::class, $this->connection->context);
+        $this->assertTrue($this->connection->context->responseSentDirectly);
+    }
+
     public function testConvertHttp11WithShouldCloseEchoesConnectionClose(): void
     {
         $this->connection->context = new \stdClass();
@@ -487,11 +527,6 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertTrue($sendCalls[0]['raw']);
     }
 
-    /**
-     * Issue #621: an HTTP/1.1 streamed response over a keep-alive connection
-     * must NOT emit Connection: close — the default (no Connection header on
-     * HTTP/1.1 implies keep-alive) is correct and must be preserved.
-     */
     public function testConvertHttp11KeepAliveDoesNotEmitConnectionClose(): void
     {
         $this->connection->context = new \stdClass();
@@ -520,13 +555,6 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertStringNotContainsString('Connection:', $sendCalls[0]['data'], 'Keep-alive HTTP/1.1 must not emit a Connection header');
     }
 
-    /**
-     * Issue #621: an app-set `Connection: keep-alive` on an HTTP/1.1 streamed
-     * response must be suppressed — the strategy owns the Connection header.
-     * Otherwise the app could emit `Connection: keep-alive` while the handler
-     * closes the socket (a cosmetic contradiction). The suppression guard was
-     * previously 1.0-only.
-     */
     public function testConvertHttp11SuppressesAppConnectionKeepAliveHeader(): void
     {
         $this->connection->context = new \stdClass();
@@ -549,15 +577,9 @@ final class StreamedResponseStrategyTest extends TestCase
 
         $this->assertStringNotContainsString('Connection: keep-alive', $sendCalls[0]['data'], 'App-provided Connection must not duplicate the strategy-owned close header');
         $this->assertStringContainsString("Connection: close\r\n", $sendCalls[0]['data']);
-        // Exactly one Connection header line (the strategy-owned close).
         $this->assertSame(1, substr_count($sendCalls[0]['data'], 'Connection:'));
     }
 
-    /**
-     * Issue #621: HEAD variant — an HTTP/1.1 HEAD streamed response to a
-     * Connection: close client echoes Connection: close alongside
-     * Transfer-Encoding: chunked (the same framing the GET would carry).
-     */
     public function testHeadRequestHttp11WithShouldCloseEchoesConnectionClose(): void
     {
         $this->connection->context = new \stdClass();
@@ -586,10 +608,6 @@ final class StreamedResponseStrategyTest extends TestCase
         $this->assertStringContainsString("Connection: close\r\n", $sendCalls[0]['data'], 'HTTP/1.1 HEAD close reply must echo Connection: close');
     }
 
-    /**
-     * Issue #900: Workerman send() returns false and drops the data when the send
-     * buffer is full. The stream must stop and the connection must be destroyed.
-     */
     public function testConvertStopsAndDestroysConnectionWhenSendIsRefused(): void
     {
         $context = new \stdClass();
@@ -677,9 +695,10 @@ final class StreamedResponseStrategyTest extends TestCase
         $logger->expects($this->once())->method('warning');
 
         try {
-            // 8 MB in 8 KB lines. The client never reads, so the 1 MB send buffer fills up.
-            $streamedResponse = new StreamedResponse(static function (): void {
+            $loops = 0;
+            $streamedResponse = new StreamedResponse(static function () use (&$loops): void {
                 for ($i = 0; $i < 1024; ++$i) {
+                    ++$loops;
                     echo str_repeat('x', 8192);
                     flush();
                 }
@@ -688,8 +707,61 @@ final class StreamedResponseStrategyTest extends TestCase
             (new StreamedResponseStrategy(8192, $logger))->convert($streamedResponse, [], $connection, '1.1');
 
             $this->assertSame(TcpConnection::STATUS_CLOSED, $connection->getStatus());
+            $this->assertLessThan(1024, $loops, 'The callback stops after the refused chunk');
         } finally {
             @fclose($peer);
         }
+    }
+
+    /**
+     * @return iterable<string, array{int, string}>
+     */
+    public static function answerKinds(): iterable
+    {
+        yield 'streamed' => [200, 'GET'];
+        yield 'HEAD' => [200, 'HEAD'];
+        yield '204' => [204, 'GET'];
+        yield '304' => [304, 'GET'];
+    }
+
+    #[DataProvider('answerKinds')]
+    public function testSessionCookieGoesOnceToTheClientOfTheRequest(int $status, string $method): void
+    {
+        $first = $this->recordingConnection($firstSent);
+        $second = $this->recordingConnection($secondSent);
+        $strategy = new StreamedResponseStrategy();
+        $headers = ['Set-Cookie' => ['app=1'], 'X-App' => 'yes', 'Content-Length' => '9', 'Connection' => 'close', 'Transfer-Encoding' => 'chunked'];
+        $answer = static fn(): StreamedResponse => new StreamedResponse(static function (): void {
+        }, $status);
+
+        $first->headers = ['Set-Cookie' => ['PHPSID=first; Path=/'], 'X-Other' => 'left'];
+        $strategy->convert($answer(), $headers, $first, '1.1', $method, true);
+        $head = $firstSent[0];
+        $firstSent = [];
+        $strategy->convert($answer(), [], $first, '1.1', $method);
+        $strategy->convert($answer(), [], $second, '1.1', $method);
+
+        self::assertStringContainsString("Set-Cookie: app=1\r\nSet-Cookie: PHPSID=first; Path=/\r\n", $head);
+        self::assertSame(1, substr_count($head, 'PHPSID='));
+        self::assertStringNotContainsString('X-Other', $head);
+        self::assertStringNotContainsString('Content-Length', $head);
+        self::assertSame(1, substr_count($head, "Connection: close\r\n"));
+        self::assertSame($status === 200 ? 1 : 0, substr_count($head, "Transfer-Encoding: chunked\r\n"));
+        self::assertStringNotContainsString('Set-Cookie', implode('', [...$firstSent, ...$secondSent]));
+    }
+
+    /**
+     * @param-out list<string> $sent
+     */
+    private function recordingConnection(mixed &$sent): TcpConnection
+    {
+        $sent = [];
+        $connection = $this->createMock(TcpConnection::class);
+        $connection->context = new \stdClass();
+        $connection->method('send')->willReturnCallback(static function (mixed $data) use (&$sent): void {
+            $sent[] = (string) $data;
+        });
+
+        return $connection;
     }
 }

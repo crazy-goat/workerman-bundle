@@ -4,21 +4,17 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
+use CrazyGoat\WorkermanBundle\Exception\WorkerStartException;
 use CrazyGoat\WorkermanBundle\Util\ProcessTerminator;
 use Workerman\Worker;
 
-/**
- * Exponential restart backoff shared by supervised processes and HTTP workers.
- *
- * State is kept per worker slot in `<runtime_dir>/restart/`. The counter grows
- * while a slot fails quickly, resets after a run at least `healthyAfter`
- * seconds long, and produces one "unhealthy" log line at `maxFailures`.
- */
 final readonly class RestartBackoff
 {
+    public const UNSAVED_WAIT = 5;
+
     private const SLEEP_SLICE_MICROSECONDS = 100_000;
 
-    /** @var \Closure(int): void */
+    /** @var \Closure(int, \Closure(): mixed): void */
     private \Closure $sleep;
 
     /** @var \Closure(): int */
@@ -27,8 +23,8 @@ final readonly class RestartBackoff
     private int $maxDelay;
 
     /**
-     * @param \Closure(int): void|null $sleep Test seam: replaces the real interruptible sleep.
-     * @param \Closure(): int|null     $now   Test seam: replaces time().
+     * @param \Closure(int, \Closure(): mixed): void|null $sleep
+     * @param \Closure(): int|null     $now
      */
     public function __construct(
         private string $runtimeDir,
@@ -38,6 +34,7 @@ final readonly class RestartBackoff
         private int $healthyAfter = 30,
         ?\Closure $sleep = null,
         ?\Closure $now = null,
+        private bool $delaysFailedStartsOnly = false,
     ) {
         $this->maxDelay = max($maxDelay, $delay);
         $this->sleep = $sleep ?? $this->interruptibleSleep(...);
@@ -45,7 +42,7 @@ final readonly class RestartBackoff
     }
 
     /**
-     * @param mixed[] $restartConfig The resolved `workerman.restart` config.
+     * @param mixed[] $restartConfig
      */
     public static function fromConfig(
         string $runtimeDir,
@@ -53,28 +50,49 @@ final readonly class RestartBackoff
         ?int $delay = null,
         ?int $maxDelay = null,
     ): self {
+        $delay ??= self::intValue($restartConfig['delay'] ?? 0);
+
         return new self(
             runtimeDir: $runtimeDir,
-            delay: $delay ?? self::intValue($restartConfig['delay'] ?? 0),
+            delay: max(1, $delay),
             maxDelay: $maxDelay ?? self::intValue($restartConfig['max_delay'] ?? 60),
             maxFailures: self::intValue($restartConfig['max_failures'] ?? 10),
             healthyAfter: self::intValue($restartConfig['healthy_after'] ?? 30),
+            delaysFailedStartsOnly: $delay <= 0,
         );
     }
 
     /**
-     * Wait before this worker slot starts, then record the attempt.
-     *
-     * The wait is split into short slices. Stop and reload signals are
-     * temporarily handled directly so the child ends immediately on every
-     * event loop (Select, ext-event, ...), not after the full delay.
-     *
+     * @template T
+     * @param \Closure(): T $boot
+     * @return T
+     * @throws WorkerStartException
+     */
+    public function guardStart(Worker $worker, string $key, string $kind, string $label, \Closure $boot): mixed
+    {
+        $log = static fn(string $message) => $worker->log($message);
+        $saved = $this->beforeStart($key, $kind, $label, $log);
+
+        try {
+            $booted = $boot();
+        } catch (\Throwable $failure) {
+            throw $this->startFailure($kind, $label, $failure, $saved, $log);
+        }
+
+        if ($this->delaysFailedStartsOnly) {
+            $this->forget($key);
+        }
+
+        return $booted;
+    }
+
+    /**
      * @param \Closure(string): void $log
      */
-    public function beforeStart(string $key, string $kind, string $label, \Closure $log): void
+    public function beforeStart(string $key, string $kind, string $label, \Closure $log): bool
     {
         if ($this->delay <= 0) {
-            return;
+            return true;
         }
 
         $now = ($this->now)();
@@ -88,15 +106,16 @@ final readonly class RestartBackoff
 
         $wait = $this->delayForFailures($failures);
         if ($wait > 0) {
-            // Record the attempt before sleeping. If the child is killed
-            // during the wait, startedAt stays 0, so the next start counts it
-            // as a fast failure instead of mistaking the wait for a healthy run.
             $this->write($key, [
                 'failures' => $failures + 1,
                 'startedAt' => 0,
                 'unhealthyLogged' => $state['unhealthyLogged'],
             ]);
-            ($this->sleep)($wait);
+            ($this->sleep)($wait, fn() => $this->forget($key));
+            if ($this->read($key)['failures'] === 0) {
+                $failures = 0;
+                $state['unhealthyLogged'] = false;
+            }
         }
 
         $unhealthyLogged = $state['unhealthyLogged'];
@@ -105,40 +124,101 @@ final readonly class RestartBackoff
             $unhealthyLogged = true;
         }
 
-        $this->write($key, [
+        return $this->write($key, [
             'failures' => $failures + 1,
             'startedAt' => ($this->now)(),
             'unhealthyLogged' => $unhealthyLogged,
         ]);
     }
 
-    /**
-     * Forget one worker slot, for example after an intentional reload.
-     */
+    public function waitWithoutState(): void
+    {
+        ($this->sleep)(self::UNSAVED_WAIT, static fn(): null => null);
+    }
+
     public function forget(string $key): void
     {
-        $path = $this->statePath($key, false);
-        if ($path === null) {
-            return;
-        }
-
-        @unlink($path);
-        foreach (glob($path . '.*.tmp') ?: [] as $temporary) {
-            @unlink($temporary);
-        }
+        $name = $this->stateName($key);
+        $this->inStateDirectory(false, static function (string $prefix) use ($name): void {
+            @unlink($prefix . $name);
+            foreach (glob($prefix . $name . '.*.tmp') ?: [] as $temporary) {
+                @unlink($temporary);
+            }
+        });
     }
 
     /**
-     * Create the state directory before the master forks workers.
-     *
-     * A root master that drops workers to `user`/`group` must hand the
-     * directory to them, otherwise the child cannot write its state file.
+     * @param \Closure(resource): mixed $action
      */
-    public static function prepare(string $runtimeDir, ?string $user, ?string $group): void
+    public function withLockedFile(string $key, \Closure $action): mixed
     {
+        $name = hash('sha256', $key) . '.lock';
+
+        return $this->inStateDirectory(true, static function (string $prefix) use ($name, $action): mixed {
+            $file = self::openOwnFile($prefix . $name);
+            if ($file === null) {
+                return null;
+            }
+
+            try {
+                return flock($file, \LOCK_EX) ? $action($file) : null;
+            } finally {
+                fclose($file);
+            }
+        });
+    }
+
+    /**
+     * @return resource|null
+     */
+    private static function openOwnFile(string $path): mixed
+    {
+        clearstatcache(true, $path);
+        $entry = @lstat($path);
+        if ($entry !== false && !self::isOwnFile($entry)) {
+            return null;
+        }
+
+        $file = @fopen($path, 'c+');
+        if ($file === false) {
+            return null;
+        }
+
+        clearstatcache(true, $path);
+        $named = @lstat($path);
+        $opened = fstat($file);
+        if ($named !== false && $opened !== false && self::isOwnFile($named)
+            && [$named['dev'], $named['ino']] === [$opened['dev'], $opened['ino']]
+        ) {
+            return $file;
+        }
+
+        fclose($file);
+
+        return null;
+    }
+
+    /**
+     * @param array<int|string, int> $entry
+     */
+    private static function isOwnFile(array $entry): bool
+    {
+        return ($entry['mode'] & 0170000) === 0100000 && $entry['nlink'] === 1 && $entry['uid'] === posix_geteuid();
+    }
+
+    public static function prepare(string $runtimeDir, ?string $user, ?string $group): ?string
+    {
+        if ($runtimeDir === '') {
+            return null;
+        }
+
+        if (posix_geteuid() === 0) {
+            return RootStateDirectory::prepare(rtrim($runtimeDir, '/'), $user, $group);
+        }
+
         $directory = self::stateDirectory($runtimeDir);
         if ($directory === null) {
-            return;
+            return sprintf('cannot create the directory "%s/restart"', rtrim($runtimeDir, '/'));
         }
 
         if ($user !== null && $user !== '') {
@@ -150,32 +230,42 @@ final readonly class RestartBackoff
         }
 
         if (($user !== null && $user !== '') || ($group !== null && $group !== '')) {
-            // A root master may have created the PID directory as 0700 root;
-            // the worker then cannot traverse into the chowned leaf.
-            @chmod(dirname($directory), 0711);
+            RootStateDirectory::addSearchPermission(dirname($directory));
         }
+
+        clearstatcache(true);
+
+        return is_writable($directory) && is_executable($directory)
+            ? null
+            : sprintf('this user cannot write to "%s"', $directory);
     }
 
-    /**
-     * Forget all per-slot state, for example when the master starts again.
-     */
     public static function reset(string $runtimeDir): void
     {
-        $directory = self::stateDirectory($runtimeDir, false);
-        if ($directory === null) {
+        if ($runtimeDir === '') {
             return;
         }
 
-        foreach (glob($directory . '/*') ?: [] as $file) {
-            if (is_file($file)) {
-                @unlink($file);
+        $delete = static function (string $prefix): void {
+            foreach (glob($prefix . '*') ?: [] as $file) {
+                if (is_file($file)) {
+                    @unlink($file);
+                }
             }
+        };
+
+        if (posix_geteuid() === 0) {
+            RootStateDirectory::run(rtrim($runtimeDir, '/'), false, static fn() => $delete(''));
+
+            return;
+        }
+
+        $directory = self::stateDirectory($runtimeDir, false);
+        if ($directory !== null) {
+            $delete($directory . '/');
         }
     }
 
-    /**
-     * The wait before a start, given the number of consecutive fast failures.
-     */
     public function delayForFailures(int $failures): int
     {
         if ($failures <= 0 || $this->delay <= 0) {
@@ -194,7 +284,30 @@ final readonly class RestartBackoff
         return min($delay, $this->maxDelay);
     }
 
-    private function interruptibleSleep(int $seconds): void
+    /**
+     * @param \Closure(string): void $log
+     */
+    private function startFailure(string $kind, string $label, \Throwable $failure, bool $saved, \Closure $log): WorkerStartException
+    {
+        $reason = StartReport::describe($failure);
+        $log(sprintf(
+            '[ERROR] %s "%s" cannot start, the worker tries again later%s. %s',
+            $kind,
+            $label,
+            $saved ? '' : sprintf(' (the restart state cannot be saved, so the wait is fixed at %d seconds)', self::UNSAVED_WAIT),
+            $reason,
+        ));
+        if (!$saved) {
+            $this->waitWithoutState();
+        }
+
+        return new WorkerStartException($reason);
+    }
+
+    /**
+     * @param \Closure(): mixed $onReload
+     */
+    private function interruptibleSleep(int $seconds, \Closure $onReload): void
     {
         if (!function_exists('pcntl_signal') || !function_exists('pcntl_signal_dispatch')) {
             usleep($seconds * 1_000_000);
@@ -206,9 +319,11 @@ final readonly class RestartBackoff
         $previous = [];
         foreach ($signals as $signal) {
             $previous[$signal] = pcntl_signal_get_handler($signal);
-            pcntl_signal($signal, static function (): never {
-                // SIGKILL on grpc hosts: a plain exit() can hang in the
-                // extension's shutdown handler (see ProcessTerminator).
+            pcntl_signal($signal, static function (int $signal) use ($onReload): never {
+                if ($signal === SIGUSR1 || $signal === SIGUSR2) {
+                    $onReload();
+                }
+
                 ProcessTerminator::terminate(0);
             }, false);
         }
@@ -228,13 +343,6 @@ final readonly class RestartBackoff
     }
 
     /**
-     * Re-register the stop and reload handlers through the active event loop.
-     *
-     * pcntl_signal() only restores the Select loop's wrapper. Event, Swoole
-     * and Swow register signals outside the pcntl table, so restoring the
-     * captured pcntl handler there would leave the child deaf to stop and
-     * reload (async signals stay off in worker processes).
-     *
      * @param list<int>                $signals
      * @param array<int, callable|int> $previous
      */
@@ -260,17 +368,9 @@ final readonly class RestartBackoff
      */
     private function read(string $key): array
     {
-        $path = $this->statePath($key);
-        if ($path === null) {
-            return ['failures' => 0, 'startedAt' => 0, 'unhealthyLogged' => false];
-        }
-
-        $contents = @file_get_contents($path);
-        if ($contents === false) {
-            return ['failures' => 0, 'startedAt' => 0, 'unhealthyLogged' => false];
-        }
-
-        $decoded = json_decode($contents, true);
+        $name = $this->stateName($key);
+        $contents = $this->inStateDirectory(true, static fn(string $prefix): string|false => @file_get_contents($prefix . $name));
+        $decoded = is_string($contents) ? json_decode($contents, true) : null;
         if (!is_array($decoded)) {
             return ['failures' => 0, 'startedAt' => 0, 'unhealthyLogged' => false];
         }
@@ -285,31 +385,44 @@ final readonly class RestartBackoff
     /**
      * @param array{failures: int, startedAt: int, unhealthyLogged: bool} $state
      */
-    private function write(string $key, array $state): void
+    private function write(string $key, array $state): bool
     {
-        $path = $this->statePath($key);
-        if ($path === null) {
-            return;
-        }
+        $name = $this->stateName($key);
 
-        $temporary = $path . '.' . (int) getmypid() . '.tmp';
-        if (@file_put_contents($temporary, json_encode($state, \JSON_THROW_ON_ERROR), \LOCK_EX) === false) {
-            return;
-        }
+        return $this->inStateDirectory(true, static function (string $prefix) use ($name, $state): bool {
+            $path = $prefix . $name;
+            $temporary = $path . '.' . (int) getmypid() . '.tmp';
+            if (@file_put_contents($temporary, json_encode($state, \JSON_THROW_ON_ERROR), \LOCK_EX) === false) {
+                return false;
+            }
 
-        if (!@rename($temporary, $path)) {
-            @unlink($temporary);
-        }
+            if (!@rename($temporary, $path)) {
+                @unlink($temporary);
+
+                return false;
+            }
+
+            return true;
+        }) === true;
     }
 
-    private function statePath(string $key, bool $create = true): ?string
+    private function stateName(string $key): string
     {
-        $directory = self::stateDirectory($this->runtimeDir, $create);
-        if ($directory === null) {
-            return null;
+        return hash('sha256', $key) . '.json';
+    }
+
+    /**
+     * @param \Closure(string): mixed $action
+     */
+    private function inStateDirectory(bool $create, \Closure $action): mixed
+    {
+        if ($this->runtimeDir !== '' && posix_geteuid() === 0) {
+            return RootStateDirectory::run(rtrim($this->runtimeDir, '/'), true, static fn() => $action(''));
         }
 
-        return $directory . '/' . hash('sha256', $key) . '.json';
+        $directory = self::stateDirectory($this->runtimeDir, $create);
+
+        return $directory === null ? null : $action($directory . '/');
     }
 
     private static function stateDirectory(string $runtimeDir, bool $create = true): ?string

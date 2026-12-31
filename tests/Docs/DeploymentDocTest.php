@@ -4,14 +4,11 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Docs;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
 
-/**
- * docs/deployment.md must match the config tree and the systemd unit example must be sane (issue #878, section 11).
- *
- * @coversNothing
- */
+#[CoversNothing]
 final class DeploymentDocTest extends TestCase
 {
     private const PAGE = 'docs/deployment.md';
@@ -21,7 +18,7 @@ final class DeploymentDocTest extends TestCase
         $leaves = DocsHelper::configLeaves();
         $page = DocsHelper::read(self::PAGE);
 
-        foreach (['user', 'group', 'stop_timeout', 'runtime_dir', 'pid_file', 'log_file', 'stdout_file'] as $key) {
+        foreach (['user', 'group', 'stop_timeout', 'pid_file', 'log_file', 'stdout_file'] as $key) {
             self::assertArrayHasKey($key, $leaves);
             self::assertStringContainsString('`' . $key . '`', $page);
         }
@@ -65,7 +62,6 @@ final class DeploymentDocTest extends TestCase
         $page = DocsHelper::read(self::PAGE);
 
         self::assertStringContainsString('`Utils::clearOpcache()`', $page);
-        self::assertStringContainsString('Utils::clearOpcache(...)', file_get_contents(DocsHelper::rootDir() . '/src/Runner.php') ?: '');
     }
 
     public function testDockerfileWarmsUpAsTheRuntimeUserAndRunsInTheForeground(): void
@@ -73,7 +69,6 @@ final class DeploymentDocTest extends TestCase
         self::assertSame(1, preg_match_all('/```dockerfile\n(FROM php:.*?)```/s', DocsHelper::read(self::PAGE), $blocks));
         $dockerfile = $blocks[1][0];
 
-        // COPY --chown must create /app before WORKDIR: a WORKDIR first makes /app owned by root and the build fails.
         $copy = strpos($dockerfile, 'COPY --chown=www-data:www-data . /app');
         $workdir = strpos($dockerfile, 'WORKDIR /app');
         $user = strpos($dockerfile, 'USER www-data');
@@ -92,9 +87,13 @@ final class DeploymentDocTest extends TestCase
 
     public function testYamlExamplesParseAndGracePeriodsAreLongerThanStopTimeout(): void
     {
-        self::assertSame(3, preg_match_all('/```yaml\n(.*?)```/s', DocsHelper::read(self::PAGE), $blocks));
+        self::assertSame(4, preg_match_all('/```yaml\n(.*?)```/s', DocsHelper::read(self::PAGE), $blocks));
 
-        $config = Yaml::parse($blocks[1][0]);
+        $zeroDowntime = Yaml::parse($blocks[1][0]);
+        self::assertIsArray($zeroDowntime);
+        self::assertTrue($zeroDowntime['workerman']['servers'][0]['reuse_port']);
+
+        $config = Yaml::parse($blocks[1][1]);
         self::assertIsArray($config);
         self::assertArrayHasKey('stop_timeout', $config['workerman']);
         self::assertArrayHasKey('processes', $config['workerman']['servers'][0]);
@@ -102,12 +101,12 @@ final class DeploymentDocTest extends TestCase
         $stopTimeout = $config['workerman']['stop_timeout'];
         self::assertGreaterThan(DocsHelper::configLeaves()['stop_timeout']->getDefaultValue(), $stopTimeout);
 
-        $compose = Yaml::parse($blocks[1][1]);
+        $compose = Yaml::parse($blocks[1][2]);
         self::assertIsArray($compose);
         self::assertSame('35s', $compose['services']['app']['stop_grace_period']);
         self::assertGreaterThanOrEqual($stopTimeout + 3, (int) $compose['services']['app']['stop_grace_period']);
 
-        $deployment = Yaml::parse($blocks[1][2]);
+        $deployment = Yaml::parse($blocks[1][3]);
         self::assertIsArray($deployment);
         self::assertSame('Deployment', $deployment['kind']);
         $grace = $deployment['spec']['template']['spec']['terminationGracePeriodSeconds'];

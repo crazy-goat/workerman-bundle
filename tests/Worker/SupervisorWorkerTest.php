@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Worker;
 
+use CrazyGoat\WorkermanBundle\Exception\WorkerStartException;
 use CrazyGoat\WorkermanBundle\KernelFactory;
 use CrazyGoat\WorkermanBundle\Worker\RestartBackoff;
 use CrazyGoat\WorkermanBundle\Worker\SupervisorWorker;
@@ -177,17 +178,20 @@ final class SupervisorWorkerTest extends TestCase
         $this->assertSame('testgroup', $worker->group);
     }
 
-    public function testWorkerNameIsSetToProcessTitle(): void
+    public function testEachWorkerNameHasTheNameOfItsService(): void
     {
         new SupervisorWorker(
             $this->kernelFactory,
             null,
             null,
-            ['service1' => []],
+            ['app.queue' => [], 'app.stream' => ['name' => 'Stream reader']],
         );
 
-        $worker = $this->getNewWorker();
-        $this->assertSame('[Process]', $worker->name);
+        $names = array_map(
+            static fn(Worker $worker): string => $worker->name,
+            array_values(array_diff_key($this->getWorkersProperty(), $this->initialWorkers)),
+        );
+        $this->assertSame(['[Process] app.queue', '[Process] Stream reader'], $names);
     }
 
     public function testTaskNameDefaultsToServiceIdWhenNameNotSet(): void
@@ -248,16 +252,16 @@ final class SupervisorWorkerTest extends TestCase
             try {
                 $callable($worker);
                 $this->fail('The kernel boot exception must escape the worker start callback');
-            } catch (\RuntimeException $e) {
-                $this->assertSame('boot failed', $e->getMessage());
+            } catch (WorkerStartException $e) {
+                $this->assertStringStartsWith('RuntimeException: boot failed in ', $e->getMessage());
             }
 
             $start = microtime(true);
             try {
                 $callable($worker);
                 $this->fail('The kernel boot exception must escape the second start too');
-            } catch (\RuntimeException $e) {
-                $this->assertSame('boot failed', $e->getMessage());
+            } catch (WorkerStartException $e) {
+                $this->assertStringStartsWith('RuntimeException: boot failed in ', $e->getMessage());
             }
             $elapsed = microtime(true) - $start;
             $this->assertGreaterThan(0.8, $elapsed, 'The second start must wait before booting the kernel');
@@ -303,6 +307,19 @@ final class SupervisorWorkerTest extends TestCase
             null,
             null,
             ['service1' => ['max_restart_delay' => -1]],
+        );
+    }
+
+    public function testAsyncValueThatIsNotABooleanIsRejected(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('"async"');
+
+        new SupervisorWorker(
+            $this->kernelFactory,
+            null,
+            null,
+            ['service1' => ['async' => 'false']],
         );
     }
 
@@ -417,21 +434,6 @@ final class SupervisorWorkerTest extends TestCase
 
         $closureVars = $this->getNewWorkerClosureVars();
         $this->assertSame('__invoke', $closureVars['method']);
-    }
-
-    public function testSupervisorWorkerUsesCorrectMethodResolutionPattern(): void
-    {
-        $sourceFile = \dirname(__DIR__, 2) . '/src/Worker/SupervisorWorker.php';
-        $this->assertFileExists($sourceFile);
-
-        $content = \file_get_contents($sourceFile);
-        $this->assertNotFalse($content);
-
-        $this->assertStringContainsString(
-            "empty(\$serviceConfig['method']) ? '__invoke' : \$serviceConfig['method']",
-            $content,
-            'Method resolution must default to __invoke when no method is configured',
-        );
     }
 
     private function getNewWorker(): Worker

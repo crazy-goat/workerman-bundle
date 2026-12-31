@@ -8,19 +8,31 @@ use Workerman\Worker;
 
 class PollingMonitorWatcher extends FileMonitorWatcher
 {
+    private const SWEEP_FINISHED = 0;
+
+    private const SWEEP_INTERRUPTED = 1;
+
+    private const SWEEP_RELOADED = 2;
+
+    private const SWEEP_OUT_OF_BUDGET = 3;
+
     private int $lastMTime;
 
     /**
-     * Persisted iterators, one per source-dir index.
-     *
-     * An entry is created lazily on the first tick that visits the dir and
-     * survives across ticks so the tree is walked exactly once per sweep
-     * (O(N) total advances) instead of being re-traversed from the root
-     * every tick (O(N²/budget)).
-     *
      * @var array<int, \RecursiveIteratorIterator<\RecursiveDirectoryIterator>>
      */
     private array $iterators = [];
+
+    private int $sweepStart = 0;
+
+    /** @var list<string|null> */
+    private array $fileStates = [];
+
+    /** @var array<int, array<string, int>> */
+    private array $sweptFiles = [];
+
+    /** @var array<int, array<string, int>> */
+    private array $knownFiles = [];
 
     /**
      * @param string[] $sourceDir
@@ -47,17 +59,63 @@ class PollingMonitorWatcher extends FileMonitorWatcher
     public function start(): void
     {
         $this->lastMTime = time();
+        $this->fileStates = $this->readFileStates();
         $this->worker::$globalEvent?->repeat($this->pollingInterval, $this->checkFileSystemChanges(...));
         $this->worker->log($this->worker->name . ' Polling file monitoring started with interval ' . $this->pollingInterval . 's, max ' . $this->maxFilesPerTick . ' files/tick.');
     }
 
     private function checkFileSystemChanges(): void
     {
-        $filesProcessed = 0;
+        $fileStates = $this->readFileStates();
+        if ($fileStates !== $this->fileStates) {
+            $this->fileStates = $fileStates;
+            $this->reload();
 
-        foreach ($this->sourceDir as $dirIdx => $dir) {
-            $iterator = $this->iterators[$dirIdx] ?? null;
+            return;
+        }
+
+        $filesProcessed = 0;
+        $dirKeys = \array_keys($this->sourceDir);
+        $dirCount = \count($dirKeys);
+
+        for ($offset = 0; $offset < $dirCount; $offset++) {
+            $dirIdx = $dirKeys[($this->sweepStart + $offset) % $dirCount];
+            $outcome = $this->sweepDirectory($dirIdx, $filesProcessed);
+
+            if ($outcome === self::SWEEP_OUT_OF_BUDGET) {
+                $this->sweepStart = ($this->sweepStart + $offset) % $dirCount;
+
+                return;
+            }
+
+            if ($outcome === self::SWEEP_RELOADED) {
+                return;
+            }
+
+            if ($outcome === self::SWEEP_INTERRUPTED) {
+                continue;
+            }
+
+            unset($this->iterators[$dirIdx]);
+
+            if ($this->differsFromLastSweep($dirIdx)) {
+                $this->resetSweep();
+                $this->reload();
+
+                return;
+            }
+        }
+
+        $this->sweepStart = 0;
+    }
+
+    private function sweepDirectory(int $dirIdx, int &$filesProcessed): int
+    {
+        $dir = $this->sourceDir[$dirIdx];
+        $iterator = $this->iterators[$dirIdx] ?? null;
+        try {
             if ($iterator === null) {
+                $this->sweptFiles[$dirIdx] = [];
                 $iterator = $this->createRecursiveIterator(
                     $dir,
                     \FilesystemIterator::SKIP_DOTS | \FilesystemIterator::UNIX_PATHS,
@@ -67,67 +125,95 @@ class PollingMonitorWatcher extends FileMonitorWatcher
                 $this->iterators[$dirIdx] = $iterator;
             }
 
-            try {
-                while ($iterator->valid()) {
-                    // Every entry counts against the budget — including the
-                    // first one after a resume — so the tick bound is real.
-                    $filesProcessed++;
-                    if ($filesProcessed > $this->maxFilesPerTick) {
-                        return;
-                    }
-
-                    /** @var \SplFileInfo $file */
-                    $file = $iterator->current();
-
-                    if ($this->checkPattern($file->getFilename())) {
-                        // The iterator is held across ticks (polling interval
-                        // seconds), so the file at current() may have been
-                        // deleted between ticks.  A deleted file is not a
-                        // modification — skip it.  SplFileInfo::getMTime()
-                        // on a missing path throws \RuntimeException
-                        // ("stat failed"), which the outer catch below does
-                        // not cover (it only handles directory removal).
-                        try {
-                            $mtime = $file->getMTime();
-                        } catch (\RuntimeException) {
-                            $iterator->next();
-
-                            continue;
-                        }
-                        if ($mtime > $this->lastMTime) {
-                            $this->lastMTime = $mtime;
-                            $this->resetSweep();
-
-                            $this->reload();
-
-                            return;
-                        }
-                    }
-
-                    $iterator->next();
+            while ($iterator->valid()) {
+                $filesProcessed++;
+                if ($filesProcessed > $this->maxFilesPerTick) {
+                    return self::SWEEP_OUT_OF_BUDGET;
                 }
-            } catch (\UnexpectedValueException) {
-                // A directory was removed mid-sweep (e.g. between ticks the
-                // operator deleted a subdir the iterator had not yet
-                // descended into, or a subtree the iterator was about to
-                // open).  Discard this dir's iterator and start fresh on
-                // the next tick instead of crashing the worker.
+
+                /** @var \SplFileInfo $file */
+                $file = $iterator->current();
+
+                if ($this->isChangedFile($dirIdx, $file)) {
+                    $this->resetSweep();
+
+                    $this->reload();
+
+                    return self::SWEEP_RELOADED;
+                }
+
+                $iterator->next();
+            }
+        } catch (\UnexpectedValueException) {
+            clearstatcache(true, $dir);
+            if (is_dir($dir)) {
                 unset($this->iterators[$dirIdx]);
 
-                continue;
+                return self::SWEEP_INTERRUPTED;
             }
-
-            // Iterator exhausted — this dir's sweep is complete.
-            unset($this->iterators[$dirIdx]);
         }
+
+        return self::SWEEP_FINISHED;
+    }
+
+    private function isChangedFile(int $dirIdx, \SplFileInfo $file): bool
+    {
+        if (!$this->checkPattern($file->getFilename())) {
+            return false;
+        }
+
+        try {
+            $mtime = $file->getMTime();
+        } catch (\RuntimeException) {
+            return false;
+        }
+
+        return $this->recordFile($dirIdx, $file->getPathname(), $mtime);
+    }
+
+    private function recordFile(int $dirIdx, string $path, int $mtime): bool
+    {
+        $this->sweptFiles[$dirIdx][$path] = $mtime;
+        if ($mtime <= $this->lastMTime) {
+            return false;
+        }
+
+        if (isset($this->knownFiles[$dirIdx])) {
+            $this->knownFiles[$dirIdx][$path] = $mtime;
+        }
+        $this->lastMTime = $mtime;
+
+        return true;
+    }
+
+    private function differsFromLastSweep(int $dirIdx): bool
+    {
+        $files = $this->sweptFiles[$dirIdx] ?? [];
+        ksort($files);
+        $known = $this->knownFiles[$dirIdx] ?? null;
+        if ($known !== null) {
+            ksort($known);
+        }
+        $this->knownFiles[$dirIdx] = $files;
+
+        return $known !== null && $known !== $files;
     }
 
     /**
-     * Discard all persisted iterators so the next tick starts a fresh
-     * sweep from the root of every source dir.
+     * @return list<string|null>
      */
+    private function readFileStates(): array
+    {
+        return array_map(static function (string $path): ?string {
+            clearstatcache(true, $path);
+
+            return is_file($path) ? @filemtime($path) . ':' . @hash_file('xxh128', $path) : null;
+        }, $this->sourceFiles);
+    }
+
     private function resetSweep(): void
     {
         $this->iterators = [];
+        $this->sweepStart = 0;
     }
 }

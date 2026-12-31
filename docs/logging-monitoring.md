@@ -5,13 +5,14 @@ It also shows what to watch in production.
 
 ## Where the logs go
 
-There are four places:
+There are five places:
 
 | What | Where | You set it with |
 |------|-------|-----------------|
 | Lines of the Workerman server: start, reload, stop, a worker that ended with an error | The Workerman log file, and also the console when the server runs in the foreground | `log_file` |
 | Output of your code: `echo`, `var_dump`, PHP warnings | The console in the foreground. The stdout file in daemon mode | `stdout_file` |
 | Logs of your app and Symfony: `$logger->info()`, exceptions of the kernel | Where Monolog sends them | `config/packages/monolog.yaml` |
+| One line for each request, off by default | The [access log](access-log.md) | `access_log` of a server |
 | Errors of tasks and processes | The Monolog channels `task` and `process` | `config/packages/monolog.yaml` |
 
 The paths `log_file` and `stdout_file` are in the [configuration reference](configuration.md#top-level-keys).
@@ -37,15 +38,19 @@ Each line has the time, the process ID and the message (a warning at the start h
   We killed a worker with `kill -9` and got status 9.
   A [process](supervisor.md) whose method returned ended with status 256.
   A normal reload does not write this line.
+  With the `grpc` extension, each worker that ends writes it with status 9, also after a normal reload (see [Troubleshooting](troubleshooting.md#grpc-extension-and-fork-safety)).
 - The scheduler and the supervisor also write lines to this file (see [Scheduler](scheduler.md) and [Supervisor](supervisor.md)).
 
 In the foreground, the server writes the same lines to the console.
 In daemon mode (`start -d`), it writes only to the file.
 
-Workerman 5.1.4 and newer cut the file by itself when it gets bigger than 10 MB.
-They keep the second half.
+When `root` starts the server with a `user`, the workers must be able to write to the file.
+See [Root start and runtime files](security.md#root-start-and-runtime-files).
+
+The bundle requires Workerman 5.2.3 or newer.
+Workerman cuts the file by itself when it gets bigger than 10 MB.
+It keeps the second half.
 You cannot change this size in the bundle config.
-Older versions of Workerman 5 never cut the file, so rotate it.
 
 A process that fails again and again writes many lines.
 In our test, a process that threw an error at once wrote 2 MB in 30 seconds.
@@ -178,8 +183,10 @@ Put it in `/etc/logrotate.d/myapp`:
   If the directory is group-writable, `logrotate` refuses to rotate. Then add `su www-data www-data` to the block.
 - Use `copytruncate` for `stdout_file` and for Monolog stream handlers.
   They keep the file open, so after `mv` they would still write to the moved file.
-- Workerman 5.1.4 and newer cut `workerman.log` at 10 MB, so there you only need rotation to keep old lines.
+- Workerman 5.2 or newer cuts `workerman.log` at 10 MB, so there you only need rotation to keep old lines.
 - For the Monolog files, you can also use the Monolog handler type `rotating_file`.
+
+- The [access log](access-log.md#rotation) does not need `copytruncate`. Put it into a different directory and give it its own block.
 
 We did not run `logrotate` itself.
 
@@ -220,12 +227,15 @@ See [Commands](commands.md#connections).
 
 The bundle has no metrics endpoint.
 The `status` output is text for people.
-Do not parse it in a script that runs every second: each call sends a signal to the master.
+For a script or a monitoring tool, use [`status --format=json`](commands.md#status-as-json).
+Do not run it every second: each call sends a signal to the master.
 
 ### A health check
 
 A load balancer, Docker or Kubernetes needs a cheap check.
-Make a route in your app:
+The bundle has a built-in [health check](health-check.md): set `health_check` on a server.
+It does not run your app.
+When the check must run your code, make a route in your app:
 
 ```php
 #[Route('/health')]
@@ -235,7 +245,6 @@ public function health(): Response
 }
 ```
 
-The bundle has no health route.
 Do not call a database in this route if the check only tells that the process is alive.
 
 Call it from the same machine:
@@ -254,6 +263,8 @@ php -r 'exit(@file_get_contents("http://127.0.0.1:8080/health", false, stream_co
 We saw the container turn `unhealthy` with `trusted_hosts` and the first command.
 With the `Host` header it was healthy.
 See [Trusted hosts](reverse-proxy.md#trusted-hosts).
+
+Do not use `status` as a fast check: with a busy process it takes the full `status_timeout`, so a shorter timeout of your script fails.
 
 A worker answers one request at a time.
 If all workers are busy, the check waits or fails.

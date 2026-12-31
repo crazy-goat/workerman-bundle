@@ -5,13 +5,6 @@ declare(strict_types=1);
 namespace CrazyGoat\WorkermanBundle\Phar;
 
 /**
- * Builds a PHAR archive of the host Symfony application.
- *
- * Pure builder — takes a build configuration array and writes a PHAR.
- * Console UI lives in the command classes; this service is reusable
- * by both BuildPharCommand and BuildBinCommand without going through
- * Symfony's Command lifecycle.
- *
  * @internal
  */
 final readonly class PharBuilder
@@ -43,14 +36,14 @@ final readonly class PharBuilder
      *     exclude_files?: list<string>,
      *     custom_ini?: string|null,
      * } $buildConfig
-     *
-     * @return string Path to the built PHAR
-     *
-     * @throws \RuntimeException when the PHAR cannot be built
+     * @throws \RuntimeException
      */
     public function build(array $buildConfig, string $pharPath, bool $includeTests = false): string
     {
         $this->capabilities->assertCanBuild();
+
+        $pharFilename = basename($pharPath);
+        $this->validatePharAlias($pharFilename);
 
         $buildDir = \dirname($pharPath);
         if (!is_dir($buildDir) && !mkdir($buildDir, 0755, true) && !is_dir($buildDir)) {
@@ -60,9 +53,6 @@ final readonly class PharBuilder
         if (file_exists($pharPath)) {
             unlink($pharPath);
         }
-
-        $pharFilename = basename($pharPath);
-        $this->validatePharAlias($pharFilename);
 
         $kernelClass = ($buildConfig['kernel_class'] ?? '') !== ''
             ? $buildConfig['kernel_class']
@@ -89,16 +79,12 @@ final readonly class PharBuilder
 
         $filtered = new \CallbackFilterIterator($iterator, $filter->shouldInclude(...));
 
-        // Establish the bounded PCRE limits once for the whole filtering
-        // pass (issue #568): ExcludePattern::matches() used to raise and
-        // restore pcre.backtrack_limit / pcre.recursion_limit on every
-        // call — four ini_set() calls per pattern per file. Restore on the
-        // way out, including when buildFromIterator() throws.
         $limitGuard = new PcreLimitGuard();
         $limitGuard->enter();
         try {
-            $phar->buildFromIterator($filtered, $this->projectDir);
-            $phar->setStub($this->generateStub($buildConfig, $pharFilename));
+            $files = $phar->buildFromIterator($filtered, $this->projectDir);
+            $buildId = $this->buildId($files, $this->generateStub($buildConfig, $pharFilename));
+            $phar->setStub($this->generateStub($buildConfig, $pharFilename, $buildId));
             $phar->stopBuffering();
         } finally {
             $limitGuard->exit();
@@ -126,7 +112,6 @@ final readonly class PharBuilder
      *     exclude_files?: list<string>,
      *     custom_ini?: string|null,
      * } $buildConfig
-     *
      * @return ExcludePattern[]
      */
     private function buildExcludePatterns(array $buildConfig): array
@@ -164,7 +149,6 @@ final readonly class PharBuilder
      *     exclude_files?: list<string>,
      *     custom_ini?: string|null,
      * } $buildConfig
-     *
      * @return string[]
      */
     private function buildExcludeFiles(array $buildConfig): array
@@ -177,38 +161,29 @@ final readonly class PharBuilder
         return array_values(array_filter($raw, static fn(string $f): bool => $f !== ''));
     }
 
-    /**
-     * Check if a relative path matches a built-in exclusion pattern.
-     */
-    public static function isExcluded(string $relativePath): bool
+    public static function isExcluded(string $relativePath, bool $includeTests = false): bool
     {
-        // Standard patterns: build dir, VCS, dev tools, cache, etc.
-        if (preg_match('#^(build/|\\.git/|\\.github/|tests/|docs/|var/)#', $relativePath)) {
+        if (preg_match('#^(build/|\\.github/|docs/|var/)|(^|/)(\\.git(/|$)|\\.env(\\.|/|$))#', $relativePath)) {
             return true;
         }
 
-        // Config/dev files at the root
+        if (!$includeTests && str_starts_with($relativePath, 'tests/')) {
+            return true;
+        }
+
         if (preg_match('#^(phpunit\.xml|\.php-cs-fixer|phpstan\.neon|rector\.php)$#', $relativePath)) {
             return true;
         }
 
-        // PHAR/binary output files at root
         if (preg_match('#^[^/]+\.(phar|bin)$#', $relativePath)) {
             return true;
         }
 
-        // Env files at root
         return (bool) preg_match('#^\.env#', $relativePath);
     }
 
-    /**
-     * Valid characters for PHAR aliases: alphanumeric, dot, underscore, hyphen.
-     */
     private const ALLOWED_ALIAS_PATTERN = '/^[A-Za-z0-9._-]+$/';
 
-    /**
-     * Valid PHP fully-qualified class name pattern.
-     */
     private const ALLOWED_KERNEL_CLASS_PATTERN = '/^(\\\\?[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)+(\\\\[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)*$/';
 
     /**
@@ -228,14 +203,8 @@ final readonly class PharBuilder
      *     exclude_files?: list<string>,
      *     custom_ini?: string|null,
      * } $buildConfig
-     *
-     * Placeholders replaced in the stub template:
-     *   __PHAR_ALIAS__    — PHAR archive alias
-     *   __KERNEL_CLASS__  — Symfony kernel FQCN
-     *   __RUNTIME_CLASS__ — Workerman Runtime class FQCN
-     *   __APP_ENV__       — default environment name
      */
-    public function generateStub(array $buildConfig, string $pharAlias = 'app.phar'): string
+    public function generateStub(array $buildConfig, string $pharAlias = 'app.phar', string $buildId = ''): string
     {
         $this->validatePharAlias($pharAlias);
 
@@ -258,13 +227,27 @@ final readonly class PharBuilder
             '__KERNEL_CLASS__'  => $kernelClass,
             '__RUNTIME_CLASS__' => $runtimeEnv,
             '__APP_ENV__'       => $this->environment,
+            '__BUILD_ID__'      => $buildId,
         ]);
     }
 
     /**
-     * Validate that the PHAR alias contains only safe characters.
-     *
-     * @throws \RuntimeException if the alias contains invalid characters
+     * @param array<string, string> $files
+     */
+    private function buildId(array $files, string $stub): string
+    {
+        ksort($files, \SORT_STRING);
+        $hash = hash_init('sha256');
+        hash_update($hash, $stub);
+        foreach ($files as $name => $path) {
+            hash_update($hash, "\0" . $name . "\0" . (is_file($path) ? hash_file('sha256', $path) : ''));
+        }
+
+        return substr(hash_final($hash), 0, 16);
+    }
+
+    /**
+     * @throws \RuntimeException
      */
     private function validatePharAlias(string $pharAlias): void
     {
@@ -281,9 +264,7 @@ final readonly class PharBuilder
     }
 
     /**
-     * Validate that the kernel class is a syntactically valid PHP FQCN.
-     *
-     * @throws \RuntimeException if the class name contains invalid characters
+     * @throws \RuntimeException
      */
     private function validateKernelClass(string $kernelClass): void
     {

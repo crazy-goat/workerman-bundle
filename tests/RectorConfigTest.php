@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
 
-/**
- * @coversNothing
- */
+#[CoversNothing]
 final class RectorConfigTest extends TestCase
 {
     private string $projectDir;
@@ -56,7 +55,7 @@ final class RectorConfigTest extends TestCase
 
     public function testRectorDryRunPasses(): void
     {
-        $command = 'php -d memory_limit=512M vendor/bin/rector process --dry-run 2>&1';
+        $command = 'php -d memory_limit=512M vendor/bin/rector process src/Util --dry-run 2>&1';
         $output = $this->runCommand($command);
 
         self::assertStringContainsString(

@@ -33,11 +33,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # PHP extensions matching CI's shivammathur/setup-php `extensions:` list.
-# pcntl, posix and zip ship as bundled extensions; inotify and pcov come
+# pcntl, posix and zip ship as bundled extensions; inotify, apcu and pcov come
 # from PECL. pcov is the coverage driver CI uses on the gating leg.
 RUN docker-php-ext-install pcntl posix zip \
-    && pecl install inotify pcov \
-    && docker-php-ext-enable inotify pcov
+    && pecl install apcu inotify pcov \
+    && docker-php-ext-enable apcu inotify pcov
 
 # php.ini drop-in mirroring CI's `ini-values`:
 #   pcov.directory=src, phar.readonly=0
@@ -59,15 +59,20 @@ WORKDIR /app
 
 # Non-root user `app` with configurable UID/GID. Created before the source
 # copy so the image can run as app without root, matching the production
-# guidance in docs/security.md ("Containerised deployments").
-RUN groupadd -g "${APP_GID}" app \
-    && useradd -l -u "${APP_UID}" -g app -m -s /bin/bash app
+# guidance in docs/security.md ("Containerised deployments"). macOS reports
+# the same low GIDs the Debian base already uses (20 is dialout, 20/staff on
+# macOS), so reuse an existing group with that GID instead of failing in
+# groupadd; the user's primary GID is what matters, not the group name.
+RUN getent group "${APP_GID}" >/dev/null \
+    || groupadd -g "${APP_GID}" app \
+    && useradd -l -u "${APP_UID}" -g "${APP_GID}" -m -s /bin/bash app
 
 # Copy the repository and install dependencies. --no-scripts skips the
 # post-install git-hook installer (no host git repo inside the build) and
-# --prefer-dist matches CI. The image is self-contained: no bind mount is
-# required to run the suite, though one is recommended for iteration.
-COPY --chown=app:app . /app
+# --prefer-dist matches CI. The full suite needs the working tree mounted at
+# /app: the copy has no .git/ (tests call 'git ls-files') and is as old as the
+# last 'docker build'.
+COPY --chown="${APP_UID}:${APP_GID}" . /app
 RUN composer install --no-scripts --prefer-dist --no-interaction
 
 # Entrypoint fixes named-volume ownership (Docker creates wmb-var/wmb-vendor

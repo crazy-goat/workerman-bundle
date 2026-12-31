@@ -28,7 +28,7 @@ final class CoverageCiGateTest extends TestCase
         );
     }
 
-    public function testCoverageGateRunsOnceOnLowestMatrixLegOnly(): void
+    public function testCoverageGateRunsOnceOnAllCoverageParts(): void
     {
         $workflow = self::readWorkflow();
 
@@ -37,11 +37,9 @@ final class CoverageCiGateTest extends TestCase
             substr_count($workflow, 'run: composer coverage:check'),
             'The coverage gate must be invoked exactly once (single designated matrix leg)',
         );
-        self::assertMatchesRegularExpression(
-            '/- name: Check coverage threshold(?:(?!- name:).)*if: matrix\.php-version == \'8\.2\' && matrix\.symfony-version == \'6\.4\.\*\'/s',
-            $workflow,
-            'The coverage gate step must be restricted to the lowest supported matrix leg (PHP 8.2 / Symfony 6.4)',
-        );
+        self::assertStringContainsString('test "$(find var/coverage-parts -name coverage.cov | wc -l)" -eq 3', $workflow);
+        self::assertStringContainsString('php bin/test-parallel.php --merge-coverage=var/coverage-parts', $workflow);
+        self::assertMatchesRegularExpression('/^    needs: \[[^\]]*\btests, coverage\b/m', $workflow, 'ci-ok must require the coverage job');
     }
 
     public function testCoverageReportUploadRunsEvenWhenGateFails(): void
@@ -55,20 +53,11 @@ final class CoverageCiGateTest extends TestCase
         );
     }
 
-    public function testArtifactNameIsAvailableWhenTestsOrCoverageGateFail(): void
+    public function testEachCoverageLegUploadsItsPart(): void
     {
-        $workflow = self::readWorkflow();
-
         self::assertMatchesRegularExpression(
-            '/- name: Sanitize artifact name(?:(?!- name:).)*if: always\(\)(?:(?!- name:).)*id: artifact(?:(?!- name:).)*GITHUB_OUTPUT/s',
-            $workflow,
-            'The artifact name step must run even after a failure and publish its output',
-        );
-        self::assertStringContainsString('name="coverage-${{ matrix.php-version }}-${{ matrix.symfony-version }}"', $workflow);
-        self::assertStringContainsString('name="${name//\\*/x}"', $workflow);
-        self::assertMatchesRegularExpression(
-            '/- name: Upload coverage report(?:(?!- name:).)*name: \${{ steps\.artifact\.outputs\.name }}/s',
-            $workflow,
+            '/- name: Upload coverage part(?:(?!- name:).)*path: var\/coverage\.cov\n\s+if-no-files-found: error/s',
+            self::readWorkflow(),
         );
     }
 

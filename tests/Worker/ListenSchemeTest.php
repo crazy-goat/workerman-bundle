@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test\Worker;
 
+use CrazyGoat\WorkermanBundle\Exception\InvalidListenAddressException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 use CrazyGoat\WorkermanBundle\Worker\ListenScheme;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class ListenSchemeTest extends TestCase
 {
-    // --- fromListen() ---
-
-    /** @dataProvider provideValidListenUrls */
+    #[DataProvider('provideValidListenUrls')]
     public function testFromListenReturnsCorrectScheme(string $listen, ListenScheme $expected): void
     {
         $this->assertSame($expected, ListenScheme::fromListen($listen));
@@ -24,16 +24,17 @@ final class ListenSchemeTest extends TestCase
         yield 'http with port' => ['http://0.0.0.0:80', ListenScheme::Http];
         yield 'http with ipv6' => ['http://[::]:8080', ListenScheme::Http];
         yield 'http with hostname' => ['http://localhost:8000', ListenScheme::Http];
+        yield 'http on a unix socket' => ['http+unix:///run/app/app.sock', ListenScheme::HttpUnix];
         yield 'https with port' => ['https://0.0.0.0:443', ListenScheme::Https];
         yield 'https with hostname' => ['https://example.com:8443', ListenScheme::Https];
     }
 
-    /** @dataProvider provideInvalidListenUrls */
+    #[DataProvider('provideInvalidListenUrls')]
     public function testFromListenThrowsForUnsupportedScheme(string $listen): void
     {
         $this->expectException(UnsupportedListenSchemeException::class);
         $this->expectExceptionMessage(sprintf(
-            'Unsupported listen scheme in "%s". Supported schemes: http://, https://',
+            'Unsupported listen scheme in "%s". Supported schemes: http://, https://, http+unix://',
             $listen,
         ));
 
@@ -52,7 +53,23 @@ final class ListenSchemeTest extends TestCase
         yield 'only port' => [':8080'];
     }
 
-    /** @dataProvider provideWebSocketListenUrls */
+    #[DataProvider('provideUnixHints')]
+    public function testFromListenExplainsOtherUnixForms(string $listen, string $message): void
+    {
+        $this->expectException(UnsupportedListenSchemeException::class);
+        $this->expectExceptionMessage($message);
+
+        ListenScheme::fromListen($listen);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function provideUnixHints(): iterable
+    {
+        yield 'https on a unix socket' => ['https+unix:///run/app.sock', 'TLS is not supported on a Unix socket'];
+        yield 'bare unix' => ['unix:///run/app.sock', 'http+unix://'];
+    }
+
+    #[DataProvider('provideWebSocketListenUrls')]
     public function testFromListenRejectsWebSocketSchemes(string $listen): void
     {
         $this->expectException(UnsupportedListenSchemeException::class);
@@ -73,9 +90,51 @@ final class ListenSchemeTest extends TestCase
         yield 'wss with hostname' => ['wss://chat.example.com:443'];
     }
 
-    // --- workermanPrefix() ---
+    #[DataProvider('provideValidAddresses')]
+    public function testAssertValidAddressAccepts(string $listen): void
+    {
+        ListenScheme::fromListen($listen)->assertValidAddress($listen, 'web');
 
-    /** @dataProvider providePrefixExpectations */
+        $this->addToAssertionCount(1);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function provideValidAddresses(): iterable
+    {
+        yield 'port zero' => ['http://127.0.0.1:0'];
+        yield 'trailing slash' => ['http://127.0.0.1:8080/'];
+        yield 'ipv6 zone' => ['http://[::1%lo0]:8080'];
+        yield 'ipv6' => ['http://[::1]:9000'];
+        yield 'hostname' => ['https://example.com:8443'];
+        yield 'unix socket' => ['http+unix:///run/app/app.sock'];
+    }
+
+    #[DataProvider('provideInvalidAddresses')]
+    public function testAssertValidAddressRejects(string $listen): void
+    {
+        $this->expectException(InvalidListenAddressException::class);
+        $this->expectExceptionMessage(sprintf(
+            'Invalid listen address "%s" for server "web". Use a host and a port from 0 to 65535, for example http://127.0.0.1:8080.',
+            $listen,
+        ));
+
+        ListenScheme::fromListen($listen)->assertValidAddress($listen, 'web');
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function provideInvalidAddresses(): iterable
+    {
+        yield 'text port' => ['http://127.0.0.1:abc'];
+        yield 'port over the maximum' => ['http://127.0.0.1:70000'];
+        yield 'no port' => ['http://127.0.0.1'];
+        yield 'empty port' => ['http://127.0.0.1:'];
+        yield 'empty host' => ['http://:8080'];
+        yield 'wildcard host' => ['http://*:8080'];
+        yield 'ipv6 without brackets' => ['http://::1:9000'];
+        yield 'invalid ipv6' => ['http://[:::]:8080'];
+    }
+
+    #[DataProvider('providePrefixExpectations')]
     public function testWorkermanPrefix(ListenScheme $scheme, string $expectedPrefix): void
     {
         $this->assertSame($expectedPrefix, $scheme->workermanPrefix());
@@ -86,11 +145,10 @@ final class ListenSchemeTest extends TestCase
     {
         yield 'http keeps http' => [ListenScheme::Http, 'http://'];
         yield 'https becomes http' => [ListenScheme::Https, 'http://'];
+        yield 'http+unix becomes unix' => [ListenScheme::HttpUnix, 'unix://'];
     }
 
-    // --- transport() ---
-
-    /** @dataProvider provideTransportExpectations */
+    #[DataProvider('provideTransportExpectations')]
     public function testTransport(ListenScheme $scheme, string $expectedTransport): void
     {
         $this->assertSame($expectedTransport, $scheme->transport());
@@ -101,11 +159,10 @@ final class ListenSchemeTest extends TestCase
     {
         yield 'http uses tcp' => [ListenScheme::Http, 'tcp'];
         yield 'https uses ssl' => [ListenScheme::Https, 'ssl'];
+        yield 'http+unix uses unix' => [ListenScheme::HttpUnix, 'unix'];
     }
 
-    // --- requiresSslContext() ---
-
-    /** @dataProvider provideSslExpectations */
+    #[DataProvider('provideSslExpectations')]
     public function testRequiresSslContext(ListenScheme $scheme, bool $expected): void
     {
         $this->assertSame($expected, $scheme->requiresSslContext());
@@ -116,14 +173,13 @@ final class ListenSchemeTest extends TestCase
     {
         yield 'http needs no ssl' => [ListenScheme::Http, false];
         yield 'https needs ssl' => [ListenScheme::Https, true];
+        yield 'http+unix needs no ssl' => [ListenScheme::HttpUnix, false];
     }
-
-    // --- enum value consistency ---
 
     public function testEnumValuesMatchListenPrefixes(): void
     {
         $this->assertSame('http', ListenScheme::Http->value);
         $this->assertSame('https', ListenScheme::Https->value);
-        $this->assertSame(['http', 'https'], array_column(ListenScheme::cases(), 'value'));
+        $this->assertSame(['http', 'https', 'http+unix'], array_column(ListenScheme::cases(), 'value'));
     }
 }

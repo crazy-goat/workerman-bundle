@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
 
-/**
- * @coversNothing
- */
+#[CoversNothing]
 final class GithubWorkflowsTest extends TestCase
 {
     private const WORKFLOW_FILE = __DIR__ . '/../.github/workflows/tests.yaml';
@@ -65,7 +64,7 @@ final class GithubWorkflowsTest extends TestCase
             $this->assertSame(1, substr_count($content, "run: composer update --no-interaction --prefer-dist\n"));
             $this->assertStringNotContainsString('composer install', $content);
             $this->assertMatchesRegularExpression(
-                '/export SYMFONY_VERSION=.*sed -i[^\n]+composer\.json.*run: composer update --no-interaction --prefer-dist\n.*run: composer test(?:\:coverage)?\n/s',
+                '/export SYMFONY_VERSION=.*sed -i[^\n]+composer\.json.*run: composer update --no-interaction --prefer-dist\n.*run: composer test(?:\:coverage)? --/s',
                 $content,
                 'Each matrix job must rewrite constraints, fully update dependencies, then run tests',
             );
@@ -93,14 +92,6 @@ final class GithubWorkflowsTest extends TestCase
         );
     }
 
-    /**
-     * Marking a draft ready and pushing a moment later once left two full
-     * matrices — eighteen legs — running against the same pull request, and
-     * nothing cancelled the one that was already obsolete. Since #597 the
-     * group is per-ref and cancellation applies to pull requests only: a
-     * push-triggered master run is never cancelled by a later run, so a
-     * post-merge failure stays visible.
-     */
     public function testASupersededRunIsCancelledInsteadOfFinishing(): void
     {
         $this->assertMatchesRegularExpression(
@@ -148,16 +139,12 @@ final class GithubWorkflowsTest extends TestCase
         }
 
         $this->assertMatchesRegularExpression(
-            '/^  tests:\n    name: Tests\n    runs-on: ubuntu-latest\n    needs: \[changes, lint\]\n/m',
+            '/^  tests:\n    name: Tests [^\n]+\n    runs-on: ubuntu-latest\n    needs: \[changes, lint\]\n/m',
             $this->workflowContent,
             'The tests matrix must wait for the changes and lint jobs',
         );
     }
 
-    /**
-     * Issue #859: lint runs through bin/lint.sh only, so a CI run and a local run
-     * execute the same checks, and the shell tools are pinned.
-     */
     public function testLintJobRunsOnlyTheLintScriptWithPinnedTools(): void
     {
         $content = $this->jobContent('lint');
@@ -173,12 +160,6 @@ final class GithubWorkflowsTest extends TestCase
         );
     }
 
-    /**
-     * Documentation-only changes skip the heavy jobs. The reusable `changes` job
-     * classifies the diff with a deliberately narrow docs regex (tests read every
-     * Markdown file), and `docs` runs always. `ci-ok` treats skipped as green only
-     * when no code changed.
-     */
     public function testDocsOnlyChangeSkipsHeavyJobsButKeepsCiOk(): void
     {
         $this->assertMatchesRegularExpression(
@@ -192,16 +173,48 @@ final class GithubWorkflowsTest extends TestCase
 
         $ciOk = $this->jobContent('ci-ok');
         $this->assertStringContainsString('if: always()', $ciOk);
-        $this->assertStringContainsString('needs: [changes, docs, lint, tests, tests-root-permissions]', $ciOk);
+        $this->assertStringContainsString('needs: [changes, docs, lint, tests, coverage, tests-root-permissions, phar-e2e, docker]', $ciOk);
         $this->assertStringContainsString('if [ "$CODE" = "true" ]', $ciOk);
     }
 
+    public function testRootOnlyTestsHaveANameThatTheCiFilterSelects(): void
+    {
+        $workflow = (string) file_get_contents(dirname(__DIR__) . '/.github/workflows/tests.yaml');
+        $unselected = [];
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(__DIR__, \FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            self::assertInstanceOf(\SplFileInfo::class, $file);
+            if (!str_ends_with($file->getFilename(), 'Test.php')) {
+                continue;
+            }
+            foreach ($this->rootOnlyTests((string) file_get_contents($file->getPathname())) as $name) {
+                if (!str_starts_with($name, 'testRoot') && !str_contains($workflow, $name)) {
+                    $unselected[] = $file->getFilename() . '::' . $name;
+                }
+            }
+        }
+
+        self::assertSame([], $unselected, 'CI runs these root-only tests only if their names start with "testRoot".');
+    }
+
     /**
-     * Issue #760: the three root-only ConfigLoader permission cases skip on
-     * a non-root runner. A dedicated job must run them under sudo and be
-     * required by the ci aggregator, or the guard paths silently stop being
-     * exercised in CI.
+     * @return list<string>
      */
+    private function rootOnlyTests(string $source): array
+    {
+        $parts = (array) preg_split('/^    (?:public|protected|private)(?: static)? function (\w+)/m', $source, -1, \PREG_SPLIT_DELIM_CAPTURE);
+        $bodies = [];
+        $counter = \count($parts);
+        for ($index = 1; $index + 1 < $counter; $index += 2) {
+            $bodies[(string) $parts[$index]] = (string) $parts[$index + 1];
+        }
+        $guards = array_keys(array_filter($bodies, static fn(string $body): bool => preg_match('/get(?:e)?uid\(\) !== 0/', $body) === 1 && str_contains($body, 'markTestSkipped')));
+        $calls = $guards === [] ? null : '/(?:->|::)(?:' . implode('|', $guards) . ')\(/';
+
+        return array_values(array_filter(array_keys($bodies), static fn(string $name): bool => str_starts_with($name, 'test')
+            && (\in_array($name, $guards, true) || \in_array('setUp', $guards, true) || ($calls !== null && preg_match($calls, $bodies[$name]) === 1))));
+    }
+
     public function testRootOnlyPermissionTestsRunAsRootAndGateCi(): void
     {
         $content = $this->jobContent('tests-root-permissions');
@@ -212,16 +225,97 @@ final class GithubWorkflowsTest extends TestCase
             'The root-only permission tests must execute through sudo',
         );
         $this->assertStringContainsString(
+            "--filter='testRoot' tests/Worker/SslContextTest.php",
+            $content,
+            'The root-only job must run the TLS file permission tests',
+        );
+        $this->assertStringContainsString(
             'Skipped: [1-9]',
             $content,
             'The root-only job must fail when its tests skip instead of passing silently',
         );
 
         $this->assertStringContainsString(
-            'needs: [changes, docs, lint, tests, tests-root-permissions]',
+            'needs: [changes, docs, lint, tests, coverage, tests-root-permissions, phar-e2e, docker]',
             $this->jobContent('ci-ok'),
             'The ci-ok aggregator must require the root-only permission job',
         );
+    }
+
+    public function testPharE2eJobBuildsABootsThePharAndGatesCiOk(): void
+    {
+        $content = $this->jobContent('phar-e2e');
+
+        $this->assertStringContainsString('run: composer test:build:phar', $content);
+        $this->assertStringContainsString('ini-values: phar.readonly=0', $content);
+        $this->assertStringContainsString(
+            'needs: [changes, docs, lint, tests, coverage, tests-root-permissions, phar-e2e, docker]',
+            $this->jobContent('ci-ok'),
+            'The ci-ok aggregator must require the PHAR E2E job',
+        );
+    }
+
+    public function testDockerJobBuildsTheImageRunsALinkedWorktreeAndGatesCiOk(): void
+    {
+        $content = $this->jobContent('docker');
+
+        $this->assertStringContainsString('--build-arg APP_GID=20', $content);
+        $this->assertStringContainsString('git worktree add', $content);
+        $this->assertStringContainsString('bin/docker-test-worktree "$worktree"', $content);
+        $this->assertStringContainsString(', docker]', $this->jobContent('ci-ok'));
+    }
+
+    public function testOneTestLegInstallsTheLowestWorkerman(): void
+    {
+        $content = $this->jobContent('tests');
+
+        $this->assertStringContainsString('workerman: lowest', $content);
+        $this->assertStringContainsString('--prefer-lowest workerman/workerman', $content);
+    }
+
+    public function testSelectedLegsRunTheEndToEndTests(): void
+    {
+        $content = $this->jobContent('tests');
+        preg_match_all(
+            "/- php-version: '([^']+)'\n            symfony-version: '([^']+)'\n(?:            workerman: (lowest)\n)?            e2e: true\n(?:            shard: (\d+\/\d+)\n)?/",
+            $content,
+            $legs,
+            \PREG_SET_ORDER | \PREG_UNMATCHED_AS_NULL,
+        );
+        $shards = [];
+        foreach ($legs as $leg) {
+            $shards[trim($leg[1] . ' ' . $leg[2] . ' ' . $leg[3])][] = $leg[4] ?? '';
+        }
+
+        $this->assertSame([
+            '8.2 6.4.*' => ['1/3', '2/3', '3/3'],
+            '8.2 6.4.* lowest' => ['1/2', '2/2'],
+            '8.4 7.4.*' => ['1/2', '2/2'],
+            '8.5 8.1.*' => ['1/2', '2/2'],
+        ], $shards);
+        $all = "matrix.e2e || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'";
+        $this->assertStringContainsString("- name: Run tests without the end-to-end tests\n        if: \${{ !({$all}) }}\n", $content);
+        $this->assertStringContainsString("run: composer test:no-e2e\n", $content);
+        $this->assertStringContainsString("- name: Run tests\n        if: ({$all}) && !matrix.coverage\n", $content);
+        $this->assertStringContainsString("- name: Run tests with coverage\n        if: matrix.coverage\n", $content);
+        $this->assertSame(3, substr_count($content, "/3\n            coverage: true\n"));
+        $this->assertSame(3, substr_count($content, "            coverage: true\n"));
+        $this->assertSame(3, substr_count($content, "WORKERMAN_REQUIRE_LIVE_SERVER: '1'"));
+    }
+
+    public function testEveryEndToEndTestIsInTheGroupThatSomeLegsSkip(): void
+    {
+        $missing = [];
+        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(__DIR__, \FilesystemIterator::SKIP_DOTS));
+        foreach ($files as $file) {
+            self::assertInstanceOf(\SplFileInfo::class, $file);
+            if (str_ends_with($file->getFilename(), 'E2ETest.php')
+                && preg_match("/^#\[Group\('e2e'\)\]$/m", (string) file_get_contents($file->getPathname())) !== 1) {
+                $missing[] = $file->getFilename();
+            }
+        }
+
+        self::assertSame([], $missing, "Add #[Group('e2e')] to these classes.");
     }
 
     public function testScheduledRunFailureOpensAnIssue(): void
@@ -245,16 +339,24 @@ final class GithubWorkflowsTest extends TestCase
         );
     }
 
-    /**
-     * Issue #807: every matrix `Update Symfony constraints` step rewrites
-     * symfony/* constraints with sed, excluding packages that do not follow
-     * the framework versioning scheme (today: deprecation-contracts 2.x/3.x).
-     * The exclusion lived only in the workflow, so adding or removing an
-     * off-scheme package in composer.json passed locally and broke the
-     * matrix. This test replays the workflow rewrite against composer.json
-     * and pins the exclusion set in both directions.
-     */
     public function testMatrixRewriteExclusionsCoverOffSchemeSymfonyPackages(): void
+    {
+        $constraints = $this->symfonyConstraints();
+        $frameworkConstraint = $this->dominantConstraint($constraints);
+        [$onScheme, $offScheme] = $this->partitionByConstraint($constraints, $frameworkConstraint);
+
+        $steps = $this->symfonyRewriteSteps();
+        $exclusions = $this->sedExclusions($steps);
+
+        $this->assertOffSchemePackagesAreExcluded($offScheme, $exclusions, $constraints, $frameworkConstraint);
+        $this->assertExclusionsTargetOnlyOffSchemePackages($exclusions, $offScheme, $onScheme);
+        $this->assertRewriteClassMatchesEveryPackage($steps, $constraints);
+    }
+
+    /**
+     * @return non-empty-array<string, string>
+     */
+    private function symfonyConstraints(): array
     {
         $composerPath = __DIR__ . '/../composer.json';
         self::assertFileExists($composerPath);
@@ -277,6 +379,14 @@ final class GithubWorkflowsTest extends TestCase
         }
         self::assertNotEmpty($constraints, 'composer.json must require at least one symfony/* package');
 
+        return $constraints;
+    }
+
+    /**
+     * @param non-empty-array<string, string> $constraints
+     */
+    private function dominantConstraint(array $constraints): string
+    {
         $counts = array_count_values(array_values($constraints));
         arsort($counts);
         $orderedCounts = array_values($counts);
@@ -294,6 +404,15 @@ final class GithubWorkflowsTest extends TestCase
             'One symfony/* constraint must dominate so the framework scheme is unambiguous',
         );
 
+        return (string) $frameworkConstraint;
+    }
+
+    /**
+     * @param array<string, string> $constraints
+     * @return array{0: list<string>, 1: list<string>}
+     */
+    private function partitionByConstraint(array $constraints, string $frameworkConstraint): array
+    {
         $offScheme = [];
         $onScheme = [];
         foreach ($constraints as $package => $constraint) {
@@ -304,6 +423,14 @@ final class GithubWorkflowsTest extends TestCase
             }
         }
 
+        return [$onScheme, $offScheme];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function symfonyRewriteSteps(): array
+    {
         $matched = preg_match_all(
             '/^      - name: Update Symfony constraints in composer\.json\n(?:^        .*\n)+?^          sed -i.*$/m',
             $this->workflowContent,
@@ -316,8 +443,17 @@ final class GithubWorkflowsTest extends TestCase
             'At least one "Update Symfony constraints in composer.json" step with a sed rewrite must exist',
         );
 
+        return $steps[0];
+    }
+
+    /**
+     * @param list<string> $steps
+     * @return list<string>
+     */
+    private function sedExclusions(array $steps): array
+    {
         $exclusions = [];
-        foreach ($steps[0] as $step) {
+        foreach ($steps as $step) {
             preg_match_all('/\/([^\/\n]+)\/!s\//', $step, $found);
             foreach ($found[1] as $needle) {
                 self::assertNotFalse(
@@ -328,16 +464,19 @@ final class GithubWorkflowsTest extends TestCase
             }
         }
 
+        return $exclusions;
+    }
+
+    /**
+     * @param list<string> $offScheme
+     * @param list<string> $exclusions
+     * @param array<string, string> $constraints
+     */
+    private function assertOffSchemePackagesAreExcluded(array $offScheme, array $exclusions, array $constraints, string $frameworkConstraint): void
+    {
         foreach ($offScheme as $package) {
-            $covered = false;
-            foreach ($exclusions as $needle) {
-                if (preg_match('/' . $needle . '/', $package) === 1) {
-                    $covered = true;
-                    break;
-                }
-            }
             $this->assertTrue(
-                $covered,
+                $this->anyPatternMatches($exclusions, [$package]),
                 sprintf(
                     'symfony package "%s" (%s) is off the framework scheme (%s) but no sed /needle/! exclusion covers it',
                     $package,
@@ -346,17 +485,18 @@ final class GithubWorkflowsTest extends TestCase
                 ),
             );
         }
+    }
 
+    /**
+     * @param list<string> $exclusions
+     * @param list<string> $offScheme
+     * @param list<string> $onScheme
+     */
+    private function assertExclusionsTargetOnlyOffSchemePackages(array $exclusions, array $offScheme, array $onScheme): void
+    {
         foreach ($exclusions as $needle) {
-            $matchesOffScheme = false;
-            foreach ($offScheme as $package) {
-                if (preg_match('/' . $needle . '/', $package) === 1) {
-                    $matchesOffScheme = true;
-                    break;
-                }
-            }
             $this->assertTrue(
-                $matchesOffScheme,
+                $this->anyPatternMatches([$needle], $offScheme),
                 sprintf('sed exclusion "/%s/!" matches no off-scheme symfony/* package; remove or retarget it', $needle),
             );
 
@@ -368,25 +508,38 @@ final class GithubWorkflowsTest extends TestCase
                 );
             }
         }
+    }
 
-        // The rewrite regex itself must match every symfony/* package name, so a
-        // future symfony/foo2bar-style name is never silently skipped (#1060).
-        $rewriteClass = null;
-        foreach ($steps[0] as $step) {
-            preg_match_all('/(\[[a-z0-9\-^]+\])/', $step, $classes);
-            foreach ($classes[1] as $class) {
-                if (str_contains($class, 'a-z')) {
-                    $rewriteClass = $class;
-                    break 2;
+    /**
+     * @param list<string> $patterns
+     * @param list<string> $subjects
+     */
+    private function anyPatternMatches(array $patterns, array $subjects): bool
+    {
+        foreach ($patterns as $pattern) {
+            foreach ($subjects as $subject) {
+                if (preg_match('/' . $pattern . '/', $subject) === 1) {
+                    return true;
                 }
             }
         }
+
+        return false;
+    }
+
+    /**
+     * @param list<string> $steps
+     * @param array<string, string> $constraints
+     */
+    private function assertRewriteClassMatchesEveryPackage(array $steps, array $constraints): void
+    {
+        $rewriteClass = $this->rewriteCharacterClass($steps);
         self::assertNotNull(
             $rewriteClass,
             'The "Update Symfony constraints in composer.json" step must contain a symfony\/[...] rewrite character class',
         );
 
-        foreach ($constraints as $package => $constraint) {
+        foreach (array_keys($constraints) as $package) {
             $name = substr($package, strlen('symfony/'));
             self::assertMatchesRegularExpression(
                 sprintf('/^%s+$/', $rewriteClass),
@@ -398,5 +551,22 @@ final class GithubWorkflowsTest extends TestCase
                 ),
             );
         }
+    }
+
+    /**
+     * @param list<string> $steps
+     */
+    private function rewriteCharacterClass(array $steps): ?string
+    {
+        foreach ($steps as $step) {
+            preg_match_all('/(\[[a-z0-9\-^]+\])/', $step, $classes);
+            foreach ($classes[1] as $class) {
+                if (str_contains($class, 'a-z')) {
+                    return $class;
+                }
+            }
+        }
+
+        return null;
     }
 }

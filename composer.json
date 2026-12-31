@@ -42,24 +42,43 @@
         "symfony/http-kernel": "^6.4|^7.0|^8.0",
         "symfony/runtime": "^6.4|^7.0|^8.0",
         "symfony/service-contracts": "^2.5|^3.0",
-        "workerman/workerman": "^5.0"
+        "workerman/workerman": "^5.2.3"
     },
     "require-dev": {
+        "doctrine/dbal": "^3.8 || ^4.0",
+        "doctrine/persistence": "^3.3 || ^4.0",
         "dragonmantank/cron-expression": "^3.4",
         "guzzlehttp/guzzle": "^8.2",
+        "open-telemetry/sdk": "^1.6",
         "php-cs-fixer/shim": "^3.75",
         "phpbench/phpbench": "^1.2",
         "phpstan/phpstan": "2.3.1",
         "phpunit/phpunit": "^10.4",
         "rector/rector": "2.6.2",
+        "sentry/sentry": "^4.6 || ^5.0",
+        "symfony/dotenv": "^6.4|^7.0|^8.0",
         "symfony/framework-bundle": "^6.4|^7.0|^8.0",
-        "symfony/yaml": "^6.4|^7.0|^8.0"
+        "symfony/lock": "^6.4|^7.0|^8.0",
+        "symfony/messenger": "^6.4|^7.0|^8.0",
+        "symfony/scheduler": "^6.4|^7.0|^8.0",
+        "symfony/stopwatch": "^6.4|^7.0|^8.0",
+        "symfony/twig-bundle": "^6.4|^7.0|^8.0",
+        "symfony/web-link": "^6.4|^7.0|^8.0",
+        "symfony/web-profiler-bundle": "^6.4|^7.0|^8.0",
+        "symfony/yaml": "^6.4|^7.0|^8.0",
+        "tomasvotruba/cognitive-complexity": "1.3.0"
     },
     "suggest": {
         "ext-event": "For better performance",
         "ext-inotify": "For effective file monitoring",
         "dragonmantank/cron-expression": "For parse cron expressions",
         "ext-zip": "For workerman:build:bin (unpacking the downloaded SFX archive)",
+        "ext-zlib": "For CompressionMiddleware (gzip responses)",
+        "doctrine/doctrine-bundle": "For the per-request handling of Doctrine connections",
+        "open-telemetry/sdk": "For sending the last spans before a process ends",
+        "sentry/sentry-symfony": "For a Sentry scope for each request",
+        "symfony/lock": "For scheduled tasks with a lock that several replicas share",
+        "symfony/messenger": "For the Messenger consumers of the workerman.messenger block",
         "symfony/mime": "For MIME type auto-detection in binary file responses"
     },
     "autoload": {
@@ -73,6 +92,11 @@
             "CrazyGoat\\WorkermanBundle\\Benchmark\\": "benchmarks/"
         }
     },
+    "extra": {
+        "runtime": {
+            "disable_dotenv": true
+        }
+    },
     "config": {
         "sort-packages": true,
         "audit": {
@@ -82,21 +106,26 @@
         },
         "allow-plugins": {
             "symfony/runtime": true,
-            "phpstan/extension-installer": true
+            "phpstan/extension-installer": true,
+            "php-http/discovery": false,
+            "tbachert/spi": false
         }
     },
     "scripts": {
         "test": [
-            "APP_RUNTIME=CrazyGoat\\\\WorkermanBundle\\\\Runtime php tests/App/index.php restart -d",
-            "php bin/wait-for-ports.php 8888 9999 9991",
-            "php -d phar.readonly=0 vendor/bin/phpunit --no-coverage",
-            "APP_RUNTIME=CrazyGoat\\\\WorkermanBundle\\\\Runtime php tests/App/index.php stop"
+            "php bin/test-parallel.php"
+        ],
+        "test:no-e2e": [
+            "php bin/test-parallel.php --without-e2e"
         ],
         "test:coverage": [
+            "php bin/test-parallel.php --coverage"
+        ],
+        "test:serial": [
             "APP_RUNTIME=CrazyGoat\\\\WorkermanBundle\\\\Runtime php tests/App/index.php restart -d",
-            "php bin/wait-for-ports.php 8888 9999 9991",
-            "php -d phar.readonly=0 vendor/bin/phpunit --coverage-clover var/coverage.xml",
-            "APP_RUNTIME=CrazyGoat\\\\WorkermanBundle\\\\Runtime php tests/App/index.php stop"
+            "php bin/wait-for-test-ports.php",
+            "php -d phar.readonly=0 vendor/bin/phpunit --no-coverage",
+            "APP_RUNTIME=CrazyGoat\\\\WorkermanBundle\\\\Runtime php tests/App/index.php stop; test $? -le 1"
         ],
         "coverage:check": [
             "php bin/check-coverage.php var/coverage.xml 80.0"
@@ -122,7 +151,7 @@
         "test:build:phar": [
             "@php -d phar.readonly=0 tests/build-phar-e2e-test.php"
         ],
-        "test:build:bin": [
+        "test:build:bin:options": [
             "@php -d phar.readonly=0 vendor/bin/phpunit --filter='BuildBin' tests/Command/"
         ],
         "bench": [

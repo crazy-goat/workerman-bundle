@@ -4,38 +4,30 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Worker;
 
+use CrazyGoat\WorkermanBundle\Exception\InvalidListenAddressException;
 use CrazyGoat\WorkermanBundle\Exception\UnsupportedListenSchemeException;
 
 /**
- * Supported listen schemes for Workerman server configuration.
- *
- * Each case maps a user-facing scheme (e.g. "https") to the internal
- * Workerman listen prefix and transport that Workerman expects.
- *
  * @see https://github.com/crazy-goat/workerman-bundle?tab=readme-ov-file
  */
 enum ListenScheme: string
 {
     case Http = 'http';
     case Https = 'https';
+    case HttpUnix = 'http+unix';
 
     /**
-     * Parse a listen URL string and return the matching scheme.
-     *
-     * Extracts the scheme prefix (e.g. "https" from "https://0.0.0.0:443")
-     * and maps it to the corresponding enum case.
-     *
-     * @param string $listen The full listen URL (e.g. "http://0.0.0.0:80")
-     * @return self The matching scheme
-     * @throws UnsupportedListenSchemeException If the scheme is not supported
+     * @throws UnsupportedListenSchemeException
      */
     public static function fromListen(string $listen): self
     {
-        // Only http:// and https:// map to enum cases. ws:// and wss:// are
-        // rejected with a dedicated message until WebSocket support lands;
-        // check them before the generic fallback so the error is actionable.
         return match (true) {
             str_starts_with($listen, 'https://') => self::Https,
+            str_starts_with($listen, 'http+unix://') => self::HttpUnix,
+            str_starts_with($listen, 'https+unix://') => throw new UnsupportedListenSchemeException(sprintf(
+                'TLS is not supported on a Unix socket in "%s". Use http+unix:// and end TLS in the reverse proxy.',
+                $listen,
+            )),
             str_starts_with($listen, 'wss://'),
             str_starts_with($listen, 'ws://') => throw new UnsupportedListenSchemeException(sprintf(
                 'WebSocket listeners (ws://, wss://) are not supported yet in "%s". Use http:// or https://.',
@@ -43,43 +35,78 @@ enum ListenScheme: string
             )),
             str_starts_with($listen, 'http://')  => self::Http,
             default => throw new UnsupportedListenSchemeException(sprintf(
-                'Unsupported listen scheme in "%s". Supported schemes: http://, https://',
+                'Unsupported listen scheme in "%s". Supported schemes: http://, https://, http+unix://',
                 $listen,
             )),
         };
     }
 
     /**
-     * The Workerman listen prefix for this scheme.
-     *
-     * Workerman uses different protocol prefixes internally:
-     * - http:// remains http://
-     * - https:// becomes http:// (SSL is handled via transport)
+     * @throws InvalidListenAddressException
      */
+    public function assertValidAddress(
+        string $listen,
+        string $serverName,
+        bool $allowZeroPort = true,
+        bool $allowTrailingSlash = true,
+        bool $allowIpv6Zone = true,
+    ): void {
+        if ($this === self::HttpUnix) {
+            return;
+        }
+
+        $address = substr($listen, \strlen($this->value . '://'));
+        $pattern = '#^(?:\[(?<ipv6>[0-9A-Fa-f:.]+(?:%[A-Za-z0-9._~-]+)?)\]|(?<host>[A-Za-z0-9._-]+)):(?<port>[0-9]+)(?<slash>/)?$#D';
+
+        if (preg_match($pattern, $address, $matches) !== 1
+            || (!$allowTrailingSlash && ($matches['slash'] ?? '') !== '')
+            || (!$allowZeroPort && \strlen($matches['port']) > 5)
+            || (int) $matches['port'] > 65535
+            || (!$allowZeroPort && (int) $matches['port'] < 1)
+            || !$this->isValidIpv6($matches['ipv6'], $allowIpv6Zone)
+        ) {
+            throw new InvalidListenAddressException(sprintf(
+                'Invalid listen address "%s" for server "%s". Use a host and a port from %d to 65535, for example http://127.0.0.1:8080. Write an IPv6 address in brackets, for example http://[::1]:9000.',
+                $listen,
+                $serverName,
+                $allowZeroPort ? 0 : 1,
+            ));
+        }
+    }
+
+    private function isValidIpv6(string $ipv6, bool $allowZone): bool
+    {
+        if ($ipv6 === '') {
+            return true;
+        }
+
+        $zonePosition = strpos($ipv6, '%');
+        if ($zonePosition !== false && !$allowZone) {
+            return false;
+        }
+
+        $address = $zonePosition === false ? $ipv6 : substr($ipv6, 0, $zonePosition);
+
+        return filter_var($address, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV6) !== false;
+    }
+
     public function workermanPrefix(): string
     {
         return match ($this) {
             self::Http, self::Https => 'http://',
+            self::HttpUnix => 'unix://',
         };
     }
 
-    /**
-     * The Workerman transport for this scheme.
-     *
-     * - http:// uses plain tcp
-     * - https:// uses ssl (requires SSL context configuration)
-     */
     public function transport(): string
     {
         return match ($this) {
-            self::Https => 'ssl',
-            self::Http  => 'tcp',
+            self::Https    => 'ssl',
+            self::Http     => 'tcp',
+            self::HttpUnix => 'unix',
         };
     }
 
-    /**
-     * Whether this scheme requires SSL context configuration.
-     */
     public function requiresSslContext(): bool
     {
         return $this->transport() === 'ssl';

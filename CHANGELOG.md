@@ -7,6 +7,375 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A worker that cannot boot no longer keeps its old restart wait after a reload that arrives while it starts or waits (#1404)
+
+## [0.44.0] - 2026-12-28
+
+### Changed
+
+- **Breaking**: `root` no longer starts the server when another user can change the cache directory, the container files in it or a directory above it. With debug on, it only writes a warning. See [UPGRADE.md](UPGRADE.md#a-root-start-refuses-a-cache-that-another-user-can-change) (#1402)
+
+### Fixed
+
+- When `root` runs a server command and another user can change the directory of `pid_file`, the command checks on Linux that the process is a Workerman master before it sends a signal (#1402)
+- `root` creates missing runtime directories with the same rules as the runtime files (#1402)
+
+### Internal
+
+- CI splits each leg with end-to-end tests over two runners, and the coverage leg over three, so each test job ends in 5 minutes. Tests with the group `alone` run after all others, without parallel tests (#1398) (#1400)
+
+## [0.43.0] - 2026-12-28
+
+### Internal
+
+- `composer test` runs the tests in parallel and needs less than 5 minutes, not about 30. `composer test:serial` runs them one after the other. Four CI matrix legs run the end-to-end tests on pull requests and pushes, and the weekly run still uses all tests in every leg (#1394)
+
+## [0.42.0] - 2026-12-28
+
+### Changed
+
+- **Breaking**: a missing static files root no longer cancels a reload or stops a new worker. The server keeps running, static file requests go to the application, and the files are served again when the directory is back. Before, workers restarted again and again, or a reload kept the old workers. A root that leads to `/` is now refused, and `lazy` middlewares are created at start. See [UPGRADE.md](UPGRADE.md#a-missing-static-files-root-no-longer-cancels-a-reload) (#1243)
+
+## [0.41.0] - 2026-12-28
+
+### Fixed
+
+- `file_monitor` with `inotify` now watches a `source_dir` again after its parent directory, or a higher one, is deleted and created again. Before, changes in it did not reload the workers (#1390)
+- `PharBuilder::build()` now throws the `RuntimeException` for an alias with a null byte on PHP 8.6, and not a `ValueError`. An alias that is not valid is now refused before the build directory is created or an old archive is deleted (#1388)
+- The PHAR stub now uses a user value of `APP_CACHE_DIR` or `APP_LOG_DIR` from `$_ENV` or `getenv()` when `$_SERVER` holds an empty string. Before, it used the default directory (#1389)
+- `start -d` and a zero-downtime restart no longer leave a hung `WorkerMan: master process`, for example with the `grpc` extension. A direct `SIGTERM` or `SIGQUIT` to the master then left this process and a zombie master (#1156)
+- `workerman:server stop` no longer logs the warning `Refusing to kill orphaned intermediate fork` for a daemon whose master has parent PID 1 (#1156)
+
+### Internal
+
+- `SentryRequestScopeTest` runs alone, the trusted proxy test restores the proxies when it fails, `WMB_TEST_TMP` sets the directory of two end-to-end tests, and `MarkdownLinkTest` skips in a copy without `.git` (#1386)
+- `AGENTS.md` names the PHAR E2E job, the Docker test image job and the lowest Workerman leg, and [docs/supervisor.md](docs/supervisor.md) says that a signal can end `sleep()` early (#1387)
+
+## [0.40.0] - 2026-12-28
+
+### Added
+
+- At `start` and `restart`, the server now writes a warning when `max_connections` of a server does not fit the file descriptor limits (#1268)
+- A server can give each request an ID with the new option `servers[].request_id`. The `X-Request-Id` response header, the access log and the Monolog records have it. It is off by default (#1312)
+- `StaticFilesMiddleware` answers `Range` requests (one range, `If-Range` with a strong comparison, 416). A client can continue a stopped download and seek in a video. A `GET` with a `Range` header now gets 206 or 416 for a static file, not 200 with the whole file. Its `GET` and `HEAD` answers have `Accept-Ranges: bytes` again. See [docs/middlewares.md](docs/middlewares.md#range-requests) (#1280)
+- New option `servers[].hard_execution_time` (seconds, default `0`: off). The master kills an HTTP worker with `SIGKILL` when one request runs longer, also in a call that `max_execution_time` cannot stop, and starts a new worker. See [docs/configuration.md](docs/configuration.md#hard-execution-time) (#1316)
+- New option `metrics` (default: off). A process of its own serves `/metrics` in the Prometheus text format on `127.0.0.1:9100`: requests, connections, memory, restarts and reload reasons of each HTTP worker. A busy worker does not block the scrape. The endpoint has no access control. See [docs/metrics.md](docs/metrics.md) (#1310)
+
+### Changed
+
+- **Breaking**: a supervised process has the worker name `[Process] <name>` and not `[Process]`. `status`, `status --format=json`, the process title and the Workerman log show it. See [UPGRADE.md](UPGRADE.md#worker-names-of-supervised-processes) (#1318)
+
+### Fixed
+
+- `bin/console`, also `workerman:server start`, now works when the `APP_RUNTIME` environment variable names the runtime of the bundle. A front controller that returns an object that is not a kernel still ends with exit code 1. The message now names the type (#1378)
+
+## [0.39.0] - 2026-12-28
+
+### Changed
+
+- **Breaking**: Workerman 5.2.3 or newer is required. With 5.2.0 to 5.2.2 a worker could end with an `Error`. See [UPGRADE.md](UPGRADE.md#workerman-523-or-newer-is-required) (#1307)
+
+### Fixed
+
+- A missing log directory does not end the master any more. The lines of the log are lost, and one warning goes to `error_log` until a write works again. A status or connections file that cannot be written does not end the master either. `stop` through the front controller also works then. (#1368)
+- **Breaking**: `stop`, `reload`, `status` and `connections` through the front controller now exit with code 1 when no server runs. Before, they exited with code 0. See [UPGRADE.md](UPGRADE.md#front-controller-commands-exit-with-code-1-when-no-server-runs) (#1369)
+- **Breaking**: the PHAR build now keeps `.env`, `.env.*` and `.git` out of the archive at each depth, not only at the project root. See [UPGRADE.md](UPGRADE.md#the-phar-build-leaves-out-nested-env-and-git) (#1371)
+- **Breaking**: the server now closes the connection after a response of the application that has `Connection: close`. A `StreamedResponse` now also sends this header. See [UPGRADE.md](UPGRADE.md#connection-close-of-the-application-closes-the-connection) (#1374)
+- **Breaking**: static files no longer send `Accept-Ranges: bytes`, because they ignore `Range` and send the whole file. A `BinaryFileResponse`, also from `x_sendfile`, supports `Range` as before. See [UPGRADE.md](UPGRADE.md#static-files-have-no-accept-ranges-header) (#1346)
+- **Breaking**: `start` and `restart` of `root` with a `user` now stop when the `user` cannot write the directory of the route cache and that cache is missing. With debug on, an out-of-date route cache also stops them. Before, each request got status 500. See [UPGRADE.md](UPGRADE.md#a-root-start-without-a-route-cache-stops) (#1377)
+- An interval task now runs again after at most one interval when the clock of the host is set back (#1366)
+- The hold of a shared lock of an interval task now ends one interval after the clock of the host is set back. Before, the task missed runs until the old time (#1379)
+
+### Internal
+
+- A PHPUnit test in a separate process, and a forked test child, no longer stop the shared test daemon. SIGINT and SIGTERM stop the daemon, also during an end-to-end test (#1232) (#1288)
+- The test of the fast cache warmup checks the poll delays, not the wall-clock time (#1175)
+- The PharBuilder tests with a failed build use their own archive names (#1217)
+- The file watcher tests create the watchers with their constructors (#1275)
+- `bin/docker-test` and `bin/docker-test-worktree` start the container with `--init` (#1272)
+- `bin/docker-test-worktree` refuses a path with `:`. It names the container and the `vendor/` volume with the basename and a checksum of the path, so old `wmb-vendor-<basename>` volumes are not used again. `--publish` no longer leaves a `tail` process after a stop (#1162)
+- `bin/docker-test-worktree` refuses a symlinked `var` directory before it deletes the cache (#1163)
+- A set `WMB_LISTEN_ADDR` gives the tests their own cache directory, also with the default ports (#1167)
+- The PHAR end-to-end test installs the bundle of the checkout and checks the cache and log directory of the kernel (#1215) (#1216)
+- CI builds the Docker test image and runs tests from a linked worktree in it (#1164)
+- CI runs one test leg with the lowest Workerman version that `composer.json` allows (#1307)
+- The PHPStan cognitive-complexity limits are now 20 for each function (it was 30) and 140 for each class (it was 150). The code over the limits was split without a change of behaviour (#1198)
+
+## [0.38.0] - 2026-12-28
+
+### Deprecated
+
+- The `workerman.runtime_dir` option, which never had an effect, is deprecated. Use `WORKERMAN_RUNTIME_DIR`. See [UPGRADE.md](UPGRADE.md#runtime_dir-is-deprecated) (#1341)
+
+### Fixed
+
+- **Breaking**: with debug off, a reload after `bin/console workerman:server start` or `restart` no longer keeps the classes that the console command loaded. The command now replaces itself with a new process, as in debug mode. See [UPGRADE.md](UPGRADE.md#start-and-restart-replace-the-console-process-with-debug-off-too) (#1362)
+- **Breaking**: with `reuse_port: true`, the workers of a server now take turns when `max_requests`, `ttl` or `idle_ttl` reloads them, so a connection is not refused. A worker can reload later and serve more requests than before. See [UPGRADE.md](UPGRADE.md#with-reuse_port-the-workers-of-a-server-reload-in-turns) (#1359)
+- **Breaking**: a scheduler or a supervised process that cannot boot the application now waits longer before each new try, also with `restart.delay: 0`. With `restart.delay` above `0`, the delay applies to the scheduler too. See [UPGRADE.md](UPGRADE.md#a-scheduler-or-a-process-that-cannot-boot-waits-before-the-next-start) (#1354) (#1303)
+- A cron or date task no longer runs two times when its timer fires a little early (#1302)
+- A Messenger consumer that cannot save its restart state now waits 5 seconds after a failed run (#1354)
+- The error messages of Messenger consumers and scheduled tasks in the Workerman log hide passwords (#1354)
+- Static files, error responses, health checks and responses of a middleware now have a `Date` header (#1281)
+- `servers[].processes` and `servers[].body_size_cap` now accept an explicit `null`. It gives the default (#1269)
+- `StaticFilesMiddleware` now serves a pre-compressed file for `Accept-Encoding: *` (#1255)
+- `start` and `restart` now warn when a server ignores `local_cert`, `local_pk`, `socket_mode`, `socket_user` or `socket_group` because of its `listen` scheme (#1259)
+- **Breaking**: `workerman:build:phar --include-tests` now adds only `tests/`. It no longer packs `.env`, `var/`, `build/`, `docs/` or `.git/`. See [UPGRADE.md](UPGRADE.md#--include-tests-adds-only-the-tests-directory) (#1218)
+- **Breaking**: `start` and `restart` now refuse a `pid_file` that ends with `.status` or `.server-status`, because another server can use this path for its status file. See [UPGRADE.md](UPGRADE.md#a-pid_file-cannot-end-with-status-or-server-status) (#1338)
+- The server now starts when `APP_CACHE_DIR` is set and your kernel does not use it. `start` reads the config cache from the cache directory of the kernel (#1347)
+- The `ext-grpc` start warning now ignores a `GRPC_ENABLE_FORK_SUPPORT` from `.env`, sees `grpc.enable_fork_support` in `php.ini`, and has its own text for `0` (#1350)
+- **Breaking**: a plain `stop` or `reload` and a reload strategy no longer cut a running file download. The worker finishes it, for at most `stop_timeout`. A request that ends too late for `max_execution_time`, and pipelined input above `max_package_size`, no longer cut it either. See [UPGRADE.md](UPGRADE.md#a-plain-stop-or-reload-finishes-what-already-arrived) (#1345)
+- A plain `stop` or `reload` answers a request that already arrived but that the worker has not read, also without `reuse_port` (#1358)
+- **Breaking**: a response with `Connection: close` and a health check no longer reset the connection when input is unread. Over TLS the server sends `close_notify`. See [UPGRADE.md](UPGRADE.md#the-server-ends-its-side-first-before-it-closes-a-connection) (#1344)
+- **Breaking**: `WorkerStoppingEvent`, the kernel shutdown and the span flush now happen after the last request of a stop or reload, so no request boots the kernel again. See [UPGRADE.md](UPGRADE.md#workerstoppingevent-comes-after-the-last-request) (#1345)
+- A worker with the `select` event loop no longer misses a stop or reload signal until its next timer or network event. It wakes once a second (#1360)
+- A scheduled task runs again after a change of `user` when an old task file of the earlier user stays. The scheduler removes the file, or writes one line that names it (#1337)
+- **Breaking**: workers now write to `log_file` when `root` starts the server with a `user`. A log directory that the server creates belongs to that user. In other cases the group of that user can write a file of `root:root`, and `start` warns when the workers still cannot write. See [UPGRADE.md](UPGRADE.md#log-file-permissions-on-a-root-start) (#1261)
+- A stop no longer removes a Unix socket file that another server made, and a server waits up to 5 seconds for another server that starts at the same time on the same path (#1260)
+- **Breaking**: the `status` command now shows a line with `[busy]` for a process that does not answer, for example a process that blocks in its method. It waits for each process, at most `status_timeout`. See [UPGRADE.md](UPGRADE.md#status-waits-for-each-process) (#1296)
+- **Breaking**: `php public/index.php restart -d --zero-downtime` no longer does a normal restart. It refuses the option and names the console command. See [UPGRADE.md](UPGRADE.md#the-front-controller-refuses-restart--d---zero-downtime) (#1355)
+- **Breaking**: a server command of a user who cannot signal the master now says that the permission is missing, not that the server is not alive. See [UPGRADE.md](UPGRADE.md#a-command-of-another-user-says-that-the-permission-is-missing) (#1317)
+- **Breaking**: `restart` now checks the static files roots, the sockets and the server options before it stops the old server. A refused start through `public/index.php` now gives one line and exit code 1. `reload` warns about a missing static files root. See [UPGRADE.md](UPGRADE.md#a-refused-start-through-publicindexphp-gives-one-line-and-exit-code-1) (#1244)
+- A wrong value from `%env()%` no longer stops `stop`, `status`, `connections` and `reload` of a running server (#1286)
+- No `.fingerprint` file stays after a refused start, or after `stop` through `public/index.php` (#1283)
+- `file_monitor` now reloads the workers after a removed or moved file, and watches a `source_dir` directory that is created again (#1274)
+- **Breaking**: `start` and `restart` now stop when OpenSSL refuses the TLS certificate or key, for example a key that is too small. See [UPGRADE.md](UPGRADE.md#a-certificate-that-openssl-refuses-stops-the-start) (#1278)
+- **Breaking**: a `StreamedResponse` no longer sends output that the callback discards, and drops the unsent rest of the body when the callback throws. A cut is also reported when the callback then throws another error, and the logger no longer gets the exception object. See [UPGRADE.md](UPGRADE.md#a-streamedresponse-does-not-send-discarded-output) (#1246)
+- Buffered Sentry logs and metrics of a scheduled task, a supervised process and a Messenger consumer are no longer lost. The bundle now flushes Sentry, with a time limit of `stop_timeout`, before each process ends (#1309)
+- **Breaking**: a wrong host or port in `servers[].listen` now stops the start with an error that names the server. Before, a text port started the server on a random port. Port `0`, a `/` at the end and an IPv6 zone work as before. See [UPGRADE.md](UPGRADE.md#an-invalid-listen-host-or-port-stops-the-start) (#1271) (#1356)
+- **Breaking**: with the `X-Sendfile` or `X-Accel-Redirect` hand-off to a proxy, the server no longer deletes a `deleteFileAfterSend()` file. It deleted the file before the proxy could read it. See [UPGRADE.md](UPGRADE.md#a-file-of-an-x-sendfile-hand-off-is-not-deleted) (#1033)
+- The check of the static files root no longer reads the arguments of a factory as the root directory. `start` stopped with a wrong error for a `StaticFilesMiddleware` from a factory (#1245)
+
+### Security
+
+- **Breaking**: an empty static files root, or `/`, is now refused. An empty root served the files of the working directory. See [UPGRADE.md](UPGRADE.md#an-empty-static-files-root-or-is-refused) (#1242)
+
+### Internal
+
+- The zero-downtime test waits until the slow request runs before it starts the restart (#1351)
+- `bin/check-upgrade-exceptions.php` no longer reads type names from the exception hierarchy tree (#1235)
+- A failed test of the runtime files no longer leaves a running server (#1339)
+- The timeout tests of `ServerWorkerTest` leave no open connection (#1239)
+- The file permission tests are skipped when PHPUnit runs as `root` (#1247)
+- `SchedulerWorkerSigchldTest` now names the signal that ended a process, not an exit code (#1236)
+- The docs say what happens when `connection_timeout` and `keepalive_timeout` are both `0` (#1238)
+
+## [0.37.0] - 2026-12-27
+
+### Changed
+
+- **Breaking**: a PHAR or BIN file no longer reads the `.env` files again on a reload, also in debug mode. Restart the server. See [UPGRADE.md](UPGRADE.md#a-phar-or-bin-file-does-not-read-env-files-again-on-a-reload) (#1327)
+- **Breaking**: `start` and `restart` now exit with a code other than 0 when the server does not start. With `-d`, the command waits until the master has started the workers. See [UPGRADE.md](UPGRADE.md#a-start-that-fails-gives-an-exit-code) (#1258)
+- **Breaking**: `start` and `restart` now create each middleware one time before the workers start, and stop when one fails. See [UPGRADE.md](UPGRADE.md#start-checks-the-middlewares) (#1254)
+
+### Fixed
+
+- **Breaking**: in debug mode, a reload after `bin/console workerman:server start` or `restart` now loads new code, configuration and env values. The command replaces itself with a new process, which does not boot the kernel. See [UPGRADE.md](UPGRADE.md#in-debug-mode-start-and-restart-replace-the-console-process) (#1263)
+- **Breaking**: with `ext-grpc`, HTTP, scheduler, supervisor and Messenger workers no longer hang or crash when they end, for example after an exception, `max_requests`, `reload` or `stop`. They now end with `SIGKILL` after their shutdown functions. See [UPGRADE.md](UPGRADE.md#with-ext-grpc-each-worker-ends-with-sigkill) (#1306) (#1265)
+- `StaticFilesMiddleware` now serves a pre-compressed file when the plain file passed `$allowedExtensions`. `br` and `gz` are not necessary in the list (#1231)
+- **Breaking**: with a `pid_file` without the `.pid` suffix, `status` and `connections` no longer delete the PID file. The status file is now `<pid_file>.server-status`, see [UPGRADE.md](UPGRADE.md#status-file-of-a-pid_file-without-the-pid-suffix) (#1311)
+- Scheduled tasks now run when `root` starts the server with a `user` and only `root` can write to the directory of `pid_file`. The task files are then in its subdirectory `workerman.scheduler` (#1325)
+- `root` closes an existing `workerman.scheduler` or `restart` directory to other users (mode `0700`). `start` writes a `[WARN]` line when scheduled tasks cannot run because of the rights of the directory (#1325)
+- A PHAR or BIN file now reads the `.env` files in its runtime directory. Real environment variables win. The command refuses a file that other users can change, and a file cannot set the runtime paths or the safety switches. See [build-packaging.md](docs/build-packaging.md#environment-variables) and [UPGRADE.md](UPGRADE.md#env-files-next-to-a-phar-or-bin-file-are-read) (#1327)
+- `status`, `stop`, `reload`, `restart` and `connections` now find a server that runs from a PHAR with the default `pid_file` and `getProjectDir()` (#1328)
+- `APP_DEBUG=false` no longer turns debug on in a PHAR or BIN file (#1329)
+- A new PHAR or BIN file in the same directory no longer uses the cache of the old one. See [UPGRADE.md](UPGRADE.md#each-build-of-a-phar-or-bin-file-has-its-own-cache) (#1330)
+- With `WORKERMAN_RUNTIME_DIR` and no PHAR, `status`, `stop` and the other commands now use the same PID file as `start`. See [UPGRADE.md](UPGRADE.md#workerman_runtime_dir-applies-to-each-command) (#1328)
+- A large file is no longer cut when the client uses HTTP/1.0 or sends `Connection: close`, or when the worker drains. The server closes the connection after the last byte. A range of 2 MB or more no longer leaves the connection marked as busy (#1112)
+- A `204` or `304` response of the application no longer gets a `Content-Length: 0` and the default `Content-Type` (#1279)
+- `CompressionMiddleware` now finds an entity tag with a comma in `If-None-Match` (#1279)
+- The server now starts when the kernel overrides `getCacheDir()` and `APP_CACHE_DIR` is not set. The config cache is read from the cache directory of the kernel. See [UPGRADE.md](UPGRADE.md#the-config-cache-is-in-the-cache-directory-of-the-kernel) (#1264)
+- In debug mode, the first `start` after a change in a PHP config file, an imported file or an `#[AsTask]` attribute now uses the new configuration. See [UPGRADE.md](UPGRADE.md#in-debug-mode-each-start-boots-the-kernel-to-build-the-config-cache) (#1257)
+- In debug mode, a change of a task, a process or a Messenger transport outside `workerman.yaml` now applies at the next `start` (#1295)
+- **Breaking**: output of the application in an HTTP worker no longer breaks later native sessions of the worker. The server catches the output and logs it instead. This does not work when code closes all output buffers and then writes text. The server then logs a warning and replaces the worker. See [UPGRADE.md](UPGRADE.md#output-of-an-http-worker-goes-to-the-log) (#1331)
+- One `echo` or PHP warning on the screen no longer switches Early Hints off for the rest of the worker life (#1297)
+- `start` and `restart` print the reason on STDERR when the server cannot listen, also with `-d`. `restart` no longer prints `Workerman restarted.` after a failure (#1258)
+- The port check before the start now also checks `https://` servers (#1258)
+- `restart --zero-downtime` through `public/index.php` no longer stops the server without `-d`, and no longer starts one when no server runs (#1258)
+- The messages about a failed start of a worker hide passwords (#1254)
+- An HTTP worker that cannot start now waits longer before each new try, also with `restart.delay: 0`. It recovers when the cause is gone (#1254)
+- A service in `middlewares` that does not implement `MiddlewareInterface` now fails the build of the container (#1254)
+- The scheduler log names a wrong cron expression or a missing `dragonmantank/cron-expression`, not `Invalid interval` (#1332)
+- A graceful stop or reload no longer waits for idle keep-alive connections. A busy client gets `Connection: close` and moves to another worker. See [UPGRADE.md](UPGRADE.md#a-graceful-stop-or-reload-closes-idle-connections) (#1267)
+- A reload with `reuse_port: true` on Linux now answers the connections that wait in the queue of the old worker, also for `max_requests` and the other reload strategies. See [UPGRADE.md](UPGRADE.md#a-reload-with-reuse_port-answers-the-queued-connections) (#1322)
+
+### Security
+
+- `StaticFilesMiddleware` now checks a cached path again before each answer, so the symlink rules also apply to a cached file (#1109)
+- With `$followSymlinks: true`, the target of a pre-compressed file that is a symlink must now pass the list of blocked files and `$allowedExtensions` (#1109)
+- **Breaking**: `workerman:build:phar` now stops when an `exclude_patterns` entry fails with a PCRE error, for example at the backtrack limit. Before, the file went into the PHAR. The check for nested quantifiers now also reads the groups after `(?<=` and `(?<!`. See [UPGRADE.md](UPGRADE.md#exclude_patterns-that-fail-now-stop-the-build) (#1110)
+
+## [0.36.0] - 2026-12-26
+
+### Added
+
+- New page [migration-from-php-fpm.md](docs/migration-from-php-fpm.md): what changes for an application that moves from php-fpm (#892)
+- New page [exceptions.md](docs/exceptions.md) lists every exception type of the bundle, when it is thrown and what you do (#894)
+
+### Changed
+
+- [build-packaging.md](docs/build-packaging.md#runtime-environment) has a new section about the directories, environment variables and cache of a PHAR or BIN file. The `build` keys are now in [configuration.md](docs/configuration.md#build) (#893)
+- The README is short and links to the full [documentation index](docs/README.md). The comparison with the upstream bundle is now in [fork-differences.md](docs/fork-differences.md) (#895)
+- The user documentation has shorter and clearer sentences (#897)
+
+### Fixed
+
+- The docs no longer say that a PHAR or BIN file reads a `.env` file next to it, or that `APP_CACHE_DIR` and `APP_LOG_DIR` have no effect there (#893)
+
+### Internal
+
+- The CHANGELOG has an `### Internal` subheading for changes that users do not notice. `bin/check-changelog.php` fails when it is not the last subheading of a version (#896)
+- `ExceptionsDocTest` keeps [exceptions.md](docs/exceptions.md) in step with `src/Exception` (#894)
+- `composer lint` warns about sentences over 25 words in the user pages. The warning never fails lint (#897)
+- `DocsIndexTest` fails when a page in `docs/` is missing from the documentation index (#895)
+
+## [0.35.0] - 2026-12-26
+
+### Added
+
+- **Breaking**: on by default with `doctrine/doctrine-bundle`: HTTP workers now roll back a transaction that a request left open and close a dead database connection before a request. The new option `integrations.doctrine` sets the check interval or turns this off. See [configuration.md](docs/configuration.md#doctrine) and [UPGRADE.md](UPGRADE.md#doctrine-transactions-end-with-the-request) (#918)
+- On by default with `sentry/sentry-symfony`: each HTTP request has its own Sentry scope, also for Workerman middlewares, and a worker that stops flushes the client. The new option `integrations.sentry` turns this off. See [configuration.md](docs/configuration.md#sentry) (#1000)
+- HTTP workers now send `WorkerStartedEvent` after the kernel boots and `WorkerStoppingEvent` when they stop. A listener that throws is logged and the worker continues. See [events.md](docs/events.md#http-worker-events) (#920)
+- The `warm` option lists services that each HTTP worker builds when it starts, before the first request. Private services work too. A service that throws is logged, and an unknown ID stops the container build. See [configuration.md](docs/configuration.md#warm) (#1009)
+- The new `workerman.messenger` list runs Symfony Messenger consumers in their own processes, next to the HTTP server, also for `scheduler_default`. Each process runs `messenger:consume`, so retries, the failure transport and the service reset work. `symfony/messenger` stays optional. See [messenger.md](docs/messenger.md) (#995)
+- New option `log_file_max_size`: the size at which Workerman cuts `log_file` and deletes the older half. `0` never cuts the file, for use with logrotate. Without the option, the limit stays 10 MB. See [configuration.md](docs/configuration.md#log-file-size) (#1005)
+- New command `workerman:debug:state`, only in debug mode: it lists the shared services that write their own properties after the construction and are not reset between requests. The list contains hints and is not complete. See [commands.md](docs/commands.md#workermandebugstate) (#1006)
+- `start` and `restart` now write a warning to the log when a cache pool uses `cache.adapter.apcu` and the loaded `apcu` extension is off for CLI. The docs show how to [share data between workers](docs/troubleshooting.md#share-data-between-workers) with APCu (#1012)
+- An interval task can run one time right after the scheduler starts, with `immediate: true` in `#[AsTask]` or in the `workerman.task` tag. A crash of the scheduler does not repeat the run before one interval is over. See [scheduler.md](docs/scheduler.md#run-right-after-the-start) (#1001)
+- A task with `lock: 'shared'` runs on one replica only, with a `symfony/lock` factory from `workerman.scheduler.lock_factory`. See [scheduler.md](docs/scheduler.md#more-than-one-replica) (#998)
+- `workerman.scheduler.enabled` and `workerman.processes.enabled` turn the scheduler or the supervised processes off on a replica (#998)
+- New `async` option for `#[AsProcess]` and the `workerman.process` tag. The method gets the `Worker`, sets up timers or connections and returns, and the event loop keeps the process alive. An exception in a timer or connection callback dispatches `ProcessErrorEvent` and the process starts again (the restart delay is off by default), and a stop or reload closes the connections and removes the timers. See [supervisor.md](docs/supervisor.md#processes-on-the-event-loop) (#1003)
+- New server option `health_check`: a path that answers `GET` and `HEAD` with 200, or with 503 while the worker stops, without the application. Off by default. See [health-check.md](docs/health-check.md) (#921)
+- New server option `access_log`: one line for each request with time, client address, method, path, status, body bytes and milliseconds. No query string and no header values. Off by default. See [access-log.md](docs/access-log.md) (#924)
+- New server option `max_execution_time`: a request that takes longer gets `503` (or a closed connection), one log line and a new worker. Off by default. A blocking socket read, `curl_exec()`, a SQLite lock wait or a similar call is stopped only after it returns. If it then throws, the worker stops when the request ends. An expiry counts for `restart.delay`. See [configuration.md](docs/configuration.md#max-execution-time) (#919)
+- New reload strategies `ttl` (with `jitter`) and `idle_ttl` restart HTTP workers after a time, never during a request. Both are off by default. See [reload-strategies.md](docs/reload-strategies.md#ttl) (#1008)
+- `workerman:server status --format=json` prints the status as one JSON document with stable keys. The exit code is 0 when the server runs, 3 when it does not run and 1 on an error. A worker that gives no answer is in the list with `answered: false`. See [commands.md](docs/commands.md#status-as-json) (#922)
+- On by default with `open-telemetry/sdk`: the bundle sends the last spans before an HTTP worker, a scheduler, a scheduler task, a supervised process or a Messenger consumer ends. Without a tracer provider nothing changes. With a slow collector, a stop can take up to `stop_timeout` seconds longer, and then the process is killed with `SIGALRM`. A scheduler task can send a span of the scheduler again. The new option `integrations.opentelemetry` turns this off. See [opentelemetry.md](docs/opentelemetry.md) (#1014)
+- `workerman:server restart -d --zero-downtime` starts the new server next to the old one and stops the old one only when the new HTTP workers listen. It works on Linux, for daemons with `reuse_port: true`. See [deployment.md](docs/deployment.md#restart-without-downtime) (#997)
+
+### Changed
+
+- An HTTP worker now shuts the kernel down when it stops or reloads, so the `shutdown()` method of each bundle runs (#920)
+
+### Fixed
+
+- `docs/troubleshooting.md` now names the right reset interface, `Symfony\Contracts\Service\ResetInterface` (#1006)
+- Two runs of a scheduled task could overlap when a run that ended deleted the task PID file at the same moment (#1230)
+- The scheduler could block the first run of a task with its own lock, and the run was skipped (#1230)
+
+### Security
+
+- `start` and `restart` now stop with an error when root starts the server and it cannot use the PID, log or stdout file. (#1323)
+- In daemon mode, the PID, status, log and stdout files are no longer world-writable. (#1323)
+- The documentation now says when an application can trust the `X-Sendfile-Type` request header, and the proxy examples remove this header of the client. Check your proxy if your application calls `BinaryFileResponse::trustXSendfileTypeHeader()`. (#1323)
+- The `ETag` of a static file uses a hash of the file path that is keyed with `kernel.secret`. All `ETag` values change once, so clients download each cached file again. (#1323)
+- The answer to a `HEAD` request never has a body now, also when a middleware returns one or an exception stops the request. (#1323)
+- A client that sends many requests at once now gets one complete response for each request, in order. A client that does not read the responses can be disconnected. See [pipelining](docs/http-server.md#pipelining). (#1323)
+- **Breaking**: `REMOTE_ADDR` of an IPv6 client has no brackets now, and an IPv4 client of an IPv6 listener has its IPv4 address. The same applies to `$request->connection->getRemoteIp()`. See [UPGRADE.md](UPGRADE.md#the-client-address-has-no-brackets) (#1323)
+- When root starts the server and another user can change the directory of the PID, fingerprint, stdout, log or status file, the server now writes the file with the rights of that user. Ownership of these files can change. See [UPGRADE.md](UPGRADE.md#runtime-files-in-a-directory-that-another-user-can-change) (#1323)
+
+## [0.34.0] - 2026-12-26
+
+### Changed
+
+- `file_monitor` now watches `.env`, `.env.local`, `.env.local.php`, `.env.<environment>` and `.env.<environment>.local` by default, and in debug mode each worker reads the `.env` files again when it starts. So a reload makes a new value visible. See [UPGRADE.md](UPGRADE.md#file_monitor-watches-the-env-files) (#1011)
+- **Breaking**: `start` and `restart` now stop with one error if the `root_dir` of a server with `serve_files` does not exist, or if the root of a `StaticFilesMiddleware` from `_defaults.bind` or a parent definition does not exist. Before, the workers of that server restarted again and again. See [UPGRADE.md](UPGRADE.md#a-missing-static-files-root-stops-the-start) (#977)
+- **Breaking**: `max_requests.requests` must be at least 1 and `dispersion` must be from 0 to 100. Other values now fail at boot. See [UPGRADE.md](UPGRADE.md#max_requests-values-are-validated). Thanks @rootsiemen (#1123)
+- **Breaking**: `Runner::run()` now throws `CacheWarmupException` if the cache re-warm fails after an environment change. A `WorkermanExceptionInterface` or `\RuntimeException` catch handles this exception. The exception keeps the original failure as its previous exception. See [UPGRADE.md](UPGRADE.md#runner-throws-cachewarmupexception-if-the-cache-re-warm-fails) (#1040)
+- `MasterFingerprintTest` now verifies that the code closes the stream before it removes the temporary file. (#1177)
+- Lint: the PHPStan cognitive-complexity limit is now 30 per function or method (it was 40). `bin/check-changelog.php`, `bin/check-upgrade-exceptions.php` and a `GithubWorkflowsTest` method were split into smaller functions without a behaviour change. (#1198)
+
+### Fixed
+
+- `StaticFilesMiddleware` now handles conditional requests as RFC 9110 says. It ignores `If-Modified-Since` when the request has `If-None-Match`, and when the value is not an HTTP date. A `W/` entity tag now matches, and an entity tag without quotes does not. A 304 answer has the `ETag`, `Last-Modified`, `Cache-Control` and `Vary` of the 200 answer, and `CompressionMiddleware` does not change it. The `ETag` now includes the file size, so each client cache gets each static file again one time after the upgrade. A worker also sees a changed file after it sent a 304 (#904)
+- `StaticFilesMiddleware` now reads an upper-case `Q=` in `Accept-Encoding`. Before, `gzip;Q=0` still got the pre-compressed file (#999)
+- A cut `StreamedResponse` no longer runs its callback to the end. A refused chunk now stops the callback with an internal error, at the latest at its next `echo`, so a long generator no longer blocks the worker. A PHP function such as `fpassthru()` first runs to its end. See [http-server.md](docs/http-server.md#files-and-streamed-responses) (#955)
+- A reload (also from the file monitor) no longer starts a restart loop when a static files root directory was deleted. The old workers continue and the log shows why (#977)
+- The server now does the check of the static files root also in a PHAR, for a path outside of the archive. It writes a warning to the log when the path of a middleware uses an `%env()%` value and thus has no check (#977)
+- The server now destroys a closed connection that still has data to send, after one more timeout window in which it could send no bytes. Before, a client that stopped reading a big download kept the socket, the send buffer and the file handle open until the worker stopped. A very slow client can now lose the end of a large response; a higher `keepalive_timeout` prevents this (#952)
+- A failed SFX extraction now removes only the files and directories that it created. Files that existed before stay, but they can have the new content. Thanks @rootsiemen (#1180)
+- The server now rejects a `local_cert` / `local_pk` pair that does not parse or does not match, with an error that names the files. Thanks @rootsiemen (#1183)
+- A non-2xx `BinaryFileResponse` (404, a 416 from a bad `Range`) now has an empty body and `Content-Length: 0` instead of the whole file. Thanks @rootsiemen (#1032)
+- `SfxDownloader::fetch()` now converts a `ZipArchive::extractTo()` warning into a `RuntimeException` that names the entry, and the extraction rollback and archive cleanup also run when a throwing error handler is installed, so a failed extraction can no longer leave extracted entries and the bad archive on disk (#1181)
+- `bin/check-exception-usage.php` and `bin/check-upgrade-exceptions.php` now reject an empty `--root=` value with exit code 2 and a usage hint instead of resolving it to the working directory via `realpath('')` and silently checking the wrong tree; `ExceptionUsageLintTest` and `UpgradeExceptionsLintTest` cover the empty-value case (#1044)
+- `PharHelper::resolveRuntimePath()` now rewrites a path to the runtime directory only when it is exactly the project directory or starts with it followed by a `/`, so a sibling directory that merely shares the name prefix (e.g. `/application/...` with project directory `/app`) is left unchanged instead of being rewritten to `/runtime...` (#914)
+- `BinaryFileResponseStrategyTest` now covers the X-Accel-Redirect hand-off branch (prepare() maps the file path via `X-Accel-Mapping` to the `X-Accel-Redirect` URI, the bundle hands it over with the prepared Content-Length and no body, and throws `LogicException` when the mapping is absent) and pins a 1xx case (103) in `emptyStatusProvider` plus the GET-path test, so the documented claim that 1xx statuses take the bodyless path is verified (#1034)
+- `bin/check-upgrade-exceptions.php` no longer reports a namespace-qualified third-party exception type (e.g. `Symfony\...\NotFoundHttpException` in a `use` line, without a leading backslash) as undeclared: only names in the `CrazyGoat\WorkermanBundle\...` namespace are checked, and `use X as Y;` aliases plus every type of a multi-catch clause are now scanned; the `bin/README.md` and CHANGELOG wording for the inline-span matching now says exactly what the code does (#1105)
+- `StaticFilesMiddleware` now decodes the request path once with `rawurldecode()` before lookup, so percent-encoded file names (`/hello%20world.txt`, percent-encoded UTF-8 names) are served instead of falling through to the application with a 404; `%2e%2e`, `%00` and double-encoded sequences are still blocked by the existing guards (#905)
+- `Runner` now refreshes the configuration cache after a change to a tracked environment variable, even if Symfony already built the container. (#1037)
+- `Runner::getCacheDir()` now initializes the kernel before it reads `APP_CACHE_DIR`. It uses the value that the kernel factory sets. (#1166)
+- `MasterFingerprint::writeTo()` now names the temporary file in the exception and error log if it cannot rename or remove the file. (#1176)
+- For media types other than `multipart/form-data`, the converter now passes parsed POST fields to Symfony when Workerman detects a multipart boundary. `getContent()` returns an empty string, as it does for `multipart/form-data`. The converter does not change the `Content-Type` header or upload validation (#1113)
+
+### Security
+
+- Each HTTP response now gets only the headers of its own request. The bundle sends a copy of the response object, so a middleware can return the same object for many requests. Headers that stay on a connection after a request, for example from the native Workerman session, are removed before the next request. Streamed, `HEAD`, 204 and 304 answers now send the native session cookie of their own request; a session that a stream callback opens cannot send its cookie (#1289)
+- When root starts the server, it now changes the `restart/` state directory of the restart delay only if no other user can redirect that work. When the workers cannot use that directory, the server runs without the delay and writes a warning to the log. The bundle now only adds the search permission to the PID directory and removes none. See [UPGRADE.md](UPGRADE.md#the-restart-delay-needs-a-state-directory-that-is-safe-to-use) and [supervisor.md](docs/supervisor.md#restart-delay) (#1289)
+- When root starts the server with a Unix socket, it now writes a warning to the log if a user other than root can change a directory in the socket path. See [security.md](docs/security.md#unix-socket-directory) (#1289)
+- HTTP workers now run in the Symfony web mode: the bundle sets `APP_RUNTIME_MODE=web=1&worker=1` in each of them if you did not set the variable. So Symfony uses its web error pages there, also after a `bin/console` start. See [UPGRADE.md](UPGRADE.md#http-workers-run-in-web-mode) (#1289)
+- **Breaking**: when root starts the server, `start` and `restart` now stop with an error if the system does not know the `user` or `group`, or if the process cannot switch to them. A worker that still has the IDs of root instead of them stops the server before it runs application code. See [UPGRADE.md](UPGRADE.md#an-unusable-user-or-group-stops-the-start) (#1289)
+- `RequestConverter` now rejects a header name that contains a control character with `MalformedRequestException` (HTTP 400), and the method check now rejects a trailing newline. Thanks @rootsiemen (#1117)
+
+### Added
+
+- `servers[].proxy_protocol` reads the PROXY protocol header (v1 and v2) from the load balancers in `trusted_sources`, so `REMOTE_ADDR` and `REMOTE_PORT` are the address of the client behind a TCP load balancer. It is off by default and works only with `http://`. See [http-server.md](docs/http-server.md#proxy-protocol) (#1013)
+- A new option `event_loop` (`auto`, `select` or `event`) chooses the event loop of all processes. The default `auto` keeps the behaviour of Workerman. `start` and `restart` stop with an error when `event` has no `ext-event`. See [configuration.md](docs/configuration.md#event-loop) (#1015)
+- A server can set more TLS options in `ssl_options`: `passphrase`, `cafile`, `verify_peer`, `crypto_method` (the minimum TLS version), `ciphers` and `disable_compression`. See [security.md](docs/security.md#more-tls-options) (#923)
+- `restart` now checks the certificate, the key and `ssl_options` of each `https://` server before it stops the old server. Before, a bad certificate stopped the old server and the new one did not start (#923)
+- When root starts the server with another `user`, the start now fails if that user cannot read `local_cert`, `local_pk` or `ssl_options.cafile`. Before, such a server started and refused every client (#923)
+- An encrypted private key without a passphrase no longer makes OpenSSL ask for it on the terminal, also not after the key file was replaced while the server runs (#923)
+- New option `x_sendfile`, off by default. With it, the server sends a file for a `200` response with an `X-Sendfile` or `X-Accel-Redirect` header, only from the directories in `x_sendfile.roots`. It removes `X-Sendfile` and `X-Accel-Redirect` from every response. See the [security note](docs/security.md#x-sendfile-and-x-accel-redirect) (#1017)
+- An entry of `file_monitor.source_dir` can be a single file, also a file that is created later. An absent entry now writes a warning to the log, except for a `.env` file. See [reload-strategies.md](docs/reload-strategies.md#what-source_dir-takes) (#1011)
+- `workerman:server start` and `restart` have the options `--listen`, `--processes`, `--max-requests` and `--server`. They replace the YAML values for one run and do not change the config cache. See [commands.md](docs/commands.md#values-for-one-run) (#1010)
+- New option `servers[].max_connections`: a worker with that many open connections accepts no new one until a connection closes. The default is `null` (no limit). With `reuse_port: true`, a client can wait for a full worker while other workers are free. See [http-server.md](docs/http-server.md#connection-limit) (#1002)
+- A server can listen on a Unix socket: `listen: 'http+unix:///run/app/app.sock'`, with the new server options `socket_mode` (default `0660`), `socket_user` and `socket_group`. The server removes an old socket file at start, but never a socket that another server uses. See [reverse-proxy.md](docs/reverse-proxy.md#unix-socket) (#991)
+- `CompressionMiddleware` compresses responses with gzip. It is opt-in and needs `ext-zlib`. Read the BREACH note before you enable it. See [middlewares.md](docs/middlewares.md#compression-middleware) (#999)
+- `StaticFilesMiddleware` can serve pre-compressed `.br` and `.gz` files with the `$precompressed` argument. Thanks @rootsiemen (#1007)
+- New server option `early_hints` (default `false`). When it is on, `AbstractController::sendEarlyHints()` sends a `103 Early Hints` response with the `Link` headers to HTTP/1.1 clients before the final response. Check your proxy first. See [http-server.md](docs/http-server.md#early-hints-103). Thanks @rootsiemen (#1018)
+- A [Development](docs/development.md) page: a `when@dev` config, the Symfony profiler and toolbar in workers, and Xdebug. An end-to-end test with `symfony/web-profiler-bundle` checks that each request has its own saved profile (#1004)
+- New server options `servers[].socket.backlog` and `servers[].socket.ipv6_v6only`. The kernel cuts `backlog` to its limit (Linux: `net.core.somaxconn`). See [http-server.md](docs/http-server.md#socket-options) (#1016)
+- New option `max_send_buffer_size`: it raises the send buffer of each connection, which is 1 MB in Workerman. See [http-server.md](docs/http-server.md#send-buffer) (#1016)
+
+## [0.33.0] - 2026-12-03
+
+### Added
+
+- The test daemon ports are configurable with `WMB_PORT_HTTP`, `WMB_PORT_SECOND` and `WMB_PORT_THIRD` (defaults unchanged: 8888, 9999 and 9991). `tests/App/TestPorts.php` is the single source for the kernel, the readiness checks, the wait script and every test client, so parallel host worktrees no longer clash; the readiness check follows `WMB_LISTEN_ADDR` and supports bracketed IPv6, a custom port set caches per bind address, and `bin/docker-test-worktree --publish` forwards the overrides and maps the resolved ports; see `AGENTS.md` and `CONTRIBUTING.md` (#868)
+
+### Changed
+
+- Test coverage: the test app enables Symfony sessions; SessionTest proves that a request without the session cookie cannot see another request's value on the same single-worker server and that migrate() issues a new id, and docs/troubleshooting.md explains the request scope (#930)
+- CI now builds a PHAR from the `e2e/` application and boots, reloads, restarts and stops it, failing on a non-zero exit or a missing HTTP response; the container creates `PharCapabilities` through `probe()` so the build command boots, and the old `test:build:bin` script is renamed to `test:build:bin:options` because it only tests command options (#937)
+- Test coverage now includes code that runs in fixture subprocesses and in the test daemon: those processes write serialized coverage to `var/coverage-subprocess/`, and `bin/merge-coverage.php` merges it into the Clover report before the threshold check (#931)
+- Test suite: the source-text assertions listed in #936 are replaced by behaviour tests or removed where a behaviour test already exists, and `TaskTest` no longer tests PHP `flock()` directly; the PHAR-mode file monitor skip is now proved through `createWorkers()` (#936)
+- Lint: PHPStan now caps cognitive complexity with `tomasvotruba/cognitive-complexity` 1.3.0 at 40 per function or method and 150 per class, for every analysed path; the limit is inclusive, closures count into the enclosing method, and there is no baseline or ignore, so the limits only go down. `ExcludePattern`'s nested-quantifier guard (the ReDoS check for `exclude_patterns`), `bin/check-upgrade-exceptions.php`, `bin/kb-lint.php` and the `ServerWorker` constructor (its worker callbacks and the idle-connection sweeper are now private methods) were split into smaller functions without a behaviour change; see `CONTRIBUTING.md` (#1198)
+- Comments: a custom php-cs-fixer rule `CrazyGoat/no_narrative_comments` (`tools/php-cs-fixer/`) now runs over all PHP in the repository (`src/`, `tests/`, `benchmarks/`, `bin/`, `e2e/`, `tools/` and the root tool configs). Docblocks keep only bare `@param`, `@param-out`, `@return`, `@throws` and `@var` types, `@deprecated`, `@internal` and `@see <target>` without descriptions, and `@phpstan-*`, `@psalm-*` and `@template*` verbatim; `//`, `#` and `/* */` comments are removed unless they are tool directives (`@phpstan-ignore*`, `@codeCoverageIgnore*`, `phpcs:`, `@psalm-suppress`). `composer lint` fails on a violation and `composer lint-fix` removes it. The existing narrative comments (about 8,100 lines) were removed, PHPUnit doc annotations were migrated to attributes and PHPBench annotations to `PhpBench\Attributes`. `LICENSE` now carries the symfony/scheduler MIT notice for `JitterTrigger`, whose `@author` tag was the only attribution; see `CONTRIBUTING.md` (#1194)
+- **Breaking**: the bundle now requires Workerman 5.2 or newer (`workerman/workerman: ^5.2`) instead of `^5.0`. The 10 MB `workerman.log` cut-off that the logging and deployment docs describe exists only from Workerman 5.1.4, and CI tests the 5.2 line, so a 5.0.x install behaved differently from the documentation; see [UPGRADE.md](UPGRADE.md#upgrading-to-033) ([#993](https://github.com/crazy-goat/workerman-bundle/issues/993))
+- Test coverage: `SfxDownloader` extraction rollback now covers a mid-extraction failure on a later entry (the extracted entries and their auto-created parent directories are removed, the pre-existing tree is left alone), the `error_log()` warnings for a symlink, an empty directory and a file that cleanup cannot remove, and the short-write guard in `writeStream()` ([#933](https://github.com/crazy-goat/workerman-bundle/issues/933))
+- Test coverage: `ServerWorkerTest` now asserts the Workerman `Worker` settings copied from the server config — `name`, listen address, `user`, `group`, `count` (an explicit `processes` and the `Utils::cpuCount() * 2` default), `transport` (`ssl` for `https`, `tcp` otherwise), `reusePort` and the TLS context `local_cert` / `local_pk` — instead of only checking that construction does not throw (#935)
+- Test coverage: the `ProcessStartEvent`, `TaskStartEvent` and `ProcessErrorEvent` getters, including `ProcessErrorEvent::setError()`, and the `Utils::reload(reloadAllWorkers: true)` parent-process signal path now run in CI (#942)
+- Test coverage: `MasterFingerprint::writeTo()` directory-create, temp-open, chmod, write and rename failures are covered, including temp-file cleanup (the `fclose() === false` condition cannot be forced through a user stream wrapper without a production seam); `ServerManager::writeMasterFingerprint()` skip, success and failure paths and the grpc start-up warnings are covered ([#941](https://github.com/crazy-goat/workerman-bundle/issues/941))
+- Test coverage: `StaticFilesMiddleware` now tests a missing root directory, an `If-None-Match: *` request and the refresh of an expired realpath cache entry ([#940](https://github.com/crazy-goat/workerman-bundle/issues/940))
+- Test coverage: a `services_resetter` whose `reset()` throws is covered over two requests — both responses stay correct, the error is logged with the Throwable, and the resetter runs once per request — and `ServerManager::prepareWorkerStart()` is covered for `start`, `start -d` and `restart -d -g`, including `Worker::$command`, daemon mode and the reset of signal handlers to `SIG_DFL` ([#939](https://github.com/crazy-goat/workerman-bundle/issues/939))
+- Test coverage: a reload verdict is now proved end to end. The `HttpRequestHandlerTest` reboot path installs a temporary counting `SIGUSR1` handler and asserts exactly one signal for a true verdict, none for a false one and one on the handled-error path; `MaxRequestsReloadE2ETest` starts a real single-worker server on a free ephemeral port with the `max_requests` strategy and asserts that the worker PID changes after the third request ([#934](https://github.com/crazy-goat/workerman-bundle/issues/934))
+- Test coverage: the non-Linux `ps` paths in `ProcessInspector` — parent PID, process command, liveness, process state and the non-Linux `matchesFingerprint()` branch — now run on Linux CI through an injectable `ps` runner and platform seam, with normal, empty, zombie, garbage and failed `ps` output covering every lifecycle decision and the exact `ps` argv pinned per call site. The documented exception is the non-Linux identity check: an unavailable or unrecognised `ps` is treated as alive and matched, so `stop` still works on hosts with `exec()` disabled ([#932](https://github.com/crazy-goat/workerman-bundle/issues/932))
+- Test coverage: `PharBuilder` now rebuilds over an existing archive, falls back to the default `App\Kernel` stub and reports an uncreatable build directory; the new `PharFileFilterTest` covers `includeTests`, folder excludes, blank/`'0'` entries and the project dir itself; `BuildPharCommand` covers `--include-tests` ([#938](https://github.com/crazy-goat/workerman-bundle/issues/938))
+
+### Fixed
+
+- The PHAR stub now publishes `APP_CACHE_DIR` and `APP_LOG_DIR` through `$_SERVER`, `$_ENV` and `getenv()`, keeps a user-provided value, and falls back to the runtime directory, so a plain `MicroKernelTrait` kernel writes cache and logs outside the read-only archive; the e2e app no longer overrides those paths ([#916](https://github.com/crazy-goat/workerman-bundle/issues/916))
+- `docs/build-packaging.md` no longer claims the PCRE limits for `build.exclude_patterns` are set around every `preg_match` call (they are set once per filtering pass since #568), and `docs/security.md` gains a ReDoS section for exclude patterns (#1196)
+- `SymfonyController` now logs the Throwable itself (under the `exception` context key) when a `services_resetter` reset fails, instead of only the exception message, file and line, so PSR-3 loggers such as Monolog keep the stack trace (#1189)
+- `servers.*.processes` values below 1 are now rejected at config validation: `0` and negative values used to pass and were then silently clamped to one worker by Workerman, hiding a typo (#1182)
+- `bin/docker-test-worktree` now works in a real linked git worktree: it mounts the repository's common `.git` dir (from `git rev-parse --git-common-dir`, resolved when relative, with the caller's git environment cleared) read-only at its host path so `git ls-files` succeeds in the container, removes the whole `var/cache/<env>` (all envs, not only the workerman config cache) before and after a run (also on failure), refuses a symlinked `var/cache` and removes a symlinked env dir as a link so cleanup never follows it outside the worktree, and the image reuses an existing group when the host GID is taken (macOS GID 20), so `groupadd` no longer fails (#867)
+- `UtilsTest` now restores the SIGUSR1 handler it saved instead of resetting it to `SIG_DFL`, and its `tearDown()` asserts that the bootstrap's `SIG_IGN` guard is still in place, so a later test that sends SIGUSR1 can no longer kill PHPUnit under a random test order ([#915](https://github.com/crazy-goat/workerman-bundle/issues/915))
+- The non-Linux fingerprint check now compares the UID of the target PID, read via `ps -o uid= -p <pid>`, instead of the caller's own UID from `posix_getuid()`: a different process that reused the recorded PID previously passed the check whenever it ran under the same user. When `ps` cannot read the target UID (for example `exec()` disabled), the check falls back to the current process UID, so `stop` still works on those hosts; start time stays unavailable on non-Linux, so this is PID + UID verification, not full identity ([#1188](https://github.com/crazy-goat/workerman-bundle/issues/1188))
+- `bin/docker-test-worktree` now parses its arguments before touching Docker: `--help` works without Docker installed, the image auto-build runs after the worktree is resolved and the port overrides are validated, and it builds the requested worktree instead of the caller's directory, refusing clearly when the worktree has no `Dockerfile` (#1161)
+- `Utils::reload()` no longer fails silently when the signal cannot be delivered: it returns false and writes an `error_log()` warning when `posix_kill()` cannot signal the target process (dead or unpermitted parent), and returns true when the signal is delivered (#1170)
+
+## [0.32.0] - 2026-11-06
+
 ### Added
 
 - `workerman.restart` adds an exponential restart delay for supervised processes and for HTTP workers whose kernel boot fails: `delay`, `max_delay`, `max_failures` and `healthy_after`, with per-process `restartDelay` / `maxRestartDelay` (`restart_delay` / `max_restart_delay` tag attributes) overrides. State is kept per worker slot in `var/run/restart/`, a run at least `healthy_after` seconds long resets the counter, an intentional reload forgets the slot, the wait reacts to stop and reload signals, and one "unhealthy" line is logged per slot at `max_failures`. `delay: 0` keeps the old behaviour (#994)
@@ -18,6 +387,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A graceful stop (`SIGQUIT`, or `SIGTERM` with `graceful_sigterm`) is bounded by `graceful_stop_timeout` (default 30 seconds): the master kills the workers after it instead of waiting forever. `workerman:server stop -g` waits for that timeout. The hung daemonize intermediate after a direct signal is tracked in #1156 (#911)
+- **Breaking**: a negative task `jitter` and an integer `schedule` outside `1`–`31536000` seconds now fail at container build with a clear error instead of being silently ignored or saturating to `PHP_INT_MAX`; `docs/scheduler.md` documents the limits. See [UPGRADE.md](UPGRADE.md#scheduler-jitter-and-integer-schedule-are-validated) (#981)
 - Live-server tests now fail instead of skipping when CI sets `WORKERMAN_REQUIRE_LIVE_SERVER=1`, the test scripts wait for port 9991 too, and the bootstrap reports a daemon that did not bind its port (#925)
 - **Breaking**: `log_file` now rejects stream paths (`/dev/stdout`, `/dev/stderr`, `/dev/fd/1`, `/dev/fd/2`, `/dev/tty`, `/proc/self/fd/N`, `php://...`) at config time with a clear error instead of emitting a PHP warning on every log line; run the server in the foreground to send logs to stdout. See [UPGRADE.md](UPGRADE.md#log_file-rejects-stream-paths) (#985)
 - `response_chunk_size` now defaults to 8192 bytes (the effective minimum) in the config, `StreamedResponseStrategy` and the docs; values from 1 to 8191 are raised to 8192, and 0 or a negative value is rejected at config time, so the default no longer contradicts the documented behaviour (#913)
@@ -31,23 +402,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SfxDownloader::fetch()` now also fails fast with the directory-permissions message when a cached zip artifact sits in a destination directory that is no longer writable, instead of failing late per entry inside the extraction (a read-only directory that already holds every entry still re-extracts in place); a cached archive that does not open still reaches the poisoned-artifact cleanup path (#1052)
 - `StaticFilesMiddleware` now answers `HEAD` on a static file with headers only (`Content-Length`, `Content-Type`, `Accept-Ranges`, `ETag`, `Last-Modified`, `Cache-Control`, as for `GET`) and no body, and still returns 304 on a matching `If-None-Match`; methods other than `GET` and `HEAD` (`POST`, `PUT`, `DELETE`, ...) are passed to the application instead of returning the file, so the denylist and allowlist 404 answers now apply to `GET` and `HEAD` only (#903)
 - The CI matrix `sed` rewrite now matches digits in package names (`[a-z0-9-]+` instead of `[a-z-]+`), so a future `symfony/foo2bar`-style package is not silently skipped by the "Update Symfony constraints" step; `GithubWorkflowsTest` now replays the rewrite character class against every `symfony/*` key in `composer.json` (#1060)
-- `bin/check-upgrade-exceptions.php` now also verifies every exception type named in `UPGRADE.md` outside the hierarchy tree — the `| Before | After |` table, per-version prose and the `use` / `catch` / `new` references in the PHP examples — against `src/Exception/`, so the table can no longer drift the way the tree did before #817; leading-backslash references (PHP built-ins like `\InvalidArgumentException`) count as external, and inline code spans are matched fence-aware so a fenced block's closing fence cannot shift the span pairing (#1045)
+- `bin/check-upgrade-exceptions.php` now also verifies every exception type named in `UPGRADE.md` outside the hierarchy tree — the `| Before | After |` table, per-version prose and the `use` / `catch` / `new` references in the PHP examples — against `src/Exception/`, so the table can no longer drift the way the tree did before #817; leading-backslash references (PHP built-ins like `\InvalidArgumentException`) count as external, and inline code spans are matched only when their backticks are not adjacent to another backtick, so a fenced block's closing fence cannot pair with an inline span (#1045)
 - `bin/check-exception-usage.php` and `bin/check-upgrade-exceptions.php` now reject an empty `--root=` value with exit code 2 and a usage hint instead of resolving it to the working directory via `realpath('')` and silently checking the wrong tree; `ExceptionUsageLintTest` and `UpgradeExceptionsLintTest` cover the empty-value case (#1044)
 - `TaskTest::testTaskIsRunning()` now waits with `Util\\Wait::until()` for a fresh scheduler timestamp (up to 10 s) instead of asserting against a single read with a fixed 4 s window, so the test no longer flakes on slow or loaded CI runners where the 1 s task tick is delayed (#1081)
 - `ComposerAuditE2ETest::runAuditCommand()` now calls `markTestSkipped()` when `composer audit` fails with a network error (curl error, timeout, DNS resolution failure, refused, reset or unreachable connection) instead of failing the run, so a slow packagist.org no longer turns `ci-ok` red at random; any other unexpected exit code still fails the test, and `testNetworkErrorDetection` pins the network markers (#1080)
 - `PharHelper::resolveRuntimePath()` now rewrites a path to the runtime directory only when it is exactly the project directory or starts with it followed by a `/`, so a sibling directory that merely shares the name prefix (e.g. `/application/...` with project directory `/app`) is left unchanged instead of being rewritten to `/runtime...` (#914)
 - Every Guzzle client in `tests/` now goes through the shared `BoundedHttpClient::create()` factory with `connect_timeout` 0.2 and `timeout` 1 (a longer timeout wins where a test needs it; a zero or null bound is rejected), so a stalled response fails the test instead of hanging the suite; the curl client of `tests/build-phar-e2e-test.php` now also sets `CURLOPT_CONNECTTIMEOUT`; `BoundedHttpClientTest` pins the options and fails when a Guzzle client without timeouts or a `curl_init()` client without both curl timeouts is added; the `WorkermanCommandTest` copy of the helper and its per-file guard are replaced by the shared factory (#1028)
+- `StreamedResponseStrategy` now sends only the head for a bodyless status (1xx, 204, 304): no `Transfer-Encoding: chunked` header, no chunks and no chunked terminator, and the stream callback never runs, so a 304 or 204 `StreamedResponse` no longer carries 5 body bytes the status does not allow (#1114)
+- `BinaryFileResponseStrategy` now honours the `offset`/`maxlen` a `Range` request sets on a `BinaryFileResponse` backed by an `SplTempFileObject`, so the body contains only the requested range instead of the whole file with a 206 status and a mismatched `Content-Range` (#1115)
+- `PollingMonitorWatcher` now resumes each tick at the source dir the previous tick stopped in instead of restarting at the first dir, so a later dir is reached even when an earlier dir fills the per-tick budget on its own; previously the later dir's parked iterator never got another turn and changes there were never detected (#1125)
 
 ### Changed
 
+- Test coverage: the build-bin SFX guard (#926), `workerman:server` restart/error paths (#927), `warmUpCache()` failures (#928) and the streamed-response header-injection guards (#929) now run in CI
+- Docs: the WebSocket spike decision is recorded in [docs/websocket.md](docs/websocket.md); `ws://` and `wss://` stay rejected in 0.32 (#909)
 - `docs/deployment.md` "Stop time and graceful stop" and the `stop_timeout` row in `docs/configuration.md` now match the #987 fix: `stop_timeout` is the time a running request gets to end after a stop or reload without `-g`, and the table shows the new test results (#1024)
 - `ProcessInspector` and `MasterFingerprint` now read their `/proc/{pid}` pseudo-files (stat, cmdline, status) through one shared internal `Util\ProcFileReader::read()` helper instead of repeating the `is_readable` + `file_get_contents` + empty-check preamble at seven call sites; fail-closed semantics (unreadable → sentinel) are unchanged at every site. The two cmdline reads now also suppress the PHP warning when the process exits between `is_readable()` and the read, as the stat and status reads already did. The ServerManager status and connections reads are not `/proc` reads and stay on their rename-then-read `consumeFile()` (#1056)
 - `CacheWarmupTimeoutConfig::set()` and `CacheWarmupTimeoutConfig::parseEnvRaw()` (via `resolve()`) now throw the typed `InvalidCacheWarmupTimeoutException` at the source instead of a bare `\InvalidArgumentException`, so `Runner::__construct()` no longer needs its try/catch translation wrapper; the error message now quotes the raw input (`got "0"`) consistently across all three throw sites (#1063)
+- `Runner::checkStaticRoots()` now throws the typed `InvalidStaticRootException` instead of a bare `\RuntimeException` when a configured static files root directory does not exist, so callers catching `WorkermanExceptionInterface` cover this path too (#1041)
 
 ### Security
 
 - The development `composer.lock` now pins the remaining affected Symfony packages (`cache`, `config`, `dependency-injection`, `error-handler`, `filesystem`, `finder`, `http-kernel`, `process`, `routing`, `var-dumper`, `var-exporter`, `yaml`) at their patched 7.4.x releases, clearing the 2026-11-04 Symfony security advisories so `composer audit` in the Lint job passes again (#908)
 - The development `composer.lock` now pins `symfony/http-foundation` 7.4.23 (was 7.4.17) to clear CVE-2026-108082, so `composer audit` in the Lint job passes again. The CI matrix now tests Symfony 8.1 instead of 8.0: Symfony 8.0 is end of life and every 8.0.x release is in the advisory range. The `composer.json` constraints stay; applications should update `symfony/http-foundation` to 6.4.50, 7.4.23 or 8.1.11 or later (#1094)
+- `RequestConverter` now drops `X-HTTP-Method-Override: HEAD` on POST requests before the Symfony Request is built, so a POST carrying that header keeps its real POST method instead of being treated as HEAD: routing, `Response::prepare()` and the response strategies no longer emit a bodyless response that still declares the GET body length, which desynced keep-alive connections (the client sent a POST and waited for a body that never came). Other overrides (PUT, DELETE, PATCH, ...) are untouched, and genuine HEAD requests are unchanged; this matches Symfony 8.0, which ignores HEAD overrides (#1116)
 
 ## [0.31.0] - 2026-10-06
 

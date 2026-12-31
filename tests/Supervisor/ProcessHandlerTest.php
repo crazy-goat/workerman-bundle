@@ -12,6 +12,7 @@ use CrazyGoat\WorkermanBundle\Util\ServiceMethod;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Workerman\Worker;
 
 final class ProcessHandlerTest extends TestCase
 {
@@ -223,5 +224,33 @@ final class ProcessHandlerTest extends TestCase
 
         $this->assertSame(3, $service->callCount);
         $this->assertCount(3, $eventDispatcher->events);
+    }
+
+    public function testInvokePassesTheWorkerAndTellsWhetherTheMethodReturned(): void
+    {
+        $service = new class {
+            /** @var list<mixed> */
+            public array $arguments = [];
+
+            public function run(mixed ...$arguments): void
+            {
+                $this->arguments = \array_values($arguments);
+            }
+
+            public function fail(): never
+            {
+                throw new \RuntimeException('Something went wrong');
+            }
+        };
+        $locator = $this->createMock(ContainerInterface::class);
+        $locator->method('get')->willReturn($service);
+        $handler = new ProcessHandler($locator, new RecordingEventDispatcher());
+        $worker = (new \ReflectionClass(Worker::class))->newInstanceWithoutConstructor();
+
+        $this->assertTrue($handler(new ServiceMethod('my_service', 'run'), 'test_process'));
+        $this->assertSame([], $service->arguments);
+        $this->assertTrue($handler(new ServiceMethod('my_service', 'run'), 'test_process', $worker));
+        $this->assertSame([$worker], $service->arguments);
+        $this->assertFalse($handler(new ServiceMethod('my_service', 'fail'), 'test_process', $worker));
     }
 }

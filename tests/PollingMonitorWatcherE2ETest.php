@@ -4,14 +4,10 @@ declare(strict_types=1);
 
 namespace CrazyGoat\WorkermanBundle\Test;
 
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
-/**
- * E2E tests for PollingMonitorWatcher.
- *
- * Verifies that file modification detection works with a real filesystem
- * in an isolated subprocess.
- */
+#[Group('e2e')]
 final class PollingMonitorWatcherE2ETest extends TestCase
 {
     private string $tempDir;

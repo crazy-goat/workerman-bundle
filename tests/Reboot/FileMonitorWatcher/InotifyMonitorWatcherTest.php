@@ -6,6 +6,8 @@ namespace CrazyGoat\WorkermanBundle\Test\Reboot\FileMonitorWatcher;
 
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\FileMonitorWatcher;
 use CrazyGoat\WorkermanBundle\Reboot\FileMonitorWatcher\InotifyMonitorWatcher;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Workerman\Events\EventInterface;
 use Workerman\Worker;
@@ -35,8 +37,6 @@ final class InotifyMonitorWatcherTest extends TestCase
             $this->removeDirectory($this->tempDir);
         }
     }
-
-    // ---- Tests that do NOT require inotify extension ----
 
     public function testIsFlagSetExactMatch(): void
     {
@@ -104,8 +104,7 @@ final class InotifyMonitorWatcherTest extends TestCase
             $this->markTestSkipped('Inotify is available on this system; this test checks the no-extension path');
         }
 
-        $worker = $this->createMock(Worker::class);
-        $watcher = $this->createWatcherWithSourceDir($worker, sys_get_temp_dir());
+        $watcher = $this->createWatcherInstance();
 
         Worker::$globalEvent = null;
         $watcher->start();
@@ -114,11 +113,7 @@ final class InotifyMonitorWatcherTest extends TestCase
         $this->assertCount(0, $pathByWd, 'pathByWd should be empty when inotify is not available');
     }
 
-    // ---- Tests that require inotify extension (skipped on macOS) ----
-
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testStartInitializesInotifyAndRegistersHandler(): void
     {
         $tmpDir = $this->createTempDir();
@@ -143,9 +138,7 @@ final class InotifyMonitorWatcherTest extends TestCase
         $this->assertIsResource($fd, 'start() should create an inotify file descriptor');
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testStartWatchesOnlyTopLevelDirectories(): void
     {
         $tmpDir = $this->createTempDir();
@@ -161,15 +154,11 @@ final class InotifyMonitorWatcherTest extends TestCase
 
         $pathByWd = $this->getPrivateProperty($watcher, 'pathByWd');
 
-        // After start(), only the root directory should be watched.
-        // Subdirectories are watched lazily via deferredWalk().
-        $this->assertCount(1, $pathByWd, 'pathByWd should contain only the root directory after start()');
+        $this->assertCount(2, $pathByWd, 'start() should watch the root directory and, for its name, the parent');
         $this->assertContains($tmpDir, $pathByWd, 'pathByWd should contain the root source directory');
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testDeferredWalkWatchesAllSubdirectories(): void
     {
         $tmpDir = $this->createTempDir();
@@ -183,21 +172,18 @@ final class InotifyMonitorWatcherTest extends TestCase
 
         $watcher->start();
 
-        // Invoke the deferred walk explicitly
         $this->invokeDeferredWalk($watcher);
 
         $pathByWd = $this->getPrivateProperty($watcher, 'pathByWd');
 
-        $this->assertCount(4, $pathByWd, 'pathByWd should contain entries for tmpDir, sub1, sub2, and other');
+        $this->assertCount(5, $pathByWd, 'pathByWd should contain tmpDir, its parent, sub1, sub2, and other');
         $this->assertContains($tmpDir, $pathByWd, 'pathByWd should contain the root source directory');
         $this->assertContains($tmpDir . '/sub1', $pathByWd, 'pathByWd should contain sub1 directory');
         $this->assertContains($tmpDir . '/sub1/sub2', $pathByWd, 'pathByWd should contain sub1/sub2 directory');
         $this->assertContains($tmpDir . '/other', $pathByWd, 'pathByWd should contain other directory');
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testOnNotifyTriggersReloadOnCreateEvent(): void
     {
         $tmpDir = $this->createTempDir();
@@ -220,9 +206,7 @@ final class InotifyMonitorWatcherTest extends TestCase
         );
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testOnNotifyTriggersReloadOnModifyEvent(): void
     {
         $tmpDir = $this->createTempDir();
@@ -247,9 +231,7 @@ final class InotifyMonitorWatcherTest extends TestCase
         );
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testOnNotifyDoesNotTriggerReloadForNonMatchingFile(): void
     {
         $tmpDir = $this->createTempDir();
@@ -272,9 +254,7 @@ final class InotifyMonitorWatcherTest extends TestCase
         );
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testOnNotifyIgnoresInIgnoredAndRemovesPath(): void
     {
         $tmpDir = $this->createTempDir();
@@ -286,7 +266,6 @@ final class InotifyMonitorWatcherTest extends TestCase
 
         $watcher->start();
 
-        // Invoke the deferred walk so that subdir is watched
         $this->invokeDeferredWalk($watcher);
 
         $pathByWdBefore = $this->getPrivateProperty($watcher, 'pathByWd');
@@ -320,9 +299,7 @@ final class InotifyMonitorWatcherTest extends TestCase
         );
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testOnNotifyWatchesNewlyCreatedSubdirectory(): void
     {
         $tmpDir = $this->createTempDir();
@@ -351,9 +328,7 @@ final class InotifyMonitorWatcherTest extends TestCase
         $this->assertContains($tmpDir . '/newsub', $pathByWdAfter, 'newsub should be in pathByWd after creation');
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testOnNotifySkipsAlreadyScheduledReload(): void
     {
         $tmpDir = $this->createTempDir();
@@ -388,9 +363,7 @@ final class InotifyMonitorWatcherTest extends TestCase
         $this->assertSame(2, $delayCount, 'Second onNotify should NOT schedule another reload while callback is set');
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testPathByWdPopulatedAfterStart(): void
     {
         $tmpDir = $this->createTempDir();
@@ -403,7 +376,6 @@ final class InotifyMonitorWatcherTest extends TestCase
 
         $watcher->start();
 
-        // Invoke the deferred walk to populate all subdirectories
         $this->invokeDeferredWalk($watcher);
 
         $pathByWd = $this->getPrivateProperty($watcher, 'pathByWd');
@@ -418,9 +390,7 @@ final class InotifyMonitorWatcherTest extends TestCase
         }
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testInIgnoredCleanupRunsWhileReloadIsPending(): void
     {
         $tmpDir = $this->createTempDir();
@@ -444,7 +414,6 @@ final class InotifyMonitorWatcherTest extends TestCase
         $watcher->start();
         $this->invokeDeferredWalk($watcher);
 
-        // Arm a pending reload with a matching file change.
         file_put_contents($tmpDir . '/a.php', '<?php');
         $this->waitForInotifyEvents($watcher);
 
@@ -457,7 +426,6 @@ final class InotifyMonitorWatcherTest extends TestCase
         );
         $delaysBefore = $delayCount;
 
-        // Delete a watched subdirectory while the reload is still pending.
         rmdir($tmpDir . '/subdir');
         clearstatcache();
         $this->waitForInotifyEvents($watcher);
@@ -483,9 +451,7 @@ final class InotifyMonitorWatcherTest extends TestCase
         $this->assertMapsConsistent($watcher);
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testDeletedDirectoryIsWatchedAgainAfterRecreation(): void
     {
         $tmpDir = $this->createTempDir();
@@ -533,16 +499,11 @@ final class InotifyMonitorWatcherTest extends TestCase
         $this->assertMapsConsistent($watcher);
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testEventWithUnknownWatchDescriptorIsSkipped(): void
     {
         $tmpDir = $this->createTempDir();
 
-        // Created BEFORE the watcher starts, so the root watch never queues a
-        // known-wd IN_CREATE|IN_ISDIR for it: the only events referencing it
-        // are the ones from the unrecorded watch below.
         $unrecordedDir = $tmpDir . '/unrecorded';
         mkdir($unrecordedDir, 0700);
 
@@ -555,9 +516,6 @@ final class InotifyMonitorWatcherTest extends TestCase
         $fd = $this->getPrivateProperty($watcher, 'fd');
         \assert(\is_resource($fd));
 
-        // Register a watch directly on the watcher's descriptor, bypassing the
-        // bookkeeping maps: its events then carry a descriptor onNotify() has
-        // never seen.
         \inotify_add_watch($fd, $unrecordedDir, self::IN_CREATE | self::IN_ISDIR);
 
         $pathByWdBefore = $this->getPrivateProperty($watcher, 'pathByWd');
@@ -579,9 +537,7 @@ final class InotifyMonitorWatcherTest extends TestCase
         );
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testMovedInDirectoryWithPreExistingChildrenIsWatched(): void
     {
         $tmpDir = $this->createTempDir();
@@ -596,8 +552,6 @@ final class InotifyMonitorWatcherTest extends TestCase
 
         $watcher->start();
 
-        // A directory moved into the tree arrives as IN_MOVED_TO|IN_ISDIR with
-        // its children already present (they were created outside any watch).
         rename($staging, $tmpDir . '/moved');
         $this->waitForInotifyEvents($watcher);
 
@@ -617,9 +571,7 @@ final class InotifyMonitorWatcherTest extends TestCase
         $this->assertMapsConsistent($watcher);
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testMovingWatchedDirectoryKeepsMapsConsistent(): void
     {
         $tmpDir = $this->createTempDir();
@@ -632,8 +584,6 @@ final class InotifyMonitorWatcherTest extends TestCase
         $watcher->start();
         $this->invokeDeferredWalk($watcher);
 
-        // The watch follows the inode, so the kernel reports the same watch
-        // descriptor for the new location; the old path must not linger.
         rename($tmpDir . '/alpha', $tmpDir . '/beta');
         clearstatcache();
         $this->waitForInotifyEvents($watcher);
@@ -649,9 +599,7 @@ final class InotifyMonitorWatcherTest extends TestCase
         $this->assertMapsConsistent($watcher);
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testMovedOutDirectoryIsDroppedAndRewatchedOnReturn(): void
     {
         $tmpDir = $this->createTempDir();
@@ -672,9 +620,6 @@ final class InotifyMonitorWatcherTest extends TestCase
         \assert(\is_resource($fd));
 
         try {
-            // A watched directory moved out of the tree: the kernel watch
-            // follows the inode (no IN_IGNORED), so only IN_MOVED_FROM can
-            // clear the stale bookkeeping.
             rename($tmpDir . '/subdir', $outside . '/subdir');
             clearstatcache();
             $this->waitForInotifyEvents($watcher);
@@ -692,8 +637,6 @@ final class InotifyMonitorWatcherTest extends TestCase
             );
             $this->assertMapsConsistent($watcher);
 
-            // Moving it back in re-watches it: the surviving watch is
-            // re-mapped to the restored path.
             rename($outside . '/subdir', $tmpDir . '/subdir');
             clearstatcache();
             $this->waitForInotifyEvents($watcher);
@@ -711,13 +654,10 @@ final class InotifyMonitorWatcherTest extends TestCase
         }
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testMovedOutMatchingFileTriggersReload(): void
     {
         $tmpDir = $this->createTempDir();
-        // Created before start(), so the only queued event is the move itself.
         file_put_contents($tmpDir . '/gone.php', '<?php');
 
         $outside = sys_get_temp_dir() . '/inotify_outside_' . bin2hex(random_bytes(4));
@@ -730,8 +670,6 @@ final class InotifyMonitorWatcherTest extends TestCase
         $watcher->start();
 
         try {
-            // A matching file moved out of the tree arrives as a plain
-            // IN_MOVED_FROM (no IN_ISDIR) and must behave like a deletion.
             rename($tmpDir . '/gone.php', $outside . '/gone.php');
             $this->waitForInotifyEvents($watcher);
 
@@ -773,18 +711,13 @@ PHP;
         self::assertStringContainsString('START_RETURNED', $process->getOutput());
     }
 
-    /**
-     * @requires extension inotify
-     */
+    #[RequiresPhpExtension('inotify')]
     public function testFailedAddWatchWritesNoMapsAndLogsWarningOnce(): void
     {
         $tmpDir = $this->createTempDir();
         $logFile = $tmpDir . '/workerman.log';
         $originalLogFile = Worker::$logFile;
         $originalOutputStream = Worker::$outputStream;
-        // Worker::log() -> safeEcho() requires a writable stream; in a unit
-        // test no stream has been initialised, so give it one (same convention
-        // as MasterWorkerTest::testFingerprintRenameFailureIsLogged).
         $testStream = \fopen('php://temp', 'w+');
         if ($testStream === false) {
             self::fail('Unable to open temp stream for test');
@@ -801,9 +734,6 @@ PHP;
 
             $fd = $this->getPrivateProperty($watcher, 'fd');
 
-            // Create a directory and remove it again before the queued event is
-            // processed: the IN_CREATE|IN_ISDIR then hits a path that no longer
-            // exists, so inotify_add_watch() fails.
             mkdir($tmpDir . '/ghost', 0700);
             $this->waitForInotifyEvents($watcher);
             rmdir($tmpDir . '/ghost');
@@ -814,7 +744,7 @@ PHP;
 
             $pathByWd = $this->getPrivateProperty($watcher, 'pathByWd');
             $this->assertSame(
-                [$tmpDir],
+                [$tmpDir, \dirname($tmpDir)],
                 array_values($pathByWd),
                 'a failed add_watch must not pollute pathByWd',
             );
@@ -828,7 +758,6 @@ PHP;
             $this->assertStringContainsString('ghost', $log, 'the warning must name the failed path');
             $this->assertStringContainsString('max_user_watches', $log, 'the warning must point to the watch limit');
 
-            // Repeat the same failing cycle: the warning is emitted once per path.
             mkdir($tmpDir . '/ghost', 0700);
             $this->waitForInotifyEvents($watcher);
             rmdir($tmpDir . '/ghost');
@@ -845,7 +774,128 @@ PHP;
         }
     }
 
-    // ---- Helper methods ----
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function removedAncestorProvider(): iterable
+    {
+        yield 'parent' => ['/a/b', false];
+        yield 'grandparent' => ['/a', false];
+        yield 'parent, recreated before the events are read' => ['/a/b', true];
+    }
+
+    #[RequiresPhpExtension('inotify')]
+    #[DataProvider('removedAncestorProvider')]
+    public function testSourceDirIsWatchedAgainAfterAncestorIsRecreated(string $removed, bool $atOnce): void
+    {
+        $tmpDir = $this->createTempDir();
+        $sourceDir = $tmpDir . '/a/b/src';
+        mkdir($sourceDir, 0700, true);
+
+        $watcher = $this->createWatcherWithSourceDir($this->createMock(Worker::class), $sourceDir);
+        $this->setUpEventLoop();
+        $watcher->start();
+
+        $this->removeDirectory($tmpDir . $removed);
+        if (!$atOnce) {
+            $this->processEvents($watcher);
+        }
+        mkdir($sourceDir, 0700, true);
+        $this->processEvents($watcher);
+        $this->clearPendingReload($watcher);
+
+        file_put_contents($sourceDir . '/new.php', '<?php');
+        $this->processEvents($watcher);
+
+        $this->assertNotNull($this->getPrivateProperty($watcher, 'reloadCallback'));
+    }
+
+    #[RequiresPhpExtension('inotify')]
+    public function testSourceDirCreatedStepByStepIsWatchedAgain(): void
+    {
+        $tmpDir = $this->createTempDir();
+        $sourceDir = $tmpDir . '/a/b/src';
+        mkdir($sourceDir, 0700, true);
+
+        $watcher = $this->createWatcherWithSourceDir($this->createMock(Worker::class), $sourceDir);
+        $this->setUpEventLoop();
+        $watcher->start();
+
+        $this->removeDirectory($tmpDir . '/a');
+        $this->processEvents($watcher);
+
+        foreach (['/a', '/a/b', '/a/b/src'] as $path) {
+            mkdir($tmpDir . $path, 0700);
+            $this->processEvents($watcher);
+        }
+        $this->clearPendingReload($watcher);
+
+        file_put_contents($sourceDir . '/new.php', '<?php');
+        $this->processEvents($watcher);
+
+        $this->assertNotNull($this->getPrivateProperty($watcher, 'reloadCallback'));
+    }
+
+    #[RequiresPhpExtension('inotify')]
+    public function testSourceFileIsWatchedAgainAfterItsParentIsRecreated(): void
+    {
+        $tmpDir = $this->createTempDir();
+        mkdir($tmpDir . '/a', 0700);
+        file_put_contents($tmpDir . '/a/settings.ini', 'v1');
+
+        $watcher = $this->createWatcherWithSourceDir($this->createMock(Worker::class), $tmpDir . '/a/settings.ini');
+        $this->setUpEventLoop();
+        $watcher->start();
+
+        $this->removeDirectory($tmpDir . '/a');
+        $this->processEvents($watcher);
+        mkdir($tmpDir . '/a', 0700);
+        $this->processEvents($watcher);
+        $this->clearPendingReload($watcher);
+
+        file_put_contents($tmpDir . '/a/settings.ini', 'v2');
+        $this->processEvents($watcher);
+
+        $this->assertNotNull($this->getPrivateProperty($watcher, 'reloadCallback'));
+    }
+
+    #[RequiresPhpExtension('inotify')]
+    public function testUnrelatedChangesInAWatchedAncestorDoNotReload(): void
+    {
+        $tmpDir = $this->createTempDir();
+        mkdir($tmpDir . '/a/src', 0700, true);
+
+        $watcher = $this->createWatcherWithSourceDir($this->createMock(Worker::class), $tmpDir . '/a/src');
+        $this->setUpEventLoop();
+        $watcher->start();
+
+        $this->removeDirectory($tmpDir . '/a');
+        $this->processEvents($watcher);
+        $this->clearPendingReload($watcher);
+
+        mkdir($tmpDir . '/other', 0700);
+        file_put_contents($tmpDir . '/other.php', '<?php');
+        mkdir($tmpDir . '/a', 0700);
+        file_put_contents($tmpDir . '/a/sibling.php', '<?php');
+        $this->processEvents($watcher);
+
+        $this->assertNull($this->getPrivateProperty($watcher, 'reloadCallback'));
+    }
+
+    private function processEvents(InotifyMonitorWatcher $watcher): void
+    {
+        $fd = $this->getPrivateProperty($watcher, 'fd');
+        self::assertIsResource($fd);
+        stream_set_blocking($fd, false);
+        for ($read = [$fd], $write = null, $except = null; stream_select($read, $write, $except, 0, 100000) > 0; $read = [$fd]) {
+            $this->invokeOnNotify($watcher, $fd);
+        }
+    }
+
+    private function clearPendingReload(InotifyMonitorWatcher $watcher): void
+    {
+        (new \ReflectionProperty($watcher, 'reloadCallback'))->setValue($watcher, null);
+    }
 
     private function setUpEventLoop(): void
     {
@@ -858,19 +908,6 @@ PHP;
 
     private function waitForInotifyEvents(InotifyMonitorWatcher $watcher): void
     {
-        // Inotify events are queued synchronously at syscall time (see
-        // docs/helpers/faq.md FAQ-006): the kernel makes the watch descriptor
-        // readable as soon as the filesystem call that triggered the event
-        // returns, and InotifyMonitorWatcher::start() sets the fd
-        // non-blocking. stream_select() on the read set is therefore a
-        // condition wait, so the common case returns immediately instead of
-        // paying a fixed settle. The 1s timeout is a safety net: a missing
-        // event fails the assertion below instead of hanging the suite.
-        //
-        // This is not a general per-event wait: an earlier event still queued
-        // on the fd makes stream_select() return at once. That is fine here
-        // because the synchronous-enqueue invariant means the newly triggered
-        // event is already queued too when the filesystem call returned.
         $fd = $this->getPrivateProperty($watcher, 'fd');
         self::assertIsResource($fd, 'watcher must expose an inotify fd');
 
@@ -937,25 +974,10 @@ PHP;
         string $sourceDir,
         array $filePattern = ['*.php'],
     ): InotifyMonitorWatcher {
-        $reflection = new \ReflectionClass(InotifyMonitorWatcher::class);
-        $instance = $reflection->newInstanceWithoutConstructor();
+        $watcher = FileMonitorWatcher::create($worker, [$sourceDir], $filePattern);
+        self::assertInstanceOf(InotifyMonitorWatcher::class, $watcher);
 
-        $parentClass = $reflection->getParentClass();
-        if (!$parentClass instanceof \ReflectionClass) {
-            throw new \RuntimeException('Failed to get parent class reflection');
-        }
-
-        $workerProp = $parentClass->getProperty('worker');
-        $workerProp->setValue($instance, $worker);
-
-        $sourceDirProp = $parentClass->getProperty('sourceDir');
-        $sourceDirProp->setValue($instance, [$sourceDir]);
-
-        $regexProp = $parentClass->getProperty('filePatternRegex');
-        $compilePatterns = new \ReflectionMethod(FileMonitorWatcher::class, 'compilePatterns');
-        $regexProp->setValue($instance, $compilePatterns->invoke($instance, $filePattern));
-
-        return $instance;
+        return $watcher;
     }
 
     private function assertMapsConsistent(InotifyMonitorWatcher $watcher): void
