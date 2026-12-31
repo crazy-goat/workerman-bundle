@@ -181,12 +181,22 @@ final readonly class ServerWorker
 
     private function usePlainPeerAddress(TcpConnection $connection): void
     {
+        if ($connection->transport === 'unix') {
+            $this->setPeerAddress($connection, '');
+
+            return;
+        }
+
         $peer = $connection->getRemoteAddress();
         if (preg_match('/^\[(?:::ffff:(?=[0-9.]+\]))?([^\]%]+)(?:%[^\]]*)?\](:\d+)$/iD', $peer, $matches) !== 1) {
             return;
         }
 
-        $address = $matches[1] . $matches[2];
+        $this->setPeerAddress($connection, $matches[1] . $matches[2]);
+    }
+
+    private function setPeerAddress(TcpConnection $connection, string $address): void
+    {
         (function () use ($address): void {
             $this->remoteAddress = $address;
         })->call($connection);

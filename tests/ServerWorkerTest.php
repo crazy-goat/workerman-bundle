@@ -1972,6 +1972,24 @@ final class ServerWorkerTest extends TestCase
         fclose($other);
     }
 
+    #[TestWith(["-\xC0:\x7F"])]
+    #[TestWith(["\xB5\x65\xFE\x7F"])]
+    #[TestWith(['10.0.0.1:5'])]
+    public function testAUnixSocketClientHasNoPeerAddress(string $peer): void
+    {
+        [$connection, $other] = $this->pairedConnection();
+        $connection->transport = 'unix';
+        (new \ReflectionProperty(TcpConnection::class, 'remoteAddress'))->setValue($connection, $peer);
+        $serverWorker = (new \ReflectionClass(ServerWorker::class))->newInstanceWithoutConstructor();
+
+        (new \ReflectionMethod(ServerWorker::class, 'connectHandler'))->invoke($serverWorker, null, null, null)($connection);
+
+        self::assertSame('', $connection->getRemoteAddress());
+        self::assertSame('', $connection->getRemoteIp());
+        self::assertSame(0, $connection->getRemotePort());
+        fclose($other);
+    }
+
     /**
      * @return array{TcpConnection, resource}
      */
