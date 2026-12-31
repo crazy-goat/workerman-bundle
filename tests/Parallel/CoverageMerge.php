@@ -34,7 +34,7 @@ final readonly class CoverageMerge
             if (!$coverage instanceof CodeCoverage) {
                 throw new \RuntimeException('Cannot read ' . $file);
             }
-            !$total instanceof \SebastianBergmann\CodeCoverage\CodeCoverage ? $total = $coverage : $total->getData(true)->merge($coverage->getData(true));
+            $total instanceof \SebastianBergmann\CodeCoverage\CodeCoverage ? $total->getData(true)->merge($coverage->getData(true)) : $total = $coverage;
         }
         if (!$total instanceof \SebastianBergmann\CodeCoverage\CodeCoverage) {
             throw new \RuntimeException('No coverage file in ' . $directory);

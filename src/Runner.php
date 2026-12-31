@@ -57,9 +57,7 @@ readonly class Runner implements RunnerInterface
     ) {
         $this->middlewareCheck = new MiddlewareCheck();
 
-        if ($cacheWarmupTimeout === null) {
-            $cacheWarmupTimeout = CacheWarmupTimeoutConfig::resolve();
-        }
+        $cacheWarmupTimeout ??= CacheWarmupTimeoutConfig::resolve();
 
         if ($cacheWarmupTimeout < 1) {
             throw new InvalidCacheWarmupTimeoutException(\sprintf(

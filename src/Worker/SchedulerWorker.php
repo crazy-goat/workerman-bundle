@@ -342,12 +342,10 @@ final class SchedulerWorker
         }
 
         $interval = (float) $nextRunDate->format('U.u') - (float) $currentDate->format('U.u');
-        if (!isset($tickCallbacks[$key])) {
-            $tickCallbacks[$key] = [
-                $this->onTickTimer(...),
-                [$trigger, $service, $taskName, $handler],
-            ];
-        }
+        $tickCallbacks[$key] ??= [
+            $this->onTickTimer(...),
+            [$trigger, $service, $taskName, $handler],
+        ];
         $timerId = $this->worker::$globalEvent?->delay(max(0.001, $interval), $tickCallbacks[$key][0], $tickCallbacks[$key][1]);
         if ($scheduleTrigger instanceof PeriodicalTrigger && $timerId !== null) {
             $this->intervalTimers()->armed($key, $scheduleTrigger, $currentDate, $timerId, [$trigger, $service, $taskName, $handler]);
