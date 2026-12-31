@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A worker that cannot boot no longer keeps its old restart wait after a reload that arrives while it starts or waits (#1404)
+- With `reuse_port`, a server reload no longer lets a second worker take its turn to reload while another worker still has it (#1406)
 
 ## [0.44.0] - 2026-12-28
 
